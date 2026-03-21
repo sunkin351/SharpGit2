@@ -2,9 +2,11 @@
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using JetBrains.Annotations;
 
 namespace SharpGit2.Managed;
 
+[PublicAPI]
 internal enum GitDiffOrigin
 {
     Unknown = 0,
@@ -16,6 +18,7 @@ internal enum GitDiffOrigin
 /// For a binary diff, the stored binary data is whichever is smaller: the compressed full contents of the file,
 /// or the compressed binary delta between the two sides.
 /// </summary>
+[PublicAPI]
 public enum GitDiffBinaryType
 {
     /// <summary>
@@ -32,7 +35,7 @@ public enum GitDiffBinaryType
     Delta
 }
 
-[Flags]
+[Flags, PublicAPI]
 public enum GitDiffFindFlags
 {
     FindByConfig = 0,
@@ -61,7 +64,7 @@ public enum GitDiffFindFlags
 /// The same flags are used for the delta and for the old and new files of the delta. Values outside the public
 /// range (the named members) are reserved for internal or future use.
 /// </remarks>
-[Flags]
+[Flags, PublicAPI]
 public enum GitDiffFlags : uint
 {
     /// <summary>
@@ -90,13 +93,14 @@ public enum GitDiffFlags : uint
     ValidSize = 1 << 4,
 }
 
-[Flags]
+[Flags, PublicAPI]
 public enum GitDiffFormatEmailFlags
 {
     None = 0,
     ExcludeSubjectPatchMarker = 1,
 }
 
+[PublicAPI]
 public enum GitDiffFormatType : uint
 {
     Patch = 1,
@@ -107,6 +111,7 @@ public enum GitDiffFormatType : uint
     PatchID = 6
 }
 
+[PublicAPI]
 public enum GitDiffLineType : byte
 {
     Context = (byte)' ',
@@ -123,7 +128,7 @@ public enum GitDiffLineType : byte
 /// <summary>
 /// Flags for diff options, combined into the flags of the options.
 /// </summary>
-[Flags]
+[Flags, PublicAPI]
 public enum GitDiffOptionFlags : uint
 {
     /// <summary>
@@ -270,6 +275,7 @@ public enum GitDiffOptionFlags : uint
     ShowBinary = 1 << 30,
 }
 
+[PublicAPI]
 public enum GitDiffStatsFormat
 {
     None = 0,
@@ -289,6 +295,7 @@ public enum GitDiffStatsFormat
 /// <see cref="GitDeltaType.TypeChange"/> only shows up with <see cref="GitDiffOptionFlags.IncludeTypeChange"/>
 /// in the option flags (otherwise type changes are split into ADDED / DELETED pairs).
 /// </remarks>
+[PublicAPI]
 public enum GitDeltaType
 {
     /// <summary>
@@ -347,6 +354,7 @@ public enum GitDeltaType
     Conflicted
 }
 
+[PublicAPI]
 public struct GitDiffFile
 {
     public GitObjectID Id;
@@ -357,6 +365,7 @@ public struct GitDiffFile
     public ushort IdAbbreviation;
 }
 
+[PublicAPI]
 public sealed class GitDiffDelta
 {
     public GitDeltaType Status { get; }
@@ -410,6 +419,7 @@ public sealed class GitDiffDelta
     }
 }
 
+[PublicAPI]
 public sealed class GitDiff : IEnumerable<GitDiffDelta>
 {
     private readonly GitDiffOrigin Type;
