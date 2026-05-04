@@ -205,7 +205,7 @@ internal class GitParser : IDisposable
     {
         var content = this.GetRemainingLine();
 
-        if (Utilities.TryParseLong(content, out result, out int consumed, numberBase))
+        if (Utilities.TryParseInt64(content, out result, out int consumed, numberBase))
         {
             bool success = this.AdvanceCount(consumed);
             Debug.Assert(success);

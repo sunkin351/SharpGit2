@@ -66,19 +66,33 @@ internal static partial class Utilities
     private static partial Regex PercentRegex();
     #endregion
 
+    #region Git Number Parsing
     /// <summary>
     /// Parses an integer from the start of the input, the way git does. Unlike long.TryParse(), the whole input does not
     /// need to be a number: it returns how much of the input it consumed. The number base is given by the caller.
     /// </summary>
     /// <returns></returns>
-    public static bool TryParseLong(ReadOnlySpan<char> input, out long value, out int consumed, int numberBase = 0)
+    public static bool TryParseInt64(ReadOnlySpan<char> input, out long value, out int consumed, int numberBase = 0)
     {
+        return TryParseInt64<char>(input, out value, out consumed, numberBase);
+    }
+    
+    public static bool TryParseInt64(ReadOnlySpan<byte> utf8Input, out long value, out int consumed, int numberBase = 0)
+    {
+        return TryParseInt64<byte>(utf8Input, out value, out consumed, numberBase);
+    }
+    
+    private static bool TryParseInt64<TChar>(ReadOnlySpan<TChar> input, out long value, out int consumed, int numberBase)
+        where TChar: struct, INumberBase<TChar>, IBitwiseOperators<TChar, TChar, TChar>
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(numberBase, 36);
+        ArgumentOutOfRangeException.ThrowIfNegative(numberBase);
+
         int p = 0;
-        long n = 0, nn;
 
         for (; (uint)p < (uint)input.Length; p += 1)
         {
-            if (!char.IsWhiteSpace(input[p]))
+            if (!IsSpace(input[p]))
                 break;
         }
 
@@ -90,7 +104,7 @@ internal static partial class Utilities
         bool neg = false;
         if (input[p] is '+' or '-')
         {
-            neg = input[p] == '-';
+            neg = input[p] == TChar.CreateChecked('-');
 
             p += 1;
 
@@ -100,20 +114,34 @@ internal static partial class Utilities
             }
         }
 
-        if ((uint)numberBase > 36)
-            goto fail;
+        var toLowerConst = TChar.CreateChecked(0x20);
 
         if (numberBase == 0)
         {
-            numberBase = input.Slice(p) switch
+            if (input[p] == TChar.CreateChecked('0'))
             {
-                not ['0', ..] => 10,
-                ['0', 'x' or 'X', ..] => 16,
-                _ => 8,
-            };
-        }
+                if ((uint)p + 1 < (uint)input.Length && (input[p + 1] | toLowerConst) == TChar.CreateChecked('x'))
+                {
+                    numberBase = 16;
+                    p += 2;
 
-        if (numberBase == 16 && input.Slice(p).StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                    if ((uint)p >= (uint)input.Length)
+                        goto fail;
+                }
+                else
+                {
+                    numberBase = 8;
+                }
+            }
+            else
+            {
+                numberBase = 10;
+            }
+        }
+        else if (numberBase == 16
+                 && (uint)p + 1 < (uint)input.Length
+                 && input[p] == TChar.CreateChecked('0')
+                 && (input[p + 1] | toLowerConst) == TChar.CreateChecked('x'))
         { 
             p += 2;
 
@@ -126,20 +154,20 @@ internal static partial class Utilities
 
         for (; (uint)p < (uint)input.Length; ++p)
         {
-            char c = input[p];
-
+            char c = (char)ushort.CreateChecked(input[p]);
+            
             int intermediate = -1;
             if (char.IsBetween(c, '0', '9'))
             {
                 intermediate = c - '0';
             }
-            else if (char.IsBetween(c, 'a', 'z'))
+            else
             {
-                intermediate = c - 'a' + 10;
-            }
-            else if (char.IsBetween(c, 'A', 'Z'))
-            {
-                intermediate = c - 'A' + 10;
+                c = (char)(c | 0x20);
+                if (char.IsBetween(c, 'a', 'z'))
+                {
+                    intermediate = c - 'a' + 10;
+                }
             }
 
             if ((uint)intermediate >= (uint)numberBase)
@@ -162,6 +190,32 @@ internal static partial class Utilities
         return false;
     }
 
+    public static bool TryParseInt32(ReadOnlySpan<char> input, out int value, out int consumed, int numberBase = 0)
+    {
+        if (TryParseInt64(input, out long value64, out consumed, numberBase) && value64 is <= int.MaxValue and >= int.MinValue)
+        {
+            value = unchecked((int)value64);
+            return true;
+        }
+
+        value = 0;
+        return false;
+    }
+    
+    public static bool TryParseInt32(ReadOnlySpan<byte> utf8Input, out int value, out int consumed, int numberBase = 0)
+    {
+        if (TryParseInt64(utf8Input, out long value64, out consumed, numberBase) && value64 is <= int.MaxValue and >= int.MinValue)
+        {
+            value = unchecked((int)value64);
+            return true;
+        }
+
+        value = 0;
+        return false;
+    }
+    
+    #endregion
+    
     extension(File)
     {
         public static void ReadAllText(string filePath, IBufferWriter<char> buffer)
@@ -1283,5 +1337,11 @@ internal static partial class Utilities
         }
 
         return resultArray;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsSpace<TChar>(TChar c) where TChar: struct, INumberBase<TChar>
+    {
+        return uint.CreateChecked(c) is ' ' or '\r' or '\n' or '\v' or '\t' or '\f';
     }
 }

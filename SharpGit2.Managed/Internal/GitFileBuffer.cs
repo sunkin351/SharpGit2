@@ -101,7 +101,7 @@ internal sealed class GitFileBuffer : IDisposable
                     ? $"Failed to lock file '{this.PathLock}' for writing!"
                     : $"Failed to create locked file '{this.PathLock}'!";
 
-                throw new Git2OSException(message, e);
+                throw new GitOSException(message, e);
             }
 
             if ((flags & Flags.Append) != 0 && Path.Exists(this.PathOriginal))
@@ -253,7 +253,17 @@ internal sealed class GitFileBuffer : IDisposable
 
     private static string ResolveSymlink(string path)
     {
-        return File.ResolveLinkTarget(path, true)?.FullName ?? path;
+        try
+        {
+            return File.ResolveLinkTarget(path, true)?.FullName ?? path;
+        }
+        catch (IOException e)
+        {
+            if (e is FileNotFoundException or DirectoryNotFoundException)
+                return path;
+
+            throw;
+        }
     }
 
     private const int WriteBufferSize = 4096 * 2;

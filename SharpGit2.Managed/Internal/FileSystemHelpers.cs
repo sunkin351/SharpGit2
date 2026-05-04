@@ -13,9 +13,55 @@ using Mono.Unix.Native;
 
 using TerraFX.Interop.Windows;
 
+using ValueCollections;
+
 namespace SharpGit2.Managed.Internal;
 
 #pragma warning disable CA1416
+
+[Flags]
+internal enum DirectoryCreateOptions
+{
+    None = 0,
+    /// <summary>
+    /// Generate an exception if the directory exists.
+    /// </summary>
+    Exclusive = 1,
+    /// <summary>
+    /// Create all components in the path.
+    /// </summary>
+    Path = 2,
+    /// <summary>
+    /// "chmod" the final directory entry after creation.
+    /// </summary>
+    ChangeMode = 4,
+    /// <summary>
+    /// "chmod" each directory component in the path.
+    /// </summary>
+    ChangeModePath = 8,
+    /// <summary>
+    /// Leave off the last component of the path.
+    /// </summary>
+    SkipLast = 16,
+    /// <summary>
+    /// Leave off the last 2 components of the path.
+    /// </summary>
+    SkipLast2 = 32,
+    /// <summary>
+    /// Confirm the final item is a directory, and not a file.
+    /// </summary>
+    VerifyDirectory = 64,
+    /// <summary>
+    /// Remove files and recreate directories
+    /// </summary>
+    RemoveFiles = 128,
+    /// <summary>
+    /// Remove symlinks and recreate directories
+    /// </summary>
+    RemoveSymlinks = 256,
+    
+    Default = Path,
+}
 
 /// <summary>
 /// These are OS helpers that will be optimized in the future.
@@ -23,16 +69,257 @@ namespace SharpGit2.Managed.Internal;
 internal static partial class FileSystemHelpers
 {
     public const UnixFileMode AllPerms = Constants.FileModeAllPermissions;
+    private const int Win32Retries = 10;
 
-    public static void CreateDirectory(string path, UnixFileMode mode)
+    public static void CreateDirectory(
+        string path,
+        UnixFileMode mode,
+        DirectoryCreateOptions options = DirectoryCreateOptions.Default)
+    {
+        path = Path.GetFullPath(path);
+        if (OperatingSystem.IsWindows())
+            CreateDirectoryInternal<Win32FileSystem>(path, mode, options);
+        else
+            CreateDirectoryInternal<UnixFileSystem>(path, mode, options);
+
+        // if (OperatingSystem.IsWindows())
+        // {
+        //     Directory.CreateDirectory(path); // Ignore file mode on windows, instead of throwing an exception
+        // }
+        // else
+        // {
+        //     Directory.CreateDirectory(path, mode);
+        // }
+    }
+
+    public static void CreateDirectoryRelative(
+        string basePath,
+        string relative,
+        UnixFileMode mode,
+        DirectoryCreateOptions options = DirectoryCreateOptions.Default)
+    {
+        var path = Path.GetFullPath(relative, basePath);
+        
+        if (OperatingSystem.IsWindows())
+            CreateDirectoryInternal<Win32FileSystem>(path, mode, options);
+        else
+            CreateDirectoryInternal<UnixFileSystem>(path, mode, options);
+    }
+
+    private static void CreateDirectoryInternal<TFileSystem>(string path, UnixFileMode mode, DirectoryCreateOptions options)
+        where TFileSystem : struct, IFileSystem
+    {   
+        string makePath = CreateDirectoryCanonicalize(path, options);
+        string? parentPath = makePath;
+
+        if (makePath.Length == 0)
+            return;
+
+        int rootLen = Path.GetPathRoot(path.AsSpan()).Length;
+
+        Stat parentStat = default;
+
+        InlineArray4<string> initialStackBuffer = default;
+
+        using ValueStack<string> stack = ValueStack<string>.FromBuffer(initialStackBuffer);
+        
+        while (!string.IsNullOrEmpty(parentPath))
+        {
+            if (TFileSystem.QueryStat(parentPath, out parentStat) == FileSystemResult.Success)
+            {
+                break;
+            }
+
+            stack.Push(parentPath);
+
+            parentPath = Path.GetDirectoryName(parentPath);
+
+            if (parentPath is null or "/" || parentPath.Length <= rootLen)
+            {
+                break;
+            }
+
+            if ((options & DirectoryCreateOptions.Path) == 0)
+                break;
+        }
+
+        if (stack.Count == 0)
+        {
+            CreateDirectoryValidateDirectory<TFileSystem>(makePath, ref parentStat, mode, options);
+            CreateDirectoryValidateMode(makePath, ref parentStat, true, mode, options);
+            return;
+        }
+
+        while (stack.TryPop(out makePath))
+        {
+            bool creationAttempted = false;
+            
+        retryLStat:
+            switch (TFileSystem.QueryLinkStat(makePath, out var current))
+            {
+                case FileSystemResult.Success:
+                    CreateDirectoryValidateDirectory<TFileSystem>(makePath, ref current, mode, options);
+                    break;
+                case FileSystemResult.NotFound:
+                    if (creationAttempted)
+                        goto default;
+
+                    creationAttempted = true;
+                    var result = TFileSystem.CreateDirectory(makePath, mode);
+                    if (result != FileSystemResult.Success)
+                    {
+                        if (result == FileSystemResult.AlreadyExists)
+                            goto retryLStat;
+
+                        throw new GitOSException(
+                            $"Failed to create directory '{makePath}'!",
+                            TFileSystem.GetExceptionForLastError());
+                    }
+
+                    break;
+                default:
+                    throw new GitOSException($"Cannot access component in path '{makePath}'!", TFileSystem.GetExceptionForLastError());
+            }
+            
+            CreateDirectoryValidateMode(path, ref current, stack.Count == 0, mode, options);
+        }
+
+        if ((options & DirectoryCreateOptions.VerifyDirectory) != 0)
+        {
+            if (TFileSystem.QueryStat(makePath, out parentStat) != FileSystemResult.Success
+                || (parentStat.st_mode & FilePermissions.S_IFMT) != FilePermissions.S_IFDIR)
+            {
+                throw new GitOSException("Path is not a directory!");
+            }
+        }
+    }
+
+    private static void CreateDirectoryValidateDirectory<TFileSystem>(
+        string path,
+        ref Stat stat,
+        UnixFileMode mode,
+        DirectoryCreateOptions options)
+            where TFileSystem: struct, IFileSystem
+    {
+        if ((options & DirectoryCreateOptions.Exclusive) != 0)
+        {
+            throw new GitFileSystemException($"Failed to make directory '{path}': Directory already exists.");
+        }
+
+        if ((stat.st_mode & FilePermissions.S_IFMT) == FilePermissions.S_IFREG && (options & DirectoryCreateOptions.RemoveFiles) != 0
+            || (stat.st_mode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK && (options & DirectoryCreateOptions.RemoveSymlinks) != 0)
+        {
+            if (TFileSystem.DeleteEntry(path) != FileSystemResult.Success)
+            {
+                string typeName = (stat.st_mode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK
+                    ? "symlink"
+                    : "file";
+                
+                throw new GitOSException(
+                    $"Failed to remove {typeName} '{path}'", TFileSystem.GetExceptionForLastError());
+            }
+
+            if (TFileSystem.CreateDirectory(path, mode) != FileSystemResult.Success)
+            {
+                throw new GitOSException($"Failed to create directory '{path}'")
+                {
+                    HResult = TFileSystem.GetExceptionForLastError()!.HResult
+                };
+            }
+        }
+        else if ((stat.st_mode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK)
+        {
+            if (TFileSystem.QueryStat(path, out stat) != FileSystemResult.Success)
+            {
+                throw new GitOSException(
+                    $"Failed to create directory '{path}'",
+                    TFileSystem.GetExceptionForLastError());
+            }
+        }
+        else if ((stat.st_mode & FilePermissions.S_IFMT) != FilePermissions.S_IFDIR)
+        {
+            throw new GitFileSystemException($"Failed to create directory '{path}': path exists but is not a directory.");
+        }
+    }
+
+    private static void CreateDirectoryValidateMode(
+        string path,
+        ref Stat stat,
+        bool terminalPath,
+        UnixFileMode mode,
+        DirectoryCreateOptions options)
     {
         if (OperatingSystem.IsWindows())
+            return;
+        
+        if ((terminalPath && (options & DirectoryCreateOptions.ChangeMode) != 0
+            || (options & DirectoryCreateOptions.ChangeModePath) != 0) && (UnixFileMode)(stat.st_mode & FilePermissions.ALLPERMS) != mode)
         {
-            Directory.CreateDirectory(path); // Ignore file mode on windows, instead of throwing an exception
+            if (Syscall.chmod(path, (FilePermissions)mode) < 0)
+            {
+                throw new GitOSException($"Failed to set permissions on '{path}'")
+                {
+                    HResult = (int)Syscall.GetLastError()
+                };
+            }
+        }
+    }
+    
+    private static string CreateDirectoryCanonicalize(string path, DirectoryCreateOptions options)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+
+        ReadOnlySpan<char> pathSpan = path;
+        int rootLen = Path.GetPathRoot(pathSpan).Length;
+
+        while (pathSpan.Length > rootLen && Path.EndsInDirectorySeparator(pathSpan))
+            pathSpan = Path.TrimEndingDirectorySeparator(pathSpan);
+
+        if ((options & (DirectoryCreateOptions.SkipLast2 | DirectoryCreateOptions.SkipLast)) != 0)
+        {
+            pathSpan = Path.GetDirectoryName(pathSpan);
+
+            if ((options & DirectoryCreateOptions.SkipLast2) != 0)
+            {
+                pathSpan = Path.GetDirectoryName(pathSpan);
+            }
+        }
+        
+        return pathSpan.Length < rootLen
+            ? string.Empty
+            : (pathSpan.Length == path.Length ? path : pathSpan.ToString());
+    }
+
+    public static unsafe void CreateEmptyFile(string path, UnixFileMode mode)
+    {
+        path = Path.GetFullPath(path);
+        
+        if (OperatingSystem.IsWindows())
+        {
+            HANDLE fileHandle;
+            fixed (char* pPath = path)
+                fileHandle = Windows.CreateFileW(pPath,
+                    FILE.FILE_WRITE_ACCESS,
+                    FILE.FILE_SHARE_READ | FILE.FILE_SHARE_WRITE,
+                    null,
+                    CREATE.CREATE_ALWAYS,
+                    0,
+                    default);
+
+            if (fileHandle == Windows.INVALID_HANDLE_VALUE)
+                throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
+
+            bool success = Windows.CloseHandle(fileHandle);
+            Debug.Assert(success);
         }
         else
         {
-            Directory.CreateDirectory(path, mode);
+            int fd = Syscall.creat(path, (FilePermissions)mode);
+            
+            UnixMarshal.ThrowExceptionForLastErrorIf(fd);
+
+            int result = Syscall.close(fd);
+            Debug.Assert(result == 0);
         }
     }
 
@@ -80,89 +367,6 @@ internal static partial class FileSystemHelpers
         //}
     }
 
-    private const bool falseOnError = false;
-
-    public static unsafe bool PathExists(ReadOnlySpan<char> path, out FileAttributes attributes, out UnixFileMode mode)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            fixed (char* pPath = path)
-            {
-                uint result = Windows.GetFileAttributesW(pPath);
-
-                if (result != Windows.INVALID_FILE_ATTRIBUTES)
-                {
-                    attributes = (FileAttributes)result;
-                    mode = ((FileAttributes)result & FileAttributes.ReadOnly) != 0
-                        ? (UnixFileMode)0x16D /*All perms RX*/
-                        : (UnixFileMode)0x1ff /*All perms RWX*/;
-                    return true;
-                }
-            }
-
-            if (falseOnError || Marshal.GetLastWin32Error() is ERROR.ERROR_FILE_NOT_FOUND or ERROR.ERROR_PATH_NOT_FOUND)
-            {
-                mode = default;
-                attributes = default;
-                return false;
-            }
-
-            throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
-        }
-        else
-        {
-            Stat x = default;
-
-            int result = Unix.GetFileStatus_Link(path, &x);
-
-            if (result == 0)
-            {
-                FileAttributes tempAttr = default;
-                var unixAttrs = x.st_mode & FilePermissions.S_IFMT;
-
-                if (unixAttrs == FilePermissions.S_IFLNK)
-                {
-                    tempAttr |= FileAttributes.ReparsePoint;
-
-                    Stat y = default;
-                    int err = Unix.GetFileStatus(path, &y);
-
-                    UnixMarshal.ThrowExceptionForLastErrorIf(err);
-
-                    unixAttrs = y.st_mode & FilePermissions.S_IFMT;
-                    mode = (UnixFileMode)(y.st_mode & FilePermissions.ACCESSPERMS);
-                }
-                else
-                {
-                    mode = (UnixFileMode)(x.st_mode & FilePermissions.ACCESSPERMS);
-                }
-
-                if (unixAttrs == FilePermissions.S_IFDIR)
-                {
-                    tempAttr |= FileAttributes.Directory;
-                }
-                else
-                {
-
-                }
-
-                attributes = tempAttr;
-                return true;
-            }
-            else
-            {
-                if (!falseOnError && Syscall.GetLastError() is not Errno.ENOENT and not Errno.ENOTDIR)
-                {
-                    UnixMarshal.ThrowExceptionForLastError();
-                }
-
-                attributes = default;
-                mode = default;
-                return false;
-            }
-        }
-    }
-
     [ThreadStatic]
     private static FileStreamOptions? _temporaryFileOptions;
 
@@ -203,7 +407,7 @@ internal static partial class FileSystemHelpers
             }
         }
 
-        throw new Git2OSException("Failed to create temporary file!");
+        throw new GitOSException("Failed to create temporary file!");
     }
 
     /// <summary>
@@ -458,7 +662,7 @@ internal static partial class FileSystemHelpers
                     throw new IOException("Reparse data is not a link!");
             }
 
-            if (target.StartsWith("\\??\\Volume{")) // if path is volume
+            if (target.StartsWith(@"\??\Volume{")) // if path is volume
             {
                 throw new IOException("Reparse data is not a link!");
             }
@@ -473,23 +677,8 @@ internal static partial class FileSystemHelpers
         }
     }
 
-    // Aggressive Inlining option likely not necessary,
-    // but I figure it's best to be explicit with what I want to happen.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static (long unixSeconds, long unixNSeconds) ToUnixTime(in FILETIME time)
-    {
-        const long WindowsToUnixEpochTicks = 116_444_736_000_000_000L;
-
-        long fileTime = BitConverter.IsLittleEndian
-            ? Unsafe.ReadUnaligned<long>(ref Unsafe.As<FILETIME, byte>(ref Unsafe.AsRef(in time)))
-            : ((long)time.dwHighDateTime << 32) | time.dwLowDateTime;
-            
-        (long unixTime, long nsec) = Math.DivRem(fileTime - WindowsToUnixEpochTicks, 10_000_000L);
-        return (unixTime, nsec * 100);
-    }
-
     [SupportedOSPlatform("windows")]
-    private static unsafe string? GetPathForHandle(HANDLE handle, bool throwOnError)
+    private static unsafe string? GetPathForHandle(HANDLE handle)
     {
         const int bufferSize = Constants.MaxPathLength + 6;
         char* destination = stackalloc char[bufferSize];
@@ -498,15 +687,12 @@ internal static partial class FileSystemHelpers
 
         if (length == 0)
         {
-            if (throwOnError)
-                throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
-
             return null;
         }
 
         if (length <= bufferSize)
         {
-            return new ReadOnlySpan<char>(destination, (int)length).ToString();
+            return GitPath.TrimNamespace(new ReadOnlySpan<char>(destination, (int)length)).ToString();
         }
         else
         {
@@ -515,12 +701,11 @@ internal static partial class FileSystemHelpers
             try
             {
                 fixed (char* pPath = array)
-                    length = Windows.GetFinalPathNameByHandleW(handle, pPath,
-                        (uint)array.Length, 0);
+                    length = Windows.GetFinalPathNameByHandleW(handle, pPath, (uint)array.Length, 0);
 
-                Debug.Assert(length <= (uint)array.Length);
+                Debug.Assert(length > 0 && length <= (uint)array.Length);
 
-                return array.AsSpan(0, (int)length).ToString();
+                return GitPath.TrimNamespace(array.AsSpan(0, (int)length)).ToString();
             }
             finally
             {
@@ -529,324 +714,218 @@ internal static partial class FileSystemHelpers
         }
     }
     
-    private static void InitStat(
-        in BY_HANDLE_FILE_INFORMATION fileInfo,
-        out Stat fileStatus,
-        string filePath)
-    {
-        fileStatus = default;
-        
-        var attributes = (FileAttributes)fileInfo.dwFileAttributes;
-
-        fileStatus.st_nlink = 1;
-        fileStatus.st_size = ((long)fileInfo.nFileSizeHigh << 32) | fileInfo.nFileSizeLow;
-
-        var mode = FilePermissions.S_IRUSR;
-        mode |= (attributes & FileAttributes.Directory) != 0 ? FilePermissions.S_IFDIR : FilePermissions.S_IFREG;
-        
-        if ((attributes & FileAttributes.ReadOnly) == 0)
-            mode |= FilePermissions.S_IWUSR;
-
-        fileStatus.st_mode = mode;
-        
-        (fileStatus.st_ctime, fileStatus.st_ctime_nsec) = ToUnixTime(in fileInfo.ftCreationTime);
-        (fileStatus.st_mtime, fileStatus.st_mtime_nsec) = ToUnixTime(in fileInfo.ftLastWriteTime);
-        (fileStatus.st_atime, fileStatus.st_atime_nsec) = ToUnixTime(in fileInfo.ftLastAccessTime);
-        
-        ReadOnlySpan<char> root = Path.GetPathRoot(filePath.AsSpan());
-
-        if (root.IsEmpty)
-        {
-            root = Path.GetPathRoot(Environment.CurrentDirectory.AsSpan());
-        }
-
-        fileStatus.st_rdev = fileStatus.st_dev = root.Length > 0 && char.IsAsciiLetter(root[0])
-            ? (ulong)(root[0] | 0x20) - 'a'
-            : 0;
-    }
-
-    private static void FromFileAttributesToStat(in WIN32_FILE_ATTRIBUTE_DATA fileInfo, out Stat fileStatus, string? filePath, out string? linkTarget)
-    {
-        fileStatus = default;
-        linkTarget = null;
-        
-        var attributes = (FileAttributes)fileInfo.dwFileAttributes;
-
-        fileStatus.st_nlink = 1;
-        fileStatus.st_size = ((long)fileInfo.nFileSizeHigh << 32) | fileInfo.nFileSizeLow;
-
-        var mode = FilePermissions.S_IRUSR;
-
-        if ((attributes & FileAttributes.ReparsePoint) != 0 && filePath != null && TryWin32ReadLink(filePath, out linkTarget))
-        {
-            mode |= FilePermissions.S_IFLNK;
-        }
-        else
-        {
-            mode |= (attributes & FileAttributes.Directory) != 0 ? FilePermissions.S_IFDIR : FilePermissions.S_IFREG;
-        }
-
-        if ((attributes & FileAttributes.ReadOnly) == 0)
-            mode |= FilePermissions.S_IWUSR;
-
-        fileStatus.st_mode = mode;
-        
-        (fileStatus.st_ctime, fileStatus.st_ctime_nsec) = ToUnixTime(in fileInfo.ftCreationTime);
-        (fileStatus.st_mtime, fileStatus.st_mtime_nsec) = ToUnixTime(in fileInfo.ftLastWriteTime);
-        (fileStatus.st_atime, fileStatus.st_atime_nsec) = ToUnixTime(in fileInfo.ftLastAccessTime);
-        
-        ReadOnlySpan<char> root = Path.GetPathRoot(filePath.AsSpan());
-
-        if (root.IsEmpty)
-        {
-            root = Path.GetPathRoot(Environment.CurrentDirectory.AsSpan());
-        }
-
-        fileStatus.st_rdev = fileStatus.st_dev = root.Length > 0 && char.IsAsciiLetter(root[0])
-            ? (ulong)(root[0] | 0x20) - 'a'
-            : 0;
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static unsafe bool Win32_LStat(string filePath, out Stat fileStatus, out string? linkTarget, bool posixly_correct, bool throwOnError)
-    {
-        filePath = Path.GetFullPath(filePath);
-        
-        fileStatus = default;
-        linkTarget = null;
-            
-        WIN32_FILE_ATTRIBUTE_DATA nativeinfo = default;
-        BOOL success;
-        fixed (char* pPath = filePath)
-        {
-            success = Windows.GetFileAttributesExW(pPath, GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, &nativeinfo);
-        }
-
-        if (success)
-        {
-            FromFileAttributesToStat(in nativeinfo, out fileStatus, filePath, out linkTarget);
-            return true;
-        }
-
-        if (throwOnError)
-        {
-            var exception = Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
-
-            if (posixly_correct && Marshal.GetLastWin32Error() != ERROR.ERROR_ACCESS_DENIED)
-            {
-                string? tempPath = filePath;
-
-                while (true)
-                {
-                    tempPath = Path.GetDirectoryName(tempPath);
-
-                    if (tempPath == null)
-                        break;
-
-                    uint attributes;
-                    fixed (char* pPath = tempPath)
-                        attributes = Windows.GetFileAttributesW(pPath);
-
-                    if (attributes != Windows.INVALID_FILE_ATTRIBUTES)
-                    {
-                        if (((FileAttributes)attributes & FileAttributes.Directory) == 0)
-                        {
-                            exception = new IOException("Component in path was not a directory!");
-                        }
-
-                        break;
-                    }
-                }
-            }
-                    
-            throw new Git2OSException(
-                $"There was an error obtaining the status of the file '{filePath}'.",
-                exception);
-        }
-
-        return false;
-    }
-
-    internal static bool p_lstat_posixly(string filePath, out Stat fileStatus, bool throwOnError = false)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            return Win32_LStat(filePath, out fileStatus, out _, true, throwOnError);
-        }
-        
-        return p_lstat(filePath, out fileStatus, throwOnError);
-    }
-    
     internal static bool p_lstat(string filePath, out Stat fileStatus, bool throwOnError = false)
     {
         if (OperatingSystem.IsWindows())
         {
-            return Win32_LStat(filePath, out fileStatus, out _, false, throwOnError);
+            return DoOperation<Win32FileSystem>(filePath, out fileStatus, throwOnError);
         }
         
-        if (Syscall.lstat(filePath, out fileStatus) == 0)
-        {
-            return true;
-        }
+        return DoOperation<UnixFileSystem>(filePath, out fileStatus, throwOnError);
 
-        if (throwOnError)
+        static bool DoOperation<TFileSystem>(string filePath, out Stat fileStatus, bool throwOnError)
+            where TFileSystem : struct, IFileSystem
         {
-            var err = Syscall.GetLastError();
-            var msg = Syscall.strerror(err);
-            
-            throw err switch
+            var result = TFileSystem.QueryLinkStat(filePath, out fileStatus, false);
+
+            if (throwOnError && result != FileSystemResult.Success)
             {
-                Errno.EACCES => new UnauthorizedAccessException(msg),
-                Errno.ENOENT => Path.EndsInDirectorySeparator(filePath)
-                    ? new DirectoryNotFoundException(msg)
-                    : new FileNotFoundException(msg),
-                _ => new Git2OSException(msg)
-            };
-        }
+                throw TFileSystem.GetExceptionForLastError()!;
+            }
 
-        return false;
+            return result == FileSystemResult.Success;
+        }
     }
 
-    internal static unsafe bool p_stat(string filePath, out Stat fileStatus, bool throwOnError = false)
+    internal static bool p_stat(string filePath, out Stat fileStatus, bool throwOnError = false)
     {
         if (OperatingSystem.IsWindows())
         {
-            if (!Win32_LStat(filePath, out fileStatus, out string? linkTarget, false, throwOnError))
-                return false;
-
-            if (linkTarget != null)
-            {
-                HANDLE handle;
-                fixed (char* pPath = linkTarget)
-                    handle = Windows.CreateFileW(pPath,
-                        Windows.GENERIC_READ,
-                        FILE.FILE_SHARE_READ | FILE.FILE_SHARE_DELETE,
-                        null, 
-                        OPEN.OPEN_EXISTING,
-                        FILE.FILE_FLAG_BACKUP_SEMANTICS, // Allows opening directories too
-                        default);
-
-                if (handle == Windows.INVALID_HANDLE_VALUE)
-                {
-                    if (throwOnError)
-                        throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
-
-                    return false;
-                }
-
-                string? realPath;
-                try
-                {
-                    realPath = GetPathForHandle(handle, throwOnError);
-                    
-                    if (realPath == null)
-                        return false;
-                }
-                finally
-                {
-                    Windows.CloseHandle(handle);
-                }
-                
-                return Win32_LStat(realPath, out fileStatus, out _, false, throwOnError);
-            }
-
-            return true;
+            return DoOperation<Win32FileSystem>(filePath, out fileStatus, throwOnError);
         }
         else
         {
-            if (Syscall.stat(filePath, out fileStatus) == 0)
+            return DoOperation<UnixFileSystem>(filePath, out fileStatus, throwOnError);
+        }
+        
+        static bool DoOperation<TFileSystem>(string filePath, out Stat fileStatus, bool throwOnError)
+            where TFileSystem : struct, IFileSystem
+        {
+            var result = TFileSystem.QueryStat(filePath, out fileStatus);
+
+            if (throwOnError && result != FileSystemResult.Success)
             {
-                return true;
+                throw TFileSystem.GetExceptionForLastError()!;
             }
 
-            if (throwOnError)
-            {
-                var err = Syscall.GetLastError();
-                var msg = Syscall.strerror(err);
-            
-                throw err switch
-                {
-                    Errno.EACCES => new UnauthorizedAccessException(msg),
-                    Errno.ENOENT => Path.EndsInDirectorySeparator(filePath)
-                        ? new DirectoryNotFoundException(msg)
-                        : new FileNotFoundException(msg),
-                    _ => new Git2OSException(msg)
-                };
-            }
-
-            return false;
+            return result == FileSystemResult.Success;
         }
     }
 
-    internal static unsafe bool p_fstat(SafeFileHandle safeHandle, out Stat fileStatus, bool throwOnError = false)
+    internal static bool p_fstat(SafeFileHandle safeHandle, out Stat fileStatus, bool throwOnError = false)
     {
         Debug.Assert(!safeHandle.IsInvalid);
 
-        fileStatus = default;
-        
         if (OperatingSystem.IsWindows())
         {
-            BY_HANDLE_FILE_INFORMATION fileInfo;
-            var handle = new HANDLE((void*)safeHandle.DangerousGetHandle());
-
-            if (!Windows.GetFileInformationByHandle(handle, &fileInfo))
-            {
-                if (throwOnError)
-                    throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
-
-                return false;
-            }
-            
-            InitStat(in fileInfo, out fileStatus, GetPathForHandle(handle, throwOnError) ?? "");
-            return true;
+            return DoOperation<Win32FileSystem>(safeHandle, out fileStatus, throwOnError);
         }
         else
         {
-            if (Syscall.fstat(checked((int)safeHandle.DangerousGetHandle()), out fileStatus) == 0)
+            return DoOperation<UnixFileSystem>(safeHandle, out fileStatus, throwOnError);
+        }
+
+        static bool DoOperation<TFileSystem>(SafeFileHandle safeHandle, out Stat fileStatus, bool throwOnError)
+            where TFileSystem : struct, IFileSystem
+        {
+            var result = TFileSystem.QueryHandleStat(safeHandle, out fileStatus);
+
+            if (throwOnError && result != FileSystemResult.Success)
+                throw TFileSystem.GetExceptionForLastError()!;
+            
+            return result == FileSystemResult.Success;
+        }
+    }
+
+    internal static unsafe bool p_unlink(string path, bool throwIfError = false)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            static int UnlinkOnce(string path, bool throwIfError)
             {
-                return true;
+                fixed (char* pPath = path)
+                {
+                    if (Windows.DeleteFileW(pPath))
+                        return 1;
+                }
+
+                var error = Windows.GetLastError();
+                if (error == ERROR.ERROR_ACCESS_DENIED)
+                {
+                    WIN32_FILE_ATTRIBUTE_DATA fdata = default;
+
+                    fixed (char* pPath = path)
+                    {
+                        if (Windows.GetFileAttributesExW(pPath, GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, &fdata)
+                            && ((FileAttributes)fdata.dwFileAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == (FileAttributes.Directory | FileAttributes.ReparsePoint))
+                        {
+                            if (Windows.RemoveDirectoryW(pPath))
+                                return 1;
+                            
+                            Marshal.SetLastSystemError(unchecked((int)error));
+                        }
+                    }
+                }
+                
+                if (error is ERROR.ERROR_ACCESS_DENIED or ERROR.ERROR_SHARING_VIOLATION)
+                {
+                    return 0;
+                }
+
+                if (throwIfError)
+                {
+                    throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
+                }
+
+                return -1;
             }
-            
-            if (throwOnError)
+
+            static int EnsureWritable(string path, bool throwIfError = false)
             {
-                var err = Syscall.GetLastError();
-                var msg = Syscall.strerror(err);
-            
-                throw new Git2OSException(msg);
+                FileAttributes attr;
+                fixed (char* pPath = path)
+                {
+                    uint attributes = Windows.GetFileAttributesW(pPath);
+                    if (attributes == Windows.INVALID_FILE_ATTRIBUTES)
+                        goto error;
+
+                    var attributes2 = attributes & unchecked((uint)~FileAttributes.ReadOnly);
+
+                    if (attributes == attributes2)
+                    {
+                        return 0;
+                    }
+
+                    if (!Windows.SetFileAttributesW(pPath, attributes2))
+                        goto error;
+
+                    return 1;
+                }
+                
+            error:
+                if (throwIfError)
+                {
+                    throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
+                }
+
+                return -1;
+            }
+
+            for (int retry = Win32Retries; retry > 0; --retry)
+            {
+                int result = UnlinkOnce(path, throwIfError);
+
+                if (result < 0)
+                    break;
+
+                if (result > 0)
+                    return true;
+
+                result = EnsureWritable(path, throwIfError);
+
+                if (result < 0)
+                    break;
+
+                if (result > 0)
+                    continue;
+                
+                Thread.Sleep(5);
             }
 
             return false;
         }
+        else
+        {
+            int retVal = Syscall.unlink(path);
+
+            if (throwIfError)
+            {
+                UnixMarshal.ThrowExceptionForLastErrorIf(retVal);
+            }
+
+            return retVal == 0;
+        }
     }
 
-    private static unsafe class Win32
+    internal static unsafe bool p_mkdir(string path, UnixFileMode mode, out int errorCode)
     {
-        internal static void CreateDirectoryW(ReadOnlySpan<char> path)
+        errorCode = default;
+        path = Path.GetFullPath(path);
+        
+        if (OperatingSystem.IsWindows())
         {
-            int bufferLen = checked(path.Length + 1);
-
-            char[]? array = null;
-            try
+            bool success;
+            fixed (char* pPath = path)
             {
-                Span<char> buffer = bufferLen <= 256 ? stackalloc char[256] : (array = ArrayPool<char>.Shared.Rent(bufferLen));
-
-                path.CopyTo(buffer);
-                buffer[path.Length] = '\0';
-
-                bool success;
-                fixed (char* pBuffer = buffer)
-                    success = Windows.CreateDirectoryW(pBuffer, null);
-
-                if (!success)
-                {
-                    throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
-                }
+                success = Windows.CreateDirectoryW(pPath, null);
             }
-            finally
+
+            if (!success)
             {
-                if (array != null)
-                    ArrayPool<char>.Shared.Return(array);
+                errorCode = Marshal.GetHRForLastWin32Error();
             }
+
+            return success;
+        }
+        else
+        {
+            if (Syscall.mkdir(path, (FilePermissions)mode) == 0)
+            {
+                return true;
+            }
+            
+            errorCode = (int)Syscall.GetLastError();
+            return false;
         }
     }
 
@@ -946,6 +1025,461 @@ internal static partial class FileSystemHelpers
             {
                 Marshal.FreeCoTaskMem((nint)unmanaged);
             }
+        }
+    }
+
+    private enum FileSystemResult
+    {
+        GenericError = -1,
+        Success = 0,
+        NotFound,
+        ParentNotFound,
+        AlreadyExists,
+        AccessDenied,
+        NotDirectory,
+    }
+    
+    private interface IFileSystem
+    {
+        static abstract FileSystemResult CreateDirectory(string path, UnixFileMode mode);
+
+        static abstract FileSystemResult DeleteEntry(string path);
+        
+        static abstract FileSystemResult QueryStat(string path, out Stat stat);
+
+        static abstract FileSystemResult QueryLinkStat(string path, out Stat stat, bool posixlyCorrect = false);
+        
+        static abstract FileSystemResult QueryHandleStat(SafeFileHandle handle, out Stat stat);
+
+        static abstract Exception? GetExceptionForLastError();
+    }
+    
+    
+    private unsafe struct Win32FileSystem : IFileSystem
+    {
+        internal static void CreateDirectoryW(ReadOnlySpan<char> path)
+        {
+            int bufferLen = checked(path.Length + 1);
+
+            char[]? array = null;
+            try
+            {
+                Span<char> buffer = bufferLen <= 256 ? stackalloc char[256] : (array = ArrayPool<char>.Shared.Rent(bufferLen));
+
+                path.CopyTo(buffer);
+                buffer[path.Length] = '\0';
+
+                bool success;
+                fixed (char* pBuffer = buffer)
+                    success = Windows.CreateDirectoryW(pBuffer, null);
+
+                if (!success)
+                {
+                    throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
+                }
+            }
+            finally
+            {
+                if (array != null)
+                    ArrayPool<char>.Shared.Return(array);
+            }
+        }
+
+        public static FileSystemResult CreateDirectory(string path, UnixFileMode mode)
+        {
+            fixed (char* pPath = path)
+            {
+                if (Windows.CreateDirectoryW(pPath, null))
+                    return FileSystemResult.Success;
+            }
+
+            switch (Windows.GetLastError())
+            {
+                case ERROR.ERROR_ALREADY_EXISTS:
+                    return FileSystemResult.AlreadyExists;
+                case ERROR.ERROR_ACCESS_DENIED:
+                    return FileSystemResult.AccessDenied;
+            }
+
+            return FileSystemResult.GenericError;
+        }
+
+        public static FileSystemResult DeleteEntry(string path)
+        {
+            for (int retry = Win32Retries; retry > 0; --retry)
+            {
+                fixed (char* pPath = path)
+                {
+                    if (Windows.DeleteFileW(pPath))
+                        return FileSystemResult.Success;
+
+                    var error = (uint)Marshal.GetLastWin32Error();
+
+                    switch (error)
+                    {
+                        case ERROR.ERROR_ACCESS_DENIED:
+                        {
+                            const FileAttributes targetAttributes = FileAttributes.Directory | FileAttributes.ReparsePoint;
+                            uint attributes = Windows.GetFileAttributesW(pPath);
+                        
+                            if (attributes != Windows.INVALID_FILE_ATTRIBUTES)
+                            {
+                                if (((FileAttributes)attributes & targetAttributes) == targetAttributes)
+                                {
+                                    if (Windows.RemoveDirectoryW(pPath))
+                                        return FileSystemResult.Success;
+                            
+                                    Marshal.SetLastSystemError(unchecked((int)error));
+                                }
+                                
+                                if ((attributes & (uint)FileAttributes.ReadOnly) != 0)
+                                {
+                                    if (!Windows.SetFileAttributesW(pPath, attributes & ~(uint)FileAttributes.ReadOnly))
+                                        return FileSystemResult.GenericError;
+
+                                    continue;
+                                }
+                            }
+
+                            break;
+                        }
+                        case ERROR.ERROR_SHARING_VIOLATION:
+                            break;
+                        case ERROR.ERROR_FILE_NOT_FOUND:
+                            return FileSystemResult.NotFound;
+                        default:
+                            return FileSystemResult.GenericError;
+                    }
+                }
+                
+                Thread.Sleep(5);
+            }
+
+            return FileSystemResult.AccessDenied;
+        }
+
+        public static FileSystemResult QueryStat(string path, out Stat stat)
+        {
+            var result = Win32_LStat(path, out stat, out var linkTarget, false);
+
+            if (result != FileSystemResult.Success || (stat.st_mode & FilePermissions.S_IFMT) != FilePermissions.S_IFLNK)
+                return result;
+
+            Debug.Assert(!string.IsNullOrEmpty(linkTarget));
+            
+            HANDLE handle;
+            fixed (char* pPath = linkTarget)
+                handle = Windows.CreateFileW(pPath,
+                    Windows.GENERIC_READ,
+                    FILE.FILE_SHARE_READ | FILE.FILE_SHARE_DELETE,
+                    null, 
+                    OPEN.OPEN_EXISTING,
+                    FILE.FILE_FLAG_BACKUP_SEMANTICS, // Allows opening directories too
+                    default);
+
+            if (handle == Windows.INVALID_HANDLE_VALUE)
+            {
+                return FileSystemResult.GenericError;
+            }
+
+            string? realPath;
+            try
+            {
+                realPath = GetPathForHandle(handle);
+                    
+                if (realPath == null)
+                    return FileSystemResult.GenericError;
+            }
+            finally
+            {
+                int error = Marshal.GetLastSystemError(); // Don't allow CloseHandle to overwrite a previous error
+                
+                bool success = Windows.CloseHandle(handle);
+                Debug.Assert(success);
+                
+                Marshal.SetLastSystemError(error);
+            }
+                
+            return Win32_LStat(realPath, out stat, out _, false);
+        }
+
+        public static FileSystemResult QueryLinkStat(string path, out Stat stat, bool posixlyCorrect)
+        {
+            return Win32_LStat(path, out stat, out _, posixlyCorrect);
+        }
+
+        public static FileSystemResult QueryHandleStat(SafeFileHandle handle, out Stat stat)
+        {
+            stat = default;
+            
+            var nativeHandle = new HANDLE((void*)handle.DangerousGetHandle());
+            BY_HANDLE_FILE_INFORMATION info = default;
+
+            if (Windows.GetFileInformationByHandle(nativeHandle, &info))
+            {
+                FromByHandleInformationToStat(in info, out stat, GetPathForHandle(nativeHandle) ?? "");
+                return FileSystemResult.Success;
+            }
+
+            return FileSystemResult.GenericError;
+        }
+
+        public static Exception? GetExceptionForLastError()
+        {
+            return Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
+        }
+        
+        private static FileSystemResult Win32_LStat(string filePath, out Stat fileStatus, out string? linkTarget, bool posixNotDirectory)
+        {
+            fileStatus = default;
+            linkTarget = null;
+            
+            WIN32_FILE_ATTRIBUTE_DATA nativeinfo = default;
+            BOOL success;
+            fixed (char* pPath = filePath)
+            {
+                success = Windows.GetFileAttributesExW(pPath, GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, &nativeinfo);
+            }
+
+            if (success)
+            {
+                FromFileAttributesToStat(in nativeinfo, out fileStatus, filePath, out linkTarget);
+                return FileSystemResult.Success;
+            }
+
+            var result = Windows.GetLastError() switch
+            {
+                ERROR.ERROR_ACCESS_DENIED => FileSystemResult.AccessDenied,
+                //ERROR.ERROR_DIRECTORY => FileSystemResult.NotDirectory,
+                _ => FileSystemResult.NotFound
+            };
+
+            if (result == FileSystemResult.NotFound && posixNotDirectory)
+            {
+                string? tempPath = filePath;
+
+                while (true)
+                {
+                    tempPath = Path.GetDirectoryName(tempPath);
+
+                    if (tempPath == null)
+                        break;
+
+                    uint attributes;
+                    fixed (char* pPath = tempPath)
+                        attributes = Windows.GetFileAttributesW(pPath);
+
+                    if (attributes != Windows.INVALID_FILE_ATTRIBUTES)
+                    {
+                        if (((FileAttributes)attributes & FileAttributes.Directory) == 0)
+                        {
+                            result = FileSystemResult.NotDirectory;
+                        }
+
+                        break;
+                    }
+                }
+            }
+
+            return result;
+        }
+        
+        private static void FromByHandleInformationToStat(
+            in BY_HANDLE_FILE_INFORMATION fileInfo,
+            out Stat fileStatus,
+            string filePath)
+        {
+            fileStatus = default;
+        
+            var attributes = (FileAttributes)fileInfo.dwFileAttributes;
+
+            fileStatus.st_nlink = 1;
+            fileStatus.st_size = ((long)fileInfo.nFileSizeHigh << 32) | fileInfo.nFileSizeLow;
+
+            var mode = FilePermissions.S_IRUSR;
+            mode |= (attributes & FileAttributes.Directory) != 0 ? FilePermissions.S_IFDIR : FilePermissions.S_IFREG;
+        
+            if ((attributes & FileAttributes.ReadOnly) == 0)
+                mode |= FilePermissions.S_IWUSR;
+
+            fileStatus.st_mode = mode;
+        
+            (fileStatus.st_ctime, fileStatus.st_ctime_nsec) = ToUnixTime(in fileInfo.ftCreationTime);
+            (fileStatus.st_mtime, fileStatus.st_mtime_nsec) = ToUnixTime(in fileInfo.ftLastWriteTime);
+            (fileStatus.st_atime, fileStatus.st_atime_nsec) = ToUnixTime(in fileInfo.ftLastAccessTime);
+        
+            ReadOnlySpan<char> root = Path.GetPathRoot(filePath.AsSpan());
+
+            if (root.IsEmpty)
+            {
+                root = Path.GetPathRoot(Environment.CurrentDirectory.AsSpan());
+            }
+
+            fileStatus.st_rdev = fileStatus.st_dev = root.Length > 0 && char.IsAsciiLetter(root[0])
+                ? (ulong)(root[0] | 0x20) - 'a'
+                : 0;
+        }
+        
+        private static void FromFileAttributesToStat(in WIN32_FILE_ATTRIBUTE_DATA fileInfo, out Stat fileStatus, string? filePath, out string? linkTarget)
+        {
+            fileStatus = default;
+            linkTarget = null;
+        
+            var attributes = (FileAttributes)fileInfo.dwFileAttributes;
+
+            fileStatus.st_nlink = 1;
+            fileStatus.st_size = ((long)fileInfo.nFileSizeHigh << 32) | fileInfo.nFileSizeLow;
+
+            var mode = FilePermissions.S_IRUSR;
+
+            if ((attributes & FileAttributes.ReparsePoint) != 0 && filePath != null && TryWin32ReadLink(filePath, out linkTarget))
+            {
+                mode |= FilePermissions.S_IFLNK;
+            }
+            else
+            {
+                mode |= (attributes & FileAttributes.Directory) != 0 ? FilePermissions.S_IFDIR : FilePermissions.S_IFREG;
+            }
+
+            if ((attributes & FileAttributes.ReadOnly) == 0)
+                mode |= FilePermissions.S_IWUSR;
+
+            fileStatus.st_mode = mode;
+        
+            (fileStatus.st_ctime, fileStatus.st_ctime_nsec) = ToUnixTime(in fileInfo.ftCreationTime);
+            (fileStatus.st_mtime, fileStatus.st_mtime_nsec) = ToUnixTime(in fileInfo.ftLastWriteTime);
+            (fileStatus.st_atime, fileStatus.st_atime_nsec) = ToUnixTime(in fileInfo.ftLastAccessTime);
+        
+            ReadOnlySpan<char> root = Path.GetPathRoot(filePath.AsSpan());
+
+            if (root.IsEmpty)
+            {
+                root = Path.GetPathRoot(Environment.CurrentDirectory.AsSpan());
+            }
+
+            fileStatus.st_rdev = fileStatus.st_dev = root.Length > 0 && char.IsAsciiLetter(root[0])
+                ? (ulong)(root[0] | 0x20) - 'a'
+                : 0;
+        }
+        
+        // Aggressive Inlining option likely not necessary,
+        // but I figure it's best to be explicit with what I want to happen.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static (long unixSeconds, long unixNSeconds) ToUnixTime(in FILETIME time)
+        {
+            const long WindowsToUnixEpochTicks = 116_444_736_000_000_000L;
+
+            long fileTime = BitConverter.IsLittleEndian
+                ? Unsafe.ReadUnaligned<long>(ref Unsafe.As<FILETIME, byte>(ref Unsafe.AsRef(in time)))
+                : ((long)time.dwHighDateTime << 32) | time.dwLowDateTime;
+            
+            (long unixTime, long nanoseconds) = Math.DivRem(fileTime - WindowsToUnixEpochTicks, 10_000_000L);
+            return (unixTime, nanoseconds * 100);
+        }
+    }
+
+    private struct UnixFileSystem : IFileSystem
+    {
+        public static FileSystemResult CreateDirectory(string path, UnixFileMode mode)
+        {
+            if (Syscall.mkdir(path, (FilePermissions)mode) == 0)
+            {
+                return FileSystemResult.Success;
+            }
+            
+            var error = Syscall.GetLastError();
+            switch (error)
+            {
+                case Errno.ENOENT:
+                    return FileSystemResult.ParentNotFound;
+                case Errno.EACCES:
+                    return FileSystemResult.AccessDenied;
+                case Errno.ENOTDIR:
+                    return FileSystemResult.NotDirectory;
+                default:
+                    return FileSystemResult.GenericError;
+            }
+        }
+
+        public static FileSystemResult DeleteEntry(string path)
+        {
+            if (Syscall.unlink(path) == 0)
+            {
+                return FileSystemResult.Success;
+            }
+
+            var error = Syscall.GetLastError();
+            switch (error)
+            {
+                case Errno.ENOENT:
+                    return FileSystemResult.NotFound;
+                case Errno.EACCES:
+                    return FileSystemResult.AccessDenied;
+                case Errno.ENOTDIR:
+                    return FileSystemResult.NotDirectory;
+                default:
+                    return FileSystemResult.GenericError;
+            }
+        }
+
+        public static FileSystemResult QueryStat(string path, out Stat stat)
+        {
+            if (Syscall.stat(path, out stat) == 0)
+            {
+                return FileSystemResult.Success;
+            }
+
+            var error = Syscall.GetLastError();
+            switch (error)
+            {
+                case Errno.ENOENT:
+                    return FileSystemResult.NotFound;
+                case Errno.EACCES:
+                    return FileSystemResult.AccessDenied;
+                case Errno.ENOTDIR:
+                    return FileSystemResult.NotDirectory;
+                default:
+                    return FileSystemResult.GenericError;
+            }
+        }
+
+        public static FileSystemResult QueryLinkStat(string path, out Stat stat, bool posixly)
+        {
+            if (Syscall.lstat(path, out stat) == 0)
+            {
+                return FileSystemResult.Success;
+            }
+
+            var error = Syscall.GetLastError();
+            switch (error)
+            {
+                case Errno.ENOENT:
+                    return FileSystemResult.NotFound;
+                case Errno.EACCES:
+                    return FileSystemResult.AccessDenied;
+                case Errno.ENOTDIR:
+                    return FileSystemResult.NotDirectory;
+                default:
+                    return FileSystemResult.GenericError;
+            }
+        }
+
+        public static FileSystemResult QueryHandleStat(SafeFileHandle handle, out Stat stat)
+        {
+            if (Syscall.fstat(checked((int)handle.DangerousGetHandle()), out stat) == 0)
+            {
+                return FileSystemResult.Success;
+            }
+
+            return FileSystemResult.GenericError;
+        }
+
+        public static Exception? GetExceptionForLastError()
+        {
+            return GetException();
+
+            [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "CreateExceptionForLastError")]
+            static extern Exception GetException([UnsafeAccessorType("Mono.Unix.UnixMarshal")] object? inst = null);
         }
     }
 }

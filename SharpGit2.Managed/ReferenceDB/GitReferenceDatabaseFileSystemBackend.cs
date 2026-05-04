@@ -371,7 +371,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     {
         this.ThrowIfReferencePathNotAvailable(new_name, old_name, force);
 
-        var oldReference = this.Lookup(old_name) ?? throw new Git2ReferenceException($"Original reference '{old_name}' does not exist!");
+        var oldReference = this.Lookup(old_name) ?? throw new GitReferenceException($"Original reference '{old_name}' does not exist!");
         GitReference newReference;
         
         using (var @lock = this.LooseLock(oldReference.ReferenceName))
@@ -493,7 +493,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     private void WriteTail(GitReference reference, GitFileBuffer file, bool updateReflog, GitSignature signature, string? message, string oldSymbolicTarget)
     {
         if (!DoesOldValueMatch(reference.ReferenceName, oldSymbolicTarget))
-            throw new Git2ReferenceException("Old reference value does not match!");
+            throw new GitReferenceException("Old reference value does not match!");
         
         this.WriteTail(reference, file, updateReflog, signature, message);
     }
@@ -501,7 +501,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     private void WriteTail(GitReference reference, GitFileBuffer file, bool updateReflog, GitSignature signature, string? message, in GitObjectID oldDirectTarget)
     {
         if (!DoesOldValueMatch(reference.ReferenceName, in oldDirectTarget))
-            throw new Git2ReferenceException("Old reference value does not match!");
+            throw new GitReferenceException("Old reference value does not match!");
         
         this.WriteTail(reference, file, updateReflog, signature, message);
     }
@@ -517,7 +517,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     private void DeleteTail(GitFileBuffer file, string referenceName, string oldSymbolicTarget)
     {
         if (!this.DoesOldValueMatch(referenceName, oldSymbolicTarget))
-            throw new Git2ReferenceException("Old reference value does not match!");
+            throw new GitReferenceException("Old reference value does not match!");
         
         this.DeleteTail(file, referenceName);
     }
@@ -525,7 +525,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     private void DeleteTail(GitFileBuffer file, string referenceName, in GitObjectID oldDirectTarget)
     {
         if (!this.DoesOldValueMatch(referenceName, in oldDirectTarget))
-            throw new Git2ReferenceException("Old reference value does not match!");
+            throw new GitReferenceException("Old reference value does not match!");
         
         this.DeleteTail(file, referenceName);
     }
@@ -562,7 +562,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         if (!force && this.Exists(newName))
         {
-            throw new Git2ReferenceException(
+            throw new GitReferenceException(
                 $"Failed to write reference '{newName}': a reference with that name already exists.");
         }
         
@@ -573,7 +573,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             {
                 if (!IsReferenceAvailable(oldName, newName, refName))
                 {
-                    throw new Git2ReferenceException($"Path to reference '{newName}' collides with an existing path");
+                    throw new GitReferenceException($"Path to reference '{newName}' collides with an existing path");
                 }
             }
         }
@@ -742,7 +742,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             }
             catch (Exception e)
             {
-                throw new Git2OSException($"Failed to rename reflog for '{new_name}'", e);
+                throw new GitOSException($"Failed to rename reflog for '{new_name}'", e);
             }
         }
         catch
@@ -843,7 +843,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             // in the way.
             if (!FileSystemHelpers.DeleteDirectoryRecursive(path))
             {
-                throw new Git2ReferenceException(
+                throw new GitReferenceException(
                     $"Cannot create reflog at '{reference.ReferenceName}', there are reflogs beneath that folder");
             }
         }
@@ -1292,7 +1292,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         if (Directory.Exists(refPath))
         {
             if (!FileSystemHelpers.DeleteDirectoryRecursive(refPath))
-                throw new Git2ReferenceException(
+                throw new GitReferenceException(
                     $"Cannot lock ref '{referenceName}', there are refs beneath that folder");
         }
 

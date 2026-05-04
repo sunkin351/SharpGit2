@@ -134,6 +134,14 @@ internal struct ValueList<T>
         return _array.AsSpan(0, _count);
     }
 
+    public void TrimExcess()
+    {
+        if (_count >= (int)(_array.Length * 0.9))
+            return;
+
+        this.Capacity = _count;
+    }
+    
     [MemberNotNull(nameof(_array))]
     private void Grow(int newCap)
     {

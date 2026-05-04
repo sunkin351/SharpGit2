@@ -24,6 +24,7 @@ internal static class Constants
 
     public const string GitHeadFile = "HEAD";
     public const string GitDirFile = "gitdir";
+    public const string CommonDirFile = "commondir";
 
     public const string ObjectsDir = "objects/";
     public const UnixFileMode ObjectsDirMode = FileModeAllPermissions;
@@ -34,6 +35,7 @@ internal static class Constants
     public const string RefsRemotesDir = RefsDir + "remotes/";
     public const string RefsNotesDir = RefsDir + "notes/";
     public const string ReflogDir = "logs/";
+    public const string WorktreesDir = "worktrees/";
     
     public const UnixFileMode RefsDirMode = FileModeAllPermissions;
     public const UnixFileMode RefsFileMode = FileModeReadWritePermissions;
@@ -56,10 +58,17 @@ internal static class Constants
     public const int GitAbbrevDefault = 7;
 
     public const string GitRemoteOrigin = "origin";
-    public const int GitAutoCRLFDefault = 0;
+    public const int GitAutoCRLFDefault = GitConfigMapValues.AutoCrlfDefault;
+    public const int GitAutoCRLFFalse = 0;
+    public const int GitAutoCRLFTrue = 1;
+    public const int GitAutoCRLFInput = 2;
 
     public const int MaxReferenceNestingLevel = 10;
     public const int DefaultReferenceNestingLevel = 5;
+    
+    public const int MinimumObjectIDPrefixLength = 4;
+    public const int MaxPathLength = 4096;
+    public const string WorktreeLockFile = "locked";
 
     internal static readonly GitObjectID EmptyBlobSHA1 = new GitObjectID(
         GitObjectIDType.SHA1,

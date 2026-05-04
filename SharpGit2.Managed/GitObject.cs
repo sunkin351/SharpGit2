@@ -1,5 +1,7 @@
-﻿using JetBrains.Annotations;
+﻿using System.Security.Cryptography;
+using JetBrains.Annotations;
 using SharpGit2.Managed.Cache;
+using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed;
 
@@ -83,11 +85,42 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
     public bool Equals(GitObject? other)
     {
         return this.GetType() == other?.GetType()
-            && this.Oid.Equals(other.Oid);
+            && GitObjectID.Equals(in this.Oid, in other.Oid);
     }
 
     public GitObject Peel(GitObjectType targetType = GitObjectType.Any)
     {
         throw new NotImplementedException();
+    }
+    
+    internal abstract void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType);
+    
+    internal abstract void Parse(GitOdbObject obj, GitObjectIDType oidType);
+
+    internal static GitObject FromRaw(ReadOnlySpan<byte> data, GitObjectType objectType, GitObjectIDType oidType, GitRepository repository)
+    {
+        if (objectType is not GitObjectType.Commit
+            and not GitObjectType.Tree
+            and not GitObjectType.Blob
+            and not GitObjectType.Tag)
+        {
+            throw new ArgumentOutOfRangeException(nameof(objectType));
+        }
+        
+        ArgumentNullException.ThrowIfNull(repository);
+
+        GitObjectID objectId = GitObjectDatabase.Hash(data, objectType, oidType);
+        
+        GitObject obj = objectType switch
+        {
+            GitObjectType.Commit => new GitCommit(in objectId, repository),
+            GitObjectType.Tree => new GitTree(in objectId, repository),
+            GitObjectType.Blob => new GitBlob(in objectId, repository),
+            GitObjectType.Tag => new GitTag(in objectId, repository),
+        };
+
+        obj.Parse(data, oidType);
+
+        return obj;
     }
 }

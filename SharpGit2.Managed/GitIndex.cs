@@ -20,6 +20,8 @@ public sealed class GitIndex : IDisposable
         throw new NotImplementedException();
     }
 
+    public int EntryCount => throw new NotImplementedException();
+
     public void Dispose()
     {
         throw new NotImplementedException();

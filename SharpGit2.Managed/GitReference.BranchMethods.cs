@@ -1,0 +1,203 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using SharpGit2.Managed.Config;
+using SharpGit2.Managed.Internal;
+
+namespace SharpGit2.Managed;
+
+public sealed partial class GitReference
+{
+    internal string BranchGetName()
+    {
+        return Utilities.GetPooledString(this.BranchGetNameSpan());
+    }
+    
+    internal ReadOnlySpan<char> BranchGetNameSpan()
+    {
+        return GetBranchName(this.ReferenceName);
+    }
+    
+    internal static ReadOnlySpan<char> GetBranchName(string referenceName)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(referenceName);
+
+        if (referenceName.StartsWith(Constants.RefsHeadsDir)) // local branch
+        {
+            return referenceName.AsSpan(Constants.RefsHeadsDir.Length);
+        }
+        else if (referenceName.StartsWith(Constants.RefsRemotesDir)) // remote branch
+        {
+            return referenceName.AsSpan(Constants.RefsRemotesDir.Length);
+        }
+        else
+        {
+            throw new ArgumentException("Invalid branch reference name!");
+        }
+    }
+
+    internal bool BranchIsHead()
+    {
+        if (!this.IsBranch)
+            return false;
+
+        var head = this.Owner.GetHead();
+
+        if (head is null or { ReferenceType: GitReferenceType.Symbolic, ReferenceName: "HEAD" }) // Not found or unborn branch
+        {
+            return false;
+        }
+
+        return head.ReferenceName == this.ReferenceName;
+    }
+
+    internal bool BranchIsCheckedOut()
+    {
+        if (!this.IsBranch)
+        {
+            return false;
+        }
+
+        var branchReferenceName = this.ReferenceName;
+
+        foreach (var worktree in this.Owner.EnumerateWorktreesInternal())
+        {
+            var head = worktree.References.Lookup(Constants.GitHeadFile);
+
+            if (head is not { ReferenceType: GitReferenceType.Symbolic })
+                continue;
+
+            if (head.SymbolicTarget == branchReferenceName)
+                return true;
+        }
+
+        return false;
+    }
+
+    internal bool BranchTryGetUpstream([NotNullWhen(true)] out GitReference? upstream)
+    {
+        upstream = null;
+        
+        var owner = this.Owner;
+
+        var upstreamName = owner.BranchUpstreamName(this.ReferenceName);
+
+        if (upstreamName == null)
+            return false;
+
+        var reference = owner.ReferenceLookup(upstreamName);
+
+        if (reference == null)
+            return false;
+
+        upstream = reference;
+        return true;
+    }
+
+    internal void BranchSetUpstream(string? branchName)
+    {
+        var referenceName = this.ReferenceName;
+        
+        if (!ReferenceNameIsBranch(referenceName))
+            ThrowNotLocalBranch(referenceName);
+
+        var owner = this.Owner;
+        var config = owner.Config;
+
+        var shortName = GetBranchName(referenceName);
+
+        if (string.IsNullOrEmpty(branchName))
+        {
+            config.DeleteEntry($"branch.{shortName}.remote");
+            config.DeleteEntry($"branch.{shortName}.merge");
+            return;
+        }
+
+        GitReference? upstream;
+        bool local;
+        if ((upstream = owner.BranchLookup(branchName, GitBranchType.Local)) != null)
+        {
+            local = true;
+        }
+        else if ((upstream = owner.BranchLookup(branchName, GitBranchType.Remote)) != null)
+        {
+            local = false;
+        }
+        else
+        {
+            throw new GitReferenceException($"Cannot set upstream for branch '{shortName}', given upstream branch was not found!");
+        }
+
+        string remoteName = local ? "." : owner.BranchRemoteName(upstream.ReferenceName)!;
+
+        Debug.Assert(remoteName != null);
+
+        config.Set($"branch.{shortName}.remote", remoteName);
+
+        string mergeRefSpec;
+        if (local)
+        {
+            mergeRefSpec = upstream.ReferenceName;
+        }
+        else
+        {
+            var remote = owner.RemoteLookup(remoteName);
+
+            mergeRefSpec = remote?.MatchingDestinationRefSpec(upstream.ReferenceName)?.Transform(upstream.ReferenceName);
+        }
+
+        config.Set($"branch.{shortName}.merge", mergeRefSpec);
+    }
+
+    internal GitReference BranchMove(string newName, bool force)
+    {
+        if (!this.IsBranch)
+        {
+            ThrowNotLocalBranch(this.ReferenceName);
+        }
+
+        string newReferenceName = GitPath.PosixJoin(Constants.RefsHeadsDir, newName);
+
+        var newReference = this.Rename(newReferenceName, force, $"branch: renamed {this.ReferenceName} to {newReferenceName}");
+
+        string oldConfigSection = $"branch.{this.BranchGetNameSpan()}";
+        string newConfigSection = $"branch.{newName}";
+        
+        GitConfig.RenameSection(this.Owner, oldConfigSection, newConfigSection);
+
+        return newReference;
+    }
+
+    internal void BranchDelete()
+    {
+        if (this.BranchIsHead())
+        {
+            throw new GitReferenceException(
+                $"Cannot delete branch '{this.ReferenceName}' as it is the current HEAD of the repository!");
+        }
+
+        if (this.IsBranch && this.BranchIsCheckedOut())
+        {
+            throw new GitReferenceException(
+                $"Cannot delete branch '{this.ReferenceName}' as it is the current HEAD of a linked repository!");
+        }
+
+        string configSection = $"branch.{this.BranchGetNameSpan()}";
+
+        GitConfig.RenameSection(this.Owner, configSection, null);
+        
+        this.Delete();
+    }
+    
+    internal static void ThrowNotLocalBranch(string referenceName)
+    {
+        throw new GitReferenceException($"Reference '{referenceName}' is not a local branch!");
+    }
+
+    internal static bool BranchNameIsValid(string name)
+    {
+        if (string.IsNullOrEmpty(name) || name.StartsWith('-') || name == Constants.GitHeadFile)
+            return false;
+
+        return IsReferenceNameValid($"{Constants.RefsHeadsDir}{name}");
+    }
+}

@@ -30,7 +30,7 @@ public enum GitReferenceFormat
 }
 
 [PublicAPI]
-public sealed class GitReference : IComparable<GitReference>
+public sealed partial class GitReference : IComparable<GitReference>
 {
     internal const GitReferenceFormat PrecomposeUnicodeFlag = (GitReferenceFormat)(1 << 16);
     internal const GitReferenceFormat ValidationDisableFlag = (GitReferenceFormat)(1 << 15);

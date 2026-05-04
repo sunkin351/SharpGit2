@@ -206,7 +206,7 @@ internal sealed class GitGrafts
         {
             AdvanceWhitespace();
 
-            if (Utilities.TryParseLong(CurrentLine.AsSpan(_linePos), out long value, out int consumed, numberBase))
+            if (Utilities.TryParseInt64(CurrentLine.AsSpan(_linePos), out long value, out int consumed, numberBase))
             {
                 AdvanceCharacters(consumed);
                 return value;

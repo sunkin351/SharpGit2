@@ -1,3 +1,5 @@
+using SharpGit2.Managed.ObjectDB;
+
 namespace SharpGit2.Managed;
 
 public sealed class GitTag : GitObject
@@ -12,4 +14,14 @@ public sealed class GitTag : GitObject
     }
 
     public ref readonly GitObjectID Target => throw new NotImplementedException();
+
+    internal override void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType)
+    {
+        throw new NotImplementedException();
+    }
+
+    internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
+    {
+        throw new NotImplementedException();
+    }
 }

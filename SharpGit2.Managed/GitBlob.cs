@@ -1,4 +1,5 @@
 ﻿using JetBrains.Annotations;
+using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed;
 
@@ -21,6 +22,16 @@ public sealed class GitBlob : GitObject
     }
 
     public Stream GetContentStream()
+    {
+        throw new NotImplementedException();
+    }
+
+    internal override void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType)
+    {
+        throw new NotImplementedException();
+    }
+
+    internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
     {
         throw new NotImplementedException();
     }

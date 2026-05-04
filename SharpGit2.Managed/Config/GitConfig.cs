@@ -49,7 +49,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
         if (path != null && !GitPath.OwnerIs(path, GitPath.PathOwnerType.CurrentUser | GitPath.PathOwnerType.Administrator))
         {
-            throw new Git2ConfigException("programdata path has invalid ownership!");
+            throw new GitConfigException("programdata path has invalid ownership!");
         }
 
         return path;
@@ -227,7 +227,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
             goto FailParse;
         }
 
-        if (Utilities.TryParseLong(value, out result, out int consumed))
+        if (Utilities.TryParseInt64(value, out result, out int consumed))
         {
             if ((uint)consumed < (uint)value.Length)
             {
@@ -597,19 +597,19 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
                 string? value = this.GetString("core.autocrlf");
 
                 if (value == null)
-                    return Constants.GitAutoCRLFDefault;
+                    return GitConfigMapValues.AutoCrlfDefault;
                 
                 if (TryParseBoolean(value, out bool x))
                 {
-                    return x ? 1 : 0;
+                    return x ? GitConfigMapValues.AutoCrlfTrue : GitConfigMapValues.AutoCrlfFalse;
                 }
                 else if (value == "input")
                 {
-                    return 2;
+                    return GitConfigMapValues.AutoCrlfInput;
                 }
                 else
                 {
-                    throw new Git2ConfigException($"Failed to map `core.autocrlf` value! Found Value: '{value}'");
+                    throw new GitConfigException($"Failed to map `core.autocrlf` value! Found Value: '{value}'");
                 }
             }
 
@@ -619,11 +619,11 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
                 return value switch
                 {
-                    null => 0,
-                    "crlf" => 1,
-                    "lf" => 2,
-                    "native" => OperatingSystem.IsWindows() ? 1 : 2,
-                    _ => throw new Git2ConfigException($"Failed to map `core.eol` value! Found value: '{value}'")
+                    null => GitConfigMapValues.Eol_Unset,
+                    "crlf" => GitConfigMapValues.Eol_CRLF,
+                    "lf" => GitConfigMapValues.Eol_LF,
+                    "native" => OperatingSystem.IsWindows() ? GitConfigMapValues.Eol_CRLF : GitConfigMapValues.Eol_LF,
+                    _ => throw new GitConfigException($"Failed to map `core.eol` value! Found value: '{value}'")
                 };
             }
 
@@ -665,7 +665,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
                 if (TryParseBoolean(value, out bool x) && !x)
                     return GitObjectID.MaxHexSize;
 
-                throw new Git2ConfigException($"Failed to map `core.abbrev` value! Found value: '{value}'");
+                throw new GitConfigException($"Failed to map `core.abbrev` value! Found value: '{value}'");
             }
 
             case GitConfigMapItem.Precompose:
@@ -686,7 +686,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
                 if (value == "warn")
                     return 2;
                 
-                throw new Git2ConfigException($"Failed to map `core.safecrlf` value! Found value: '{value}'");
+                throw new GitConfigException($"Failed to map `core.safecrlf` value! Found value: '{value}'");
             }
 
             case GitConfigMapItem.LogalLRefUpdates:
@@ -694,15 +694,15 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
                 string? value = this.GetString("core.logallrefupdates");
 
                 if (value == null)
-                    return 2; // unset
+                    return GitConfigMapValues.LogalLRefUpdatesUnset; // unset
                 
                 if (TryParseBoolean(value, out bool x))
-                    return x ? 1 : 0;
+                    return x ? GitConfigMapValues.LogalLRefUpdatesTrue : GitConfigMapValues.LogalLRefUpdatesFalse;
 
                 if (value == "always")
-                    return 3;
+                    return GitConfigMapValues.LogalLRefUpdatesAlways;
                 
-                throw new Git2ConfigException($"Failed to map `core.logallrefupdates` value! Found value: '{value}'");
+                throw new GitConfigException($"Failed to map `core.logallrefupdates` value! Found value: '{value}'");
             }
 
             case GitConfigMapItem.ProtectHFS:
@@ -779,7 +779,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
     public void SetMultiVar(string name, Regex regex, string value)
     {
-        var backend = this.GetWriter() ?? throw new Git2ConfigException($"Cannot set '{name}': The configuration is read-only!");
+        var backend = this.GetWriter() ?? throw new GitConfigException($"Cannot set '{name}': The configuration is read-only!");
         
         backend.SetMultiVar(name, regex, value);
     }
@@ -940,7 +940,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
     public GitTransaction Lock()
     {
-        var instance = this.GetWriter() ?? throw new Git2ConfigException("Cannot lock: the configuration is read-only!");
+        var instance = this.GetWriter() ?? throw new GitConfigException("Cannot lock: the configuration is read-only!");
         
         instance.Lock();
 

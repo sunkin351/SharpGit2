@@ -600,11 +600,11 @@ internal static class SystemDirectory
         var x = new Passwd();
 
         if (Syscall.getpwuid_r(uid, x, out var result) != 0)
-            throw new Git2OSException("Failed to get passwd entry!");
+            throw new GitOSException("Failed to get passwd entry!");
 
         if (result == null)
         {
-            throw new Git2OSException("No passwd entry found for user!");
+            throw new GitOSException("No passwd entry found for user!");
         }
 
         return x.pw_dir;

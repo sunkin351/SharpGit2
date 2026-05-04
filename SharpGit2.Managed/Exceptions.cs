@@ -6,40 +6,78 @@ public class Git2Exception : Exception
     {
     }
 
-    public Git2Exception(string message, Exception innerException) : base(message, innerException)
+    public Git2Exception(string message, Exception? innerException) : base(message, innerException)
     {
     }
 }
 
-public class Git2OSException : Git2Exception
+public class GitOSException : Git2Exception
 {
-    public Git2OSException(string message) : base(message)
+    public GitOSException(string message) : base(message)
     {
     }
 
-    public Git2OSException(string message, Exception innerException) : base(message, innerException)
+    public GitOSException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+
+    public GitOSException(string message, uint errorCode) : base(message)
+    {
+        this.HResult = (int)errorCode;
+    }
+}
+
+public class GitFileSystemException : Git2Exception
+{
+    public GitFileSystemException(string message) : base(message)
+    {
+    }
+
+    public GitFileSystemException(string message, Exception? innerException) : base(message, innerException)
     {
     }
 }
 
-public class Git2ConfigException : Git2Exception
+public class GitConfigException : Git2Exception
 {
-    public Git2ConfigException(string message) : base(message)
+    public GitConfigException(string message) : base(message)
     {
     }
 
-    public Git2ConfigException(string message, Exception innerException) : base(message, innerException)
+    public GitConfigException(string message, Exception innerException) : base(message, innerException)
     {
     }
 }
 
-public class Git2ReferenceException : Git2Exception
+public class GitReferenceException : Git2Exception
 {
-    public Git2ReferenceException(string message) : base(message)
+    public GitReferenceException(string message) : base(message)
     {
     }
 
-    public Git2ReferenceException(string message, Exception innerException) : base(message, innerException)
+    public GitReferenceException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+public class GitObjectDatabaseException : Git2Exception
+{
+    public GitObjectDatabaseException(string message) : base(message)
+    {
+    }
+
+    public GitObjectDatabaseException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+public class GitWorktreeException : Git2Exception
+{
+    public GitWorktreeException(string message) : base(message)
+    {
+    }
+
+    public GitWorktreeException(string message, Exception innerException) : base(message, innerException)
     {
     }
 }

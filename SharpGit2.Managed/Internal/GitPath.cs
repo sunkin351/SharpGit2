@@ -220,7 +220,7 @@ internal static class GitPath
         }
     }
 
-    public static bool PathStringIsValid(GitRepository? repo, ReadOnlySpan<char> path, FileAttributes filemode, ValidationFlags flags)
+    public static bool PathStringIsValid(GitRepository? repo, ReadOnlySpan<char> path, FilePermissions filemode, ValidationFlags flags)
     {
         // Upgrade the ".git" checks based on platform
         if ((flags & ValidationFlags.RejectDotGit) != 0)
@@ -484,6 +484,9 @@ internal static class GitPath
 
     public static string PosixJoin(string? path1, string? path2)
     {
+        if (!OperatingSystem.IsWindows())
+            return Path.Join(path1, path2);
+        
         if (string.IsNullOrEmpty(path1))
             return path2 ?? "";
 
@@ -513,26 +516,7 @@ internal static class GitPath
         }
         else
         {
-            int x = Unsafe.BitCast<bool, byte>(path1.EndsWith('/'));
-            Debug.Assert(x <= 1); // Assert that the bool was 0 or 1
-
-            int y = Unsafe.BitCast<bool, byte>(path2.StartsWith('/'));
-            Debug.Assert(y <= 1);
-
-            x += y;
-
-            switch (x)
-            {
-                case 0:
-                    return string.Concat(path1, "/", path2);
-                case 1:
-                    return string.Concat(path1, path2);
-                case 2:
-                    path2 = path2[1..];
-                    goto case 1;
-                default:
-                    throw new UnreachableException();
-            }
+            return Path.Join(path1, path2);
         }
     }
 
@@ -676,7 +660,7 @@ internal static class GitPath
         }
     }
 
-    internal static int ComparePaths(ReadOnlySpan<char> path1, bool isDir1, ReadOnlySpan<char> path2, bool isDir2)
+    internal static int ComparePaths(ReadOnlySpan<char> path1, bool isDir1, ReadOnlySpan<char> path2, bool isDir2, bool ignoreCase = false)
     {
         Debug.Assert(!EndsWithDirectorySeparator(path1));
         Debug.Assert(!EndsWithDirectorySeparator(path2));
@@ -688,6 +672,7 @@ internal static class GitPath
             return path1.Length.CompareTo(path2.Length);
         }
 
+        
         int cmp;
         if (OperatingSystem.IsWindows())
         {
@@ -762,7 +747,7 @@ internal static class GitPath
                     {
                         int index = Vector512.IndexOfWhereAllBitsSet(~Vector512.Equals(p1Val, p2Val));
 
-                        // guarenteed to not be equal, so don't check for it
+                        // guaranteed to not be equal, so don't check for it
                         return p1Val[index] < p2Val[index] ? -1 : 1;
                     }
 
@@ -780,7 +765,7 @@ internal static class GitPath
                 {
                     int index = Vector512.IndexOfWhereAllBitsSet(~Vector512.Equals(p1Val, p2Val));
 
-                    // guarenteed to not be equal, so don't check for it
+                    // guaranteed to not be equal, so don't check for it
                     return p1Val[index] < p2Val[index] ? -1 : 1;
                 }
             }
@@ -805,7 +790,7 @@ internal static class GitPath
                     {
                         int index = Vector256.IndexOfWhereAllBitsSet(~Vector256.Equals(p1Val, p2Val));
 
-                        // guarenteed to not be equal, so don't check for it
+                        // guaranteed to not be equal, so don't check for it
                         return p1Val[index] < p2Val[index] ? -1 : 1;
                     }
 
@@ -823,7 +808,7 @@ internal static class GitPath
                 {
                     int index = Vector256.IndexOfWhereAllBitsSet(~Vector256.Equals(p1Val, p2Val));
 
-                    // guarenteed to not be equal, so don't check for it
+                    // guaranteed to not be equal, so don't check for it
                     return p1Val[index] < p2Val[index] ? -1 : 1;
                 }
             }
@@ -848,7 +833,7 @@ internal static class GitPath
                     {
                         int index = Vector128.IndexOfWhereAllBitsSet(~Vector128.Equals(p1Val, p2Val));
 
-                        // guarenteed to not be equal, so don't check for it
+                        // guaranteed to not be equal, so don't check for it
                         return p1Val[index] < p2Val[index] ? -1 : 1;
                     }
 
@@ -866,7 +851,7 @@ internal static class GitPath
                 {
                     int index = Vector128.IndexOfWhereAllBitsSet(~Vector128.Equals(p1Val, p2Val));
 
-                    // guarenteed to not be equal, so don't check for it
+                    // guaranteed to not be equal, so don't check for it
                     return p1Val[index] < p2Val[index] ? -1 : 1;
                 }
             }
@@ -1266,7 +1251,7 @@ internal static class GitPath
             static unsafe void* FileOwnerSID(string path)
             {
                 if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1))
-                    throw new Git2OSException("Only Windows versions higher than NT 6.1 are supported!");
+                    throw new GitOSException("Only Windows versions higher than NT 6.1 are supported!");
 
                 void* owner_sid = null, descriptor = null;
                 uint ret;
@@ -1284,11 +1269,11 @@ internal static class GitPath
                     }
                     else if (ret != ERROR.ERROR_SUCCESS)
                     {
-                        throw new Git2OSException("Failed to get security information!");
+                        throw new GitOSException("Failed to get security information!");
                     }
                     else if (!Windows.IsValidSid(owner_sid))
                     {
-                        throw new Git2OSException("File owner is not valid!");
+                        throw new GitOSException("File owner is not valid!");
                     }
 
                     return sid_dup(owner_sid);
@@ -1310,7 +1295,7 @@ internal static class GitPath
                 if (Windows.GetTokenInformation((HANDLE)currentProcess.Handle, TOKEN_INFORMATION_CLASS.TokenUser, null, 0, &len)
                     || Windows.GetLastError() != ERROR.ERROR_INSUFFICIENT_BUFFER)
                 {
-                    throw new Git2OSException("Could not lookup token metadata!");
+                    throw new GitOSException("Could not lookup token metadata!");
                 }
 
                 TOKEN_USER* info = (TOKEN_USER*)NativeMemory.AllocZeroed(len);
@@ -1321,7 +1306,7 @@ internal static class GitPath
                 {
                     if (!Windows.GetTokenInformation((HANDLE)currentProcess.Handle, TOKEN_INFORMATION_CLASS.TokenUser, info, len, &len))
                     {
-                        throw new Git2OSException("Could not lookup current user!");
+                        throw new GitOSException("Could not lookup current user!");
                     }
 
                     return sid_dup(info->User.Sid);
@@ -1347,7 +1332,7 @@ internal static class GitPath
                 {
                     NativeMemory.Free(new_sid);
 
-                    throw new Git2OSException("Could not duplicate SID!");
+                    throw new GitOSException("Could not duplicate SID!");
                 }
 
                 return new_sid;
@@ -1359,7 +1344,7 @@ internal static class GitPath
             uint euid = Syscall.geteuid();
             if (Syscall.lstat(path, out var stat) != 0)
             {
-                throw Syscall.GetLastError() == Errno.ENOENT ? new FileNotFoundException(null, path) : new Git2OSException($"Could not stat '{path}'!");
+                throw Syscall.GetLastError() == Errno.ENOENT ? new FileNotFoundException(null, path) : new GitOSException($"Could not stat '{path}'!");
             }
 
             if ((ownerType & PathOwnerType.CurrentUser) != 0 && stat.st_uid == euid)
@@ -1389,11 +1374,11 @@ internal static class GitPath
     {
         if (OperatingSystem.IsWindows())
         {
-            if (path.StartsWith("\\??\\") || path.StartsWith("\\\\?\\"))
+            if (path.StartsWith(@"\??\") || path.StartsWith(@"\\?\"))
             {
                 path = path.Slice(4);
 
-                if (path.StartsWith("UNC\\"))
+                if (path.StartsWith(@"UNC\"))
                     path = path.Slice(4);
             }
         }
@@ -1401,43 +1386,43 @@ internal static class GitPath
         return path;
     }
 
-    private record struct RepoPathValidator(GitRepository? Repo, FileAttributes FileMode, ValidationFlags Flags) : IPathValidator
+    private record struct RepoPathValidator(GitRepository? Repo, FilePermissions FileMode, ValidationFlags Flags) : IPathValidator
     {
         public readonly bool ValidateComponent(ReadOnlySpan<char> component)
         {
-            if ((Flags & ValidationFlags.RejectDotGitHFS) != 0)
+            if ((this.Flags & ValidationFlags.RejectDotGitHFS) != 0)
             {
                 if (!ValidateDotGitHFSGeneric(component, "git"))
                     return false;
 
-                if ((FileMode & FileAttributes.ReparsePoint) != 0 // symbolic links are reparse points on Windows
+                if ((this.FileMode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK
                     && PathIsGitFile(component, GitFile.GitModules, FileSystem.HFS))
                 {
                     return false;
                 }
             }
 
-            if ((Flags & ValidationFlags.RejectDotGitNTFS) != 0)
+            if ((this.Flags & ValidationFlags.RejectDotGitNTFS) != 0)
             {
                 if (!ValidateDotGitNTFS(Repo, component))
                     return false;
 
-                if ((FileMode & FileAttributes.ReparsePoint) != 0 // symbolic links are reparse points on Windows
+                if ((FileMode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK
                     && PathIsGitFile(component, GitFile.GitModules, FileSystem.NTFS))
                 {
                     return false;
                 }
             }
 
-            if ((Flags & (ValidationFlags.RejectDotGitHFS | ValidationFlags.RejectDotGitNTFS)) == 0
-                && (Flags & ValidationFlags.RejectDotGitLiteral) != 0)
+            if ((this.Flags & (ValidationFlags.RejectDotGitHFS | ValidationFlags.RejectDotGitNTFS)) == 0
+                && (this.Flags & ValidationFlags.RejectDotGitLiteral) != 0)
             {
                 if (component.StartsWith(".git", StringComparison.OrdinalIgnoreCase))
                 {
                     if (component.Length == 4)
                         return false;
 
-                    if ((FileMode & FileAttributes.ReparsePoint) != 0
+                    if ((this.FileMode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK
                         && component.Equals(".gitmodules", StringComparison.OrdinalIgnoreCase))
                     {
                         return false;
@@ -1838,7 +1823,7 @@ internal static class GitPath
                 }
                 catch (Exception e)
                 {
-                    throw new Git2OSException($"Cannot overwrite existing file '{target}'!", e);
+                    throw new GitOSException($"Cannot overwrite existing file '{target}'!", e);
                 }
             }
 
@@ -1984,7 +1969,7 @@ internal static class GitPath
                     }
                     catch (Exception e)
                     {
-                        throw new Git2OSException($"Cannot overwrite file '{targetPath}'!", e);
+                        throw new GitOSException($"Cannot overwrite file '{targetPath}'!", e);
                     }
                 }
 

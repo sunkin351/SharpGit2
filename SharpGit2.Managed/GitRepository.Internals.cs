@@ -311,14 +311,14 @@ public sealed partial class GitRepository
         throw new NotImplementedException();
     }
 
-    internal bool ValidatePathStringLength(ReadOnlySpan<char> path)
+    internal void ValidatePathStringLength(ReadOnlySpan<char> path)
     {
-        throw new NotImplementedException();
+        GitPath.ValidatePathLength(this, path);
     }
 
-    internal bool IsPathStringValid(ReadOnlySpan<char> path, UnixFileMode file_mode, GitPath.ValidationFlags flags)
+    internal bool IsPathStringValid(ReadOnlySpan<char> path, FilePermissions file_mode, GitPath.ValidationFlags flags)
     {
-        throw new NotImplementedException();
+        return GitPath.PathStringIsValid(this, path, file_mode, flags);
     }
 
     private ImmutableArray<string> _reservedNames;
@@ -1484,7 +1484,7 @@ public sealed partial class GitRepository
             }
             catch (Exception e)
             {
-                throw new Git2OSException("Failed to mark Git repository folder as hidden!", e);
+                throw new GitOSException("Failed to mark Git repository folder as hidden!", e);
             }
         }
 
@@ -1739,8 +1739,22 @@ public sealed partial class GitRepository
             yield break;
         }
 
-        yield return GitRepository.Open(this.CommonDirectory);
+        using (var current = GitRepository.Open(this.CommonDirectory))
+        {
+            yield return current;
+        }
 
-        throw new NotImplementedException();
+        foreach (var name in this.WorktreeEnumerateNames())
+        {
+            var wt = this.WorktreeLookup(name);
+
+            if (wt == null)
+                continue;
+
+            using (var current = GitRepository.OpenFromWorktree(wt))
+            {
+                yield return current;
+            }
+        }
     }
 }

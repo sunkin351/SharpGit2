@@ -217,7 +217,7 @@ public sealed partial class GitRepository : IDisposable
 
     public static GitRepository OpenFromWorktree(GitWorktree worktree)
     {
-        string path = worktree.Gitlink_Path;
+        string path = worktree.GitLinkPath;
 
         if (!path.EndsWith(Constants.DotGit, StringComparison.OrdinalIgnoreCase))
         {
@@ -351,10 +351,16 @@ public sealed partial class GitRepository : IDisposable
     internal string? CommonDirectory;
 
     public string? Namespace { get; private set; }
-    public string RepositoryPath => this.GitLink;
+    public string RepositoryPath => this.GitDirectory;
     
-    internal string? IdentityName { get; private set; }
-    internal string? IdentityEmail { get; private set; }
+    public string? IdentityName { get; private set; }
+    public string? IdentityEmail { get; private set; }
+
+    public void SetIdentity(string name, string email)
+    {
+        this.IdentityName = name;
+        this.IdentityEmail = email;
+    }
 
     internal GitObjectIDType ObjectIdType { get; private set; } = GitObjectIDType.Default;
 
@@ -444,7 +450,7 @@ public sealed partial class GitRepository : IDisposable
         if (head.ReferenceType == GitReferenceType.Direct)
             return head;
 
-        return this.LookupReferenceResolved(head.SymbolicTarget!, -1);
+        return this.References.LookupResolved(head.SymbolicTarget!, -1);
     }
 
     public bool IsHeadUnborn => this.GetHead() == null; // TODO: Optimize this to be cheaper
@@ -476,7 +482,7 @@ public sealed partial class GitRepository : IDisposable
 
     public GitReference? LookupReferenceResolved(string referenceName, int maxNesting)
     {
-        throw new NotImplementedException();
+        return this.References.LookupResolved(referenceName, maxNesting);
     }
 
     public GitIndex? GetIndex()
@@ -513,7 +519,7 @@ public sealed partial class GitRepository : IDisposable
             
             handler.AppendFormatted(parentPath);
             
-            if (!GitPath.IsDirectorySeparator(parentPath[^1]))
+            if (!Path.EndsInDirectorySeparator(parentPath))
                 handler.AppendFormatted("/");
 
             if (name != null)
@@ -579,7 +585,7 @@ public sealed partial class GitRepository : IDisposable
 
     public bool IsEmpty()
     {
-        var head = this.References.Lookup(Constants.GitHeadFile);
+        var head = this.ReferenceLookup(Constants.GitHeadFile);
 
         Debug.Assert(head != null, "HEAD reference was null somehow!");
         
@@ -599,7 +605,7 @@ public sealed partial class GitRepository : IDisposable
             
             if (!GitReference.IsReferenceNameValid(branch))
             {
-                throw new Git2ConfigException("The value of init.defaultbranch is not a valid branch name!");
+                throw new GitConfigException("The value of init.defaultbranch is not a valid branch name!");
             }
         }
         else
@@ -611,25 +617,77 @@ public sealed partial class GitRepository : IDisposable
         return branch;
     }
 
-    public ObjectCollection Objects => new(this);
-
-    public readonly struct ObjectCollection(GitRepository parentRepository)
+    public void CheckoutHead(in GitCheckoutOptions options)
     {
-        private readonly GitRepository  _parentRepository = parentRepository;
-        private readonly GitObjectDatabase _database = parentRepository.ObjectDatabase;
+        throw new NotImplementedException();
+    }
+    
+    public BranchCollection Branches => new(this);
+    
+    [PublicAPI]
+    public readonly struct BranchCollection(GitRepository parentRepository)
+    {
+        private readonly ReferenceCollection _collection = parentRepository.References;
 
-        public GitObject Lookup(in GitObjectID id, GitObjectType type = GitObjectType.Any)
+        public GitReference Create(string branchName, GitCommit target, bool force)
         {
-            throw new NotImplementedException();
+            return parentRepository.BranchCreate(branchName, target, force);
         }
 
-        public GitBlob LookupBlob(in GitObjectID id) => (GitBlob)this.Lookup(in id, GitObjectType.Blob);
+        public GitReference Create(string branchName, GitAnnotatedCommit target, bool force)
+        {
+            return parentRepository.BranchCreate(branchName, target, force);
+        }
+
+        public IEnumerable<(GitBranch, GitBranchType)> EnumerateBranches(GitBranchType type)
+        {
+            return parentRepository.EnumerateBranches(type);
+        }
+
+        public GitReference? Lookup(string branchName, GitBranchType type)
+        {
+            return parentRepository.BranchLookup(branchName, type);
+        }
         
-        public GitCommit LookupCommit(in GitObjectID id) => (GitCommit)this.Lookup(in id, GitObjectType.Commit);
+        public string? GetUpstreamName(string referenceName) => parentRepository.BranchUpstreamName(referenceName);
+        
+        public string? GetRemoteName(string referenceName) => parentRepository.BranchRemoteName(referenceName);
+        
+        public string? GetUpstreamRemote(string referenceName) => parentRepository.BranchUpstreamRemote(referenceName);
 
-        public GitTag LookupTag(in GitObjectID id) => (GitTag)this.Lookup(in id, GitObjectType.Tag);
+        public string? GetUpstreamMerge(string referenceName) => parentRepository.BranchUpstreamMerge(referenceName);
+    }
 
-        public GitTree LookupTree(in GitObjectID id) => (GitTree)this.Lookup(in id, GitObjectType.Tree);
+    public ObjectCollection Objects => new(this);
+
+    [PublicAPI]
+    public readonly struct ObjectCollection(GitRepository parentRepository)
+    {
+        public GitObject Lookup(in GitObjectID id, GitObjectType type = GitObjectType.Any)
+        {
+            return parentRepository.ObjectLookup(in id, type);
+        }
+
+        public GitObject LookupPrefix(in GitObjectID id, ushort prefixLength, GitObjectType type = GitObjectType.Any)
+        {
+            return parentRepository.ObjectLookupPrefix(in id, prefixLength, type);
+        }
+
+        public GitBlob LookupBlob(in GitObjectID id) => (GitBlob)parentRepository.ObjectLookup(in id, GitObjectType.Blob);
+        
+        public GitCommit LookupCommit(in GitObjectID id) => (GitCommit)parentRepository.ObjectLookup(in id, GitObjectType.Commit);
+
+        public GitTag LookupTag(in GitObjectID id) => (GitTag)parentRepository.ObjectLookup(in id, GitObjectType.Tag);
+
+        public GitTree LookupTree(in GitObjectID id) => (GitTree)parentRepository.ObjectLookup(in id, GitObjectType.Tree);
+
+        public GitBlob LookupBlobPrefix(in GitObjectID id, ushort prefixLength) => (GitBlob)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Blob);
+        
+        public GitCommit LookupCommitPrefix(in GitObjectID id, ushort prefixLength) => (GitCommit)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Commit);
+
+        public GitTag LookupTagPrefix(in GitObjectID id, ushort prefixLength) => (GitTag)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Tag);
+
+        public GitTree LookupTreePrefix(in GitObjectID id, ushort prefixLength) => (GitTree)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Tree);
     }
 
     public ReferenceCollection References => new(this);
@@ -637,18 +695,16 @@ public sealed partial class GitRepository : IDisposable
     // This isn't decorated with anything like `IReadOnlyCollection<T>` because this is backed by the filesystem
     // instead of managed memory.
     [SuppressMessage("ReSharper", "ReplaceWithPrimaryConstructorParameter")]
+    [PublicAPI]
     public readonly struct ReferenceCollection(GitRepository parentRepository) : IEnumerable<GitReference>
     {
-        private readonly GitRepository _parentRepository = parentRepository;
-        private readonly GitReferenceDatabase _database = parentRepository.ReferenceDatabase;
-
         /// <summary>
         /// Whether any reference exists in this repository. This is an optimization point for <c>IsEmpty()</c>.
         /// </summary>
         /// <returns><see langword="true"/> if any references exist in this repository, otherwise <see langword="false"/></returns>
         public bool Any()
         {
-            return _database.EnumerateReferenceNames(null).Any();
+            return parentRepository.ReferencesEnumerateNames(null).Any();
         }
 
         public GitReference Create(
@@ -657,9 +713,7 @@ public sealed partial class GitRepository : IDisposable
             bool force,
             string? logMessage = null)
         {
-            var who = GitReference.LogSignature(_parentRepository);
-
-            return CreateReference(referenceName, in id, force, who, logMessage);
+            return parentRepository.ReferenceCreate(referenceName, in id, force, logMessage);
         }
         
         public GitReference Create(
@@ -668,9 +722,7 @@ public sealed partial class GitRepository : IDisposable
             bool force,
             string? logMessage = null)
         {
-            var who = GitReference.LogSignature(_parentRepository);
-
-            return CreateReference(referenceName, symbolicTarget, force, who, logMessage);
+            return parentRepository.ReferenceCreate(referenceName, symbolicTarget, force, logMessage);
         }
 
         public GitReference CreateMatching(
@@ -680,9 +732,7 @@ public sealed partial class GitRepository : IDisposable
             in GitObjectID oldId,
             string? logMessage = null)
         {
-            var who = GitReference.LogSignature(_parentRepository);
-
-            return CreateReference(referenceName, in id, force, who, logMessage, in oldId);
+            return parentRepository.ReferenceCreateMatching(referenceName, in id, force, in oldId, logMessage);
         }
 
         public GitReference CreateMatching(
@@ -692,9 +742,7 @@ public sealed partial class GitRepository : IDisposable
             string oldTarget,
             string? logMessage = null)
         {
-            var who = GitReference.LogSignature(_parentRepository);
-
-            return CreateReference(referenceName, symbolicTarget, force, who, logMessage, oldTarget);
+            return parentRepository.ReferenceCreateMatching(referenceName, symbolicTarget, force, oldTarget, logMessage);
         }
 
         /// <summary>
@@ -704,7 +752,7 @@ public sealed partial class GitRepository : IDisposable
         /// <returns></returns>
         public GitReference? Lookup(string referenceName)
         {
-            throw new NotImplementedException();
+            return parentRepository.ReferenceLookup(referenceName);
         }
 
         /// <summary>
@@ -715,134 +763,47 @@ public sealed partial class GitRepository : IDisposable
         /// <returns></returns>
         internal GitReference? LookupResolved(string referenceName, int maxDereference = -1)
         {
-            referenceName = GitReference.ReferenceNormalizeForRepo(_parentRepository, referenceName, true);
-            
-            GitReference? reference = _database.Resolve(referenceName, maxDereference);
-            
-            return maxDereference != 0 && reference is { ReferenceType: GitReferenceType.Symbolic } ? null : reference;
+            return parentRepository.ReferenceLookupResolved(referenceName, maxDereference);
         }
 
-        private static readonly (string?, string?)[] _dwimformatters = [
-            (null, null),
-            (Constants.RefsDir, null),
-            (Constants.RefsTagsDir, null),
-            (Constants.RefsHeadsDir, null),
-            (Constants.RefsRemotesDir, null),
-            (Constants.RefsRemotesDir, "/" + Constants.GitHeadFile)
-        ];
-        
         public GitReference? LookupByDWIM(string shorthand)
         {
-            string name = string.IsNullOrEmpty(shorthand) ? Constants.GitHeadFile : shorthand;
-
-            Span<char> buffer = stackalloc char[128];
-
-            bool foundValid = false;
-            foreach (var (before, after) in _dwimformatters)
-            {
-                var interpolate = new DefaultInterpolatedStringHandler(0, 3, null, buffer);
-                interpolate.AppendFormatted(before);
-                interpolate.AppendFormatted(name);
-                interpolate.AppendFormatted(after);
-
-                if (!GitReference.IsReferenceNameValid(interpolate.Text))
-                {
-                    buffer.Clear();
-                    continue;
-                }
-                
-                foundValid = true;
-                var reference = this.LookupResolved(interpolate.ToStringAndClear());
-
-                if (reference != null)
-                    return reference;
-            }
-
-            if (!foundValid)
-                throw new ArgumentException($"Could not use '{name}' as a valid reference name!");
-
-            return null;
+            return parentRepository.ReferenceLookupByDWIM(shorthand);
         }
 
         public bool Exists(string referenceName)
         {
-            throw new NotImplementedException();
+            return parentRepository.ReferenceExists(referenceName);
         }
 
         internal void UpdateTerminal(string referenceName, in GitObjectID oid, GitSignature? signature, string logMessage)
         {
-            var who = signature ?? GitReference.LogSignature(_parentRepository);
-
-            var database = _database;
-
-            var reference = database.Resolve(referenceName, -1);
-
-            if (reference == null) // not found
-            {
-                this.CreateReference(referenceName, in oid, false, who, logMessage);
-                return;
-            }
-
-            if (reference.ReferenceType == GitReferenceType.Symbolic)
-            {
-                this.CreateReference(reference.SymbolicTarget!, in oid, false, who, logMessage);
-            }
-            else
-            {
-                this.CreateReference(reference.ReferenceName, in oid, false, who, logMessage, in reference.DirectTarget);
-            }
+            parentRepository.ReferenceUpdateTerminal(referenceName, oid, signature, logMessage);
         }
 
         internal void UpdateForCommit(GitReference? reference, string referenceName, in GitObjectID id, string? operation)
         {
-            var commit = _parentRepository.LookupCommit(in id);
-            var reflogMessage =
-                $"{operation ?? "commit"}{commit.Parents.Length switch { 0 => " (initial)", 1 => "", _ => " (merge)" }}: {commit.Summary}";
-
-            var who = commit.Committer;
-
-            if (reference != null)
-            {
-                if (reference.ReferenceType != GitReferenceType.Direct)
-                    throw new InvalidOperationException("Cannot set OID on symbolic reference!");
-                
-                this.CreateReference(reference.ReferenceName, in id, true, who, reflogMessage, in reference.DirectTarget);
-            }
-            else
-            {
-                this.UpdateTerminal(referenceName, in id, who, reflogMessage);
-            }
+            parentRepository.ReferenceUpdateForCommit(reference, referenceName, in id, operation);
         }
 
         public void Remove(string referenceName)
         {
-            _database.Delete(referenceName);
+            parentRepository.ReferenceDelete(referenceName);
         }
 
         public bool TryNameToId(string referenceName, out GitObjectID id)
         {
-            var reference = this.LookupResolved(referenceName);
-
-            if (reference != null)
-            {
-                id = reference.DirectTarget;
-                return true;
-            }
-            
-            id = default;
-            return false;
+            return parentRepository.ReferenceTryNameToID(referenceName, out id);
         }
 
         public GitObjectID NameToId(string referenceName)
         {
-            var reference = this.LookupResolved(referenceName);
-            
-            return reference?.DirectTarget ?? throw new Git2Exception("Reference name not found!");
+            return parentRepository.ReferenceNameToID(referenceName);
         }
 
         public IEnumerator<GitReference> GetEnumerator()
         {
-            return _database.EnumerateReferences(null).GetEnumerator();
+            return parentRepository.ReferencesEnumerate(null).GetEnumerator();
         }
 
         IEnumerator IEnumerable.GetEnumerator()
@@ -850,83 +811,34 @@ public sealed partial class GitRepository : IDisposable
             return GetEnumerator();
         }
 
+        public IEnumerable<GitReference> EnumerateReferences()
+        {
+            return parentRepository.ReferencesEnumerate(null);
+        }
+        
+        public IEnumerable<GitReference> EnumerateReferences(string? glob)
+        {
+            return parentRepository.ReferencesEnumerate(glob);
+        }
+
         public IEnumerable<string> EnumerateReferenceNames()
         {
-            return _database.EnumerateReferenceNames(null);
+            return parentRepository.ReferencesEnumerateNames(null);
+        }
+
+        public IEnumerable<string> EnumerateReferenceNames(string? glob)
+        {
+            return parentRepository.ReferencesEnumerateNames(glob);
         }
 
         public bool HasLog(string referenceName)
         {
-            return _database.HasLog(referenceName);
+            return parentRepository.ReferenceHasLog(referenceName);
         }
 
         public void EnsureLog(string referenceName)
         {
-            _database.EnsureLog(referenceName);
-        }
-
-        private GitReference CreateReference(
-            string referenceName,
-            in GitObjectID oid,
-            bool force,
-            GitSignature signature,
-            string? logMessage)
-        {
-            string normalized = GitReference.ReferenceNormalizeForRepo(_parentRepository, referenceName, true);
-            
-            this.ValidateObjectID(in oid);
-            var reference = new GitReference(normalized, oid, null);
-
-            _database.Write(reference, force, signature, logMessage);
-
-            return reference;
-        }
-        
-        private GitReference CreateReference(
-            string referenceName,
-            in GitObjectID oid,
-            bool force,
-            GitSignature signature,
-            string? logMessage,
-            in GitObjectID oldId)
-        {
-            string normalized = GitReference.ReferenceNormalizeForRepo(_parentRepository, referenceName, true);
-
-            this.ValidateObjectID(in oid);
-            var reference = new GitReference(normalized, oid, null);
-
-            _database.Write(reference, force, signature, logMessage, oldId);
-
-            return reference;
-        }
-        
-        private GitReference CreateReference(
-            string referenceName,
-            string symbolicTarget,
-            bool force,
-            GitSignature signature,
-            string? logMessage,
-            string? oldTarget = null)
-        {
-            string normalized = GitReference.ReferenceNormalizeForRepo(_parentRepository, referenceName, true);
-            string normalizedTarget = GitReference.ReferenceNormalizeForRepo(_parentRepository, symbolicTarget, true);
-            
-            var reference = new GitReference(normalized, normalizedTarget);
-
-            if (oldTarget == null)
-                _database.Write(reference, force, signature, logMessage);
-            else
-                _database.Write(reference, force, signature, logMessage, oldTarget);
-
-            return reference;
-        }
-        
-        private void ValidateObjectID(in GitObjectID oid)
-        {
-            if (!_parentRepository.IsValidObjectId(in oid, GitObjectType.Any))
-            {
-                throw new ArgumentException("Target OID for the reference doesn't exist in this repository!");
-            }
+            parentRepository.ReferenceEnsureLog(referenceName);
         }
     }
     
@@ -934,13 +846,26 @@ public sealed partial class GitRepository : IDisposable
 
     public readonly struct SubmoduleCollection(GitRepository parentRepository) : IEnumerable<GitSubmodule>
     {
-        private readonly GitRepository _parentRepository = parentRepository;
-
         public IEnumerator<GitSubmodule> GetEnumerator()
         {
             throw new NotImplementedException();
         }
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    public WorktreeCollection Worktrees => new(this);
+    
+    [PublicAPI]
+    public readonly struct WorktreeCollection(GitRepository parentRepository)
+    {
+        public IEnumerable<string> EnumerateNames() => parentRepository.WorktreeEnumerateNames();
+
+        public GitWorktree? Lookup(string name) => parentRepository.WorktreeLookup(name);
+
+        public GitWorktree Add(string name, string path, in GitWorktreeAddOptions options)
+        {
+            return parentRepository.WorktreeAdd(name, path, in options);
+        }
     }
 }
