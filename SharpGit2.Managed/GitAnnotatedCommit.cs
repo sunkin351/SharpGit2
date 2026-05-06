@@ -1,3 +1,6 @@
+using SharpGit2.Managed.Index;
+using SharpGit2.Managed.Tree;
+
 namespace SharpGit2.Managed;
 
 internal enum GitAnnotatedCommitType

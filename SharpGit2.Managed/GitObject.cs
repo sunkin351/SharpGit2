@@ -2,6 +2,7 @@
 using JetBrains.Annotations;
 using SharpGit2.Managed.Cache;
 using SharpGit2.Managed.ObjectDB;
+using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed;
 
@@ -122,5 +123,17 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
         obj.Parse(data, oidType);
 
         return obj;
+    }
+
+    [Pure]
+    internal static GitObjectType ObjectTypeFromFilemode(GitFileMode mode)
+    {
+        return mode switch
+        {
+            GitFileMode.Tree => GitObjectType.Tree,
+            GitFileMode.Commit => GitObjectType.Commit,
+            GitFileMode.Blob or GitFileMode.BlobExecutable or GitFileMode.Link => GitObjectType.Blob,
+            _ => GitObjectType.Invalid
+        };
     }
 }

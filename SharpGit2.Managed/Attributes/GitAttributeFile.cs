@@ -1,6 +1,7 @@
 ﻿using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed.Attributes;
 

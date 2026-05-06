@@ -2,6 +2,7 @@
 
 using JetBrains.Annotations;
 using SharpGit2.Managed.ObjectDB;
+using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed;
 

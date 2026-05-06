@@ -1,4 +1,6 @@
-﻿namespace SharpGit2.Managed.Attributes;
+﻿using SharpGit2.Managed.Index;
+
+namespace SharpGit2.Managed.Attributes;
 
 internal struct AttributeWalkUpInfo
 {

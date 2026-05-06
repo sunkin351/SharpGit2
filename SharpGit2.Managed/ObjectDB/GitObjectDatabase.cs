@@ -272,6 +272,11 @@ public sealed class GitObjectDatabase : IDisposable
         throw new NotImplementedException();
     }
 
+    internal GitObjectID Write(ReadOnlySpan<byte> objectData, GitObjectType type)
+    {
+        throw new NotImplementedException();
+    }
+
     private struct BackendInternal
     {
         public IGitObjectDatabaseBackend Backend;

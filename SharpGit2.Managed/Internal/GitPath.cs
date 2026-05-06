@@ -2105,4 +2105,14 @@ internal static class GitPath
 
         return builder.ToString();
     }
+
+    public static int CommonDirectoryLength(ReadOnlySpan<char> first, ReadOnlySpan<char> second)
+    {
+        int commonLength = first.CommonPrefixLength(second);
+
+        int result = first.Slice(0, commonLength).LastIndexOf('/') + 1; // index to length
+        Debug.Assert(result >= 0); // Not found is -1, leading to a 0 result because of adding 1
+
+        return result;
+    }
 }

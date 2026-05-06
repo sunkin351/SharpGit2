@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Text;
 using CommunityToolkit.HighPerformance;
+using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed.Index;
 
@@ -87,22 +88,37 @@ internal sealed class GitTreeCache
         foreach (var nameRange in pathSpan.Split('/'))
         {
             var nameSpan = pathSpan[nameRange];
-            
-            foreach (var child in tree.Children)
-            {
-                if (nameSpan.SequenceEqual(child.Name))
-                {
-                    
-                }
-            }
+
+            if (nameSpan.IsEmpty)
+                continue;
+
+            var child = tree.FindChild(nameSpan);
+
+            if (child == null)
+                break;
+
+            child.EntryCount = -1;
+            tree = child;
         }
-        
-        throw new NotImplementedException();
     }
 
-    public GitTreeCache Get(string path)
+    public GitTreeCache? Get(ReadOnlySpan<char> path)
     {
-        throw new NotImplementedException();
+        Debug.Assert(path.IndexOf("//") < 0 && !path.StartsWith('/'));
+
+        var tree = this;
+        while (true)
+        {
+            int nextSlash = path.IndexOf('/');
+
+            var child = tree.FindChild(nextSlash < 0 ? path : path.Slice(0, nextSlash));
+
+            if (child == null || nextSlash < 0 || (uint)nextSlash + 1 >= (uint)path.Length)
+                return child;
+
+            tree = child;
+            path = path.Slice(nextSlash + 1);
+        }
     }
 
     public static GitTreeCache ReadTree(GitTree tree, GitObjectIDType type)
@@ -208,5 +224,18 @@ internal sealed class GitTreeCache
         }
 
         this.Children = children.ToArray();
+    }
+
+    private GitTreeCache? FindChild(ReadOnlySpan<char> name)
+    {
+        foreach (var child in this.Children)
+        {
+            if (name.SequenceEqual(child.Name))
+            {
+                return child;
+            }
+        }
+
+        return null;
     }
 }

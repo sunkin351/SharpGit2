@@ -1,6 +1,6 @@
 ﻿using JetBrains.Annotations;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2.Managed.Index;
 
 [Flags, PublicAPI]
 public enum GitIndexCapabilities
@@ -15,6 +15,36 @@ public enum GitIndexCapabilities
 [PublicAPI]
 public sealed class GitIndex : IDisposable
 {
+    internal string IndexFilePath;
+    internal DateTime Timestamp;
+    internal GitObjectID.IdByteArray Checksum;
+    
+    internal List<GitIndexEntry> Entries;
+    internal Dictionary<GitIndexEntry, GitIndexEntry> EntriesMap;
+    
+    internal List<GitIndexEntry> Deleted;
+    internal volatile int Readers;
+
+    internal GitObjectIDType OidType;
+    
+    internal bool OnDisk;
+    internal bool IgnoreCase;
+    internal bool DistrustFilemode;
+    internal bool NoSymlinks;
+    internal bool Dirty;
+
+    internal GitTreeCache? Tree;
+
+    internal List<object> Names;
+    internal List<object> Reuc;
+
+    internal Func<object, object, int> EntriesComparePath;
+    internal Func<object, object, int> EntriesSearch;
+    internal Func<object, object, int> EntriesSearchPath;
+    internal Func<object, object, int> ReucSearch;
+
+    internal uint Version;
+    
     internal GitIndex(string path, GitObjectIDType type)
     {
         throw new NotImplementedException();
@@ -47,6 +77,16 @@ public sealed class GitIndex : IDisposable
     }
 
     public bool TryGetByPath(string path, int stage, out GitIndexEntry entry)
+    {
+        throw new NotImplementedException();
+    }
+
+    public bool HasConflicts()
+    {
+        throw new NotImplementedException();
+    }
+
+    public void SetIgnoreCase(bool ignoreCaseValue)
     {
         throw new NotImplementedException();
     }

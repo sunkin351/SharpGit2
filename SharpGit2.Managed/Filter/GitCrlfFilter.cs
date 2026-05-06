@@ -5,6 +5,7 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Mono.Unix.Native;
 using SharpGit2.Managed.Attributes;
 using SharpGit2.Managed.Config;
+using SharpGit2.Managed.Index;
 
 namespace SharpGit2.Managed.Filter;
 

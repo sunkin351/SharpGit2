@@ -7,10 +7,9 @@ using JetBrains.Annotations;
 
 using SharpGit2.Managed.Attributes;
 using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Submodule;
+using SharpGit2.Managed.Tree;
 using SharpGit2.Managed.Worktree;
 
 namespace SharpGit2.Managed;
@@ -694,7 +693,6 @@ public sealed partial class GitRepository : IDisposable
 
     // This isn't decorated with anything like `IReadOnlyCollection<T>` because this is backed by the filesystem
     // instead of managed memory.
-    [SuppressMessage("ReSharper", "ReplaceWithPrimaryConstructorParameter")]
     [PublicAPI]
     public readonly struct ReferenceCollection(GitRepository parentRepository) : IEnumerable<GitReference>
     {

@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using SharpGit2.Managed.Attributes;
 using SharpGit2.Managed.Config;
+using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed;

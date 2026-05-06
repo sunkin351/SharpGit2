@@ -81,3 +81,14 @@ public class GitWorktreeException : Git2Exception
     {
     }
 }
+
+public class GitIndexException : Git2Exception
+{
+    public GitIndexException(string message) : base(message)
+    {
+    }
+
+    public GitIndexException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
