@@ -1,5 +1,5 @@
 ﻿namespace SharpGit2.Managed.CommitGraph;
 
-internal class GitCommitGraph
+public class GitCommitGraph
 {
 }

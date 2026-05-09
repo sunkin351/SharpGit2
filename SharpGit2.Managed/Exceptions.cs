@@ -92,3 +92,18 @@ public class GitIndexException : Git2Exception
     {
     }
 }
+
+public class GitInvalidObjectException : Git2Exception
+{
+    public GitInvalidObjectException() : base("Git object data was found invalid while parsing.")
+    {
+    }
+    
+    public GitInvalidObjectException(string message) : base(message)
+    {
+    }
+
+    public GitInvalidObjectException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}

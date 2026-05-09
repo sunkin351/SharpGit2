@@ -1,5 +1,5 @@
 ﻿using System.Collections.Immutable;
-
+using System.Diagnostics.CodeAnalysis;
 using JetBrains.Annotations;
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Tree;
@@ -36,5 +36,11 @@ public sealed class GitCommit : GitObject
     internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
     {
         throw new NotImplementedException();
+    }
+
+    protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
+    {
+        peeledObject = this.GetTree();
+        return true;
     }
 }

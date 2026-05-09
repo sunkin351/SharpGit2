@@ -25,8 +25,10 @@ public enum GitObjectIDType : byte
 [StructLayout(LayoutKind.Sequential)]
 public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
 {
-    public static int MaxHexSize => SHA1.HashSizeInBytes * 2;
-    public static int MaxByteSize => SHA1.HashSizeInBytes;
+    private const int MaxByteSizeConst = SHA1.HashSizeInBytes;
+    
+    public static int MaxHexSize => MaxByteSizeConst * 2;
+    public static int MaxByteSize => MaxByteSizeConst;
 
     public static GitObjectID Zero => default;
     
@@ -39,6 +41,8 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
 
         idBytes.CopyTo(this.Id);
     }
+
+    public GitObjectIDType IdType => GitObjectIDType.SHA1;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly bool Equals(GitObjectID other)
@@ -177,6 +181,36 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
         return true;
     }
 
+    public static bool TryParse(
+        ReadOnlySpan<byte> utf8HexString,
+        out GitObjectID id,
+        GitObjectIDType type = GitObjectIDType.Default)
+    {
+        id = default;
+        
+        if (!Enum.IsDefined(type))
+            throw new ArgumentOutOfRangeException(nameof(type));
+        
+        if (utf8HexString.Length != MaxHexSize)
+        {
+            return false;
+        }
+
+        var status = Convert.FromHexString(utf8HexString, id.Id, out var consumed, out var written);
+
+        if (status == OperationStatus.InvalidData)
+        {
+            id = default;
+            return false;
+        }
+
+        Debug.Assert(status == OperationStatus.Done
+                     && consumed == utf8HexString.Length
+                     && written == SHA1.HashSizeInBytes);
+        return true;
+        
+    }
+
     public static bool TryParsePrefix(ReadOnlySpan<char> hexString, out GitObjectID id, out ushort nibblePrefixLength)
     {
         if (hexString.Length > 40)
@@ -215,7 +249,24 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
         }
     }
 
-    [InlineArray(SHA1.HashSizeInBytes)]
+    internal static GitObjectID CopyPrefix(in GitObjectID id, ushort prefixLength)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, MaxByteSize);
+        
+        GitObjectID result = default;
+        
+        var bytes = prefixLength / 2;
+        ((ReadOnlySpan<byte>)id.Id).Slice(0, bytes).CopyTo(result.Id);
+
+        if (bytes < MaxByteSize && (prefixLength & 1) != 0)
+        {
+            result.Id[bytes] = (byte)(id.Id[bytes] & 0xF0);
+        }
+
+        return result;
+    }
+    
+    [InlineArray(MaxByteSizeConst)]
     public struct IdByteArray
     {
         public byte Element;
@@ -257,6 +308,8 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         this.Type = type;
         idBytes.CopyTo(this.Id);
     }
+
+    public GitObjectIDType IdType => Type;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly bool Equals(GitObjectID other)

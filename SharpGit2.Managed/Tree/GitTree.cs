@@ -1,5 +1,6 @@
 ﻿using System.Buffers;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -166,6 +167,12 @@ public sealed class GitTree : GitObject
         _ = _nameLookup?.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out value);
 
         return value;
+    }
+
+    protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
+    {
+        peeledObject = null;
+        return false;
     }
 
     [PublicAPI]
@@ -673,6 +680,7 @@ public sealed class GitTree : GitObject
             return popped.Builder.Write();
         }
 
+        // Local Function
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static void CreatePoppedTree(TreeStackEntry current, TreeStackEntry popped)
         {

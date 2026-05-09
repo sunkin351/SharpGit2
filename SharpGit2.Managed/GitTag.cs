@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed;
@@ -14,6 +15,11 @@ public sealed class GitTag : GitObject
     }
 
     public ref readonly GitObjectID Target => throw new NotImplementedException();
+
+    protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
+    {
+        throw new NotImplementedException();
+    }
 
     internal override void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType)
     {

@@ -1,13 +1,22 @@
-﻿namespace SharpGit2.Managed.ObjectDB;
+﻿using JetBrains.Annotations;
 
-internal sealed class GitOdbObject
+namespace SharpGit2.Managed.ObjectDB;
+
+[PublicAPI]
+public sealed class GitOdbObject
 {
-    public GitObjectID Oid;
-    public GitRawObject RawObject;
+    internal readonly GitObjectID Oid;
+    internal readonly GitRawObject RawObject;
     
-    public GitOdbObject(in GitObjectID id, in GitRawObject rawObject)
+    internal GitOdbObject(in GitObjectID id, in GitRawObject rawObject)
     {
         Oid = id;
         RawObject = rawObject;
     }
+
+    public ref readonly GitObjectID ObjectID => ref this.Oid;
+
+    public ReadOnlySpan<byte> ObjectData => RawObject.Data;
+
+    public GitObjectType ObjectType => RawObject.Type;
 }

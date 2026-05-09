@@ -1,4 +1,7 @@
-﻿using System.Security.Cryptography;
+﻿using System.Buffers;
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Security.Cryptography;
 using JetBrains.Annotations;
 using SharpGit2.Managed.Cache;
 using SharpGit2.Managed.ObjectDB;
@@ -89,11 +92,106 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
             && GitObjectID.Equals(in this.Oid, in other.Oid);
     }
 
-    public GitObject Peel(GitObjectType targetType = GitObjectType.Any)
+    public bool TryPeel(GitObjectType targetType, [NotNullWhen(true)] out GitObject? peeledObject)
     {
-        throw new NotImplementedException();
+        if (this.ObjectType == targetType)
+        {
+            peeledObject = this;
+            return true;
+        }
+
+        var parent = this;
+        while (parent.TryPeelInternal(out var nextObject))
+        {
+            if (nextObject.ObjectType == targetType
+                || (targetType == GitObjectType.Any && nextObject.ObjectType != parent.ObjectType))
+            {
+                peeledObject = nextObject;
+                return true;
+            }
+
+            parent = nextObject;
+        }
+
+        peeledObject = null;
+        return false;
     }
     
+    public GitObject Peel(GitObjectType targetType = GitObjectType.Any)
+    {
+        if (this.TryPeel(targetType, out var peeledObject))
+        {
+            return peeledObject;
+        }
+
+        throw new Git2Exception(
+            $"The GitObject of id '{this.Oid}' can not be successfully peeled into a {targetType}!");
+    }
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="path"></param>
+    /// <param name="type"></param>
+    /// <returns></returns>
+    /// <exception cref="Git2Exception"></exception>
+    public GitObject LookupByPath(string path, GitObjectType type)
+    {
+        var entry = ((GitTree)this.Peel(GitObjectType.Tree)).GetEntryByPath(path);
+
+        if (type != GitObjectType.Any && entry.Type != type)
+        {
+            throw new Git2Exception($"Object at path '{path}' is not of the asked-for type {type}.");
+        }
+
+        return this.Repository.ObjectLookup(in entry.Oid, GitObjectType.Any);
+    }
+
+    public string GetShortId()
+    {
+        var repository = this.Repository;
+        int length = repository.AbbreviationLength();
+
+        Debug.Assert(unchecked((uint)length <= (uint)GitObjectID.MaxHexSize));
+        
+        if (length < GitObjectID.MaxHexSize)
+        {
+            var database = repository.ObjectDatabase;
+
+            for (; length < GitObjectID.MaxHexSize; ++length)
+            {
+#if DEBUG
+                int result = database.Exists(in this.Oid, unchecked((ushort)length), out var foundId);
+                
+                Debug.Assert(result is 0 or 1 or 2);
+                Debug.Assert(result != 1 || GitObjectID.Equals(in this.Oid, in foundId), "Found ID Does not match ID input");
+#else
+                int result = database.Exists(in this.Oid, unchecked((ushort)length));
+#endif
+                
+                if (result == 2) // Ambiguous match
+                    continue;
+                
+                if (result == 0) // Not Found, somehow
+                    throw new Git2Exception("Existing object was found to not be in the object database!");
+                
+                break;
+            }
+            
+            // Don't allocate more heap memory than necessary, initial buffer on the stack
+            Span<char> buffer = stackalloc char[GitObjectID.MaxHexSize];
+
+            bool success = this.Oid.TryFormat(buffer, out int written);
+            Debug.Assert(success && written >= length);
+
+            return buffer.Slice(0, length).ToString();
+        }
+
+        return this.Oid.ToString();
+    }
+    
+    protected abstract bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject);
+
     internal abstract void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType);
     
     internal abstract void Parse(GitOdbObject obj, GitObjectIDType oidType);
@@ -135,5 +233,94 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
             GitFileMode.Blob or GitFileMode.BlobExecutable or GitFileMode.Link => GitObjectType.Blob,
             _ => GitObjectType.Invalid
         };
+    }
+
+    internal static GitObject FromODBObject(GitRepository repository, GitOdbObject odbObject, GitObjectType type)
+    {
+        if (type != GitObjectType.Any && type != odbObject.RawObject.Type)
+        {
+            ThrowObjectTypeMismatch();
+        }
+
+        GitObject obj = type switch
+        {
+            GitObjectType.Commit => new GitCommit(in odbObject.Oid, repository),
+            GitObjectType.Tree => new GitTree(in odbObject.Oid, repository),
+            GitObjectType.Blob => new GitBlob(in odbObject.Oid, repository),
+            GitObjectType.Tag => new GitTag(in odbObject.Oid, repository)
+        };
+        
+        obj.Parse(odbObject, repository.ObjectIdType);
+
+        return obj;
+    }
+
+    internal static bool RawContentIsValid(
+        ReadOnlySpan<byte> data,
+        GitObjectType objectType,
+        GitObjectIDType oidType = GitObjectIDType.SHA1)
+    {
+        if (objectType == GitObjectType.Blob)
+        {
+            return true;
+        }
+
+        try
+        {
+            // Original implementation parsed the object and just freed it after as a form of validation.
+            // TODO: Attempt to make this more efficient.
+            _ = FromRaw(data, objectType, oidType, null!);
+        }
+        catch (GitInvalidObjectException)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    internal static GitObjectID ParseOidHeader(
+        ref ReadOnlySpan<byte> buffer,
+        ReadOnlySpan<byte> header,
+        GitObjectIDType oidType)
+    {
+        var bufferTmp = buffer;
+        int hexSize = oidType.HexSize;
+
+        if ((uint)(header.Length + hexSize + 1) > (uint)bufferTmp.Length
+            || !bufferTmp.StartsWith(header)
+            || bufferTmp[header.Length + hexSize] != (byte)'\n'
+            || !GitObjectID.TryParse(bufferTmp[header.Length..], out GitObjectID id, oidType))
+        {
+            throw new InvalidDataException();
+        }
+        
+        buffer = bufferTmp.Slice(header.Length + hexSize + 1);
+        return id;
+    }
+
+    internal static void WriteOidHeader(
+        IBufferWriter<byte> bufferWriter,
+        ReadOnlySpan<byte> header,
+        in GitObjectID id)
+    {
+        int hexSize = id.IdType.HexSize;
+
+        int size = checked(header.Length + hexSize + 1);
+        var span = bufferWriter.GetSpan(size);
+
+        header.CopyTo(span);
+        
+        bool success = id.TryFormat(span[header.Length..], out int written);
+        Debug.Assert(success && written == hexSize);
+
+        span[header.Length + hexSize] = (byte)'\n';
+        
+        bufferWriter.Advance(size);
+    }
+
+    internal static void ThrowObjectTypeMismatch()
+    {
+        throw new GitObjectDatabaseException("The requested type does not match the type in the ODB!");
     }
 }

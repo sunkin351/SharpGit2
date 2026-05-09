@@ -1,4 +1,5 @@
-﻿using JetBrains.Annotations;
+﻿using System.Diagnostics.CodeAnalysis;
+using JetBrains.Annotations;
 using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed;
@@ -34,5 +35,11 @@ public sealed class GitBlob : GitObject
     internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
     {
         throw new NotImplementedException();
+    }
+
+    protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
+    {
+        peeledObject = null;
+        return false;
     }
 }

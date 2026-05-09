@@ -1759,4 +1759,17 @@ public sealed partial class GitRepository
             }
         }
     }
+
+    internal int AbbreviationLength()
+    {
+        var length = this.ConfigMapLookup(GitConfigMapItem.Abbrev);
+
+        if (length < GitConfigMapValues.AbbrevMinimum)
+        {
+            throw new GitConfigException($"Invalid Object ID Abbreviation setting: {length}");
+        }
+
+        var maxHexSize = this.ObjectIdType.HexSize;
+        return length == GitConfigMapValues.AbbrevFalse ? maxHexSize : Math.Min(length, maxHexSize);
+    }
 }

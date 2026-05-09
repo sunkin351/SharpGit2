@@ -16,7 +16,7 @@ internal enum GitObjectDatabaseCapabilities
     FromOwner = -1,
 }
 
-internal struct GitRawObject
+public struct GitRawObject
 {
     public GitObjectType Type;
     public byte[] Data; // TODO: Figure out a better buffering scheme
@@ -49,10 +49,10 @@ public sealed class GitObjectDatabase : IDisposable
     private readonly List<BackendInternal> _backends = [];
 
     private readonly GitCache _ownCache;
-    private readonly GitCommitGraph _cgraph;
+    private GitCommitGraph _cgraph;
     private bool _doFsync;
 
-    internal GitObjectDatabase(GitObjectIDType type)
+    public GitObjectDatabase(GitObjectIDType type = GitObjectIDType.Default)
     {
         Debug.Assert(type != default);
 
@@ -65,6 +65,11 @@ public sealed class GitObjectDatabase : IDisposable
     }
 
     public void AddDiskAlternate(string alt)
+    {
+        throw new NotImplementedException();
+    }
+
+    public static GitObjectDatabase Open(string objectsDirectory, GitObjectIDType oidType = GitObjectIDType.Default)
     {
         throw new NotImplementedException();
     }
@@ -87,6 +92,103 @@ public sealed class GitObjectDatabase : IDisposable
         throw new NotImplementedException();
     }
 
+    public GitOdbObject? Read(in GitObjectID id, ushort prefixLength)
+    {
+        throw new NotImplementedException();
+    }
+
+    public (int length, GitObjectType type) ReadHeader(in GitObjectID id)
+    {
+        throw new NotImplementedException();
+    }
+
+    public bool Exists(in GitObjectID id)
+    {
+        throw new NotImplementedException();
+    }
+
+    public bool Exists(in GitObjectID id, GitObjectDatabaseLookupFlags flags)
+    {
+        throw new NotImplementedException();
+    }
+
+    public int Exists(in GitObjectID id, ushort prefixLength)
+    {
+        throw new NotImplementedException();
+    }
+    
+    public int Exists(in GitObjectID id, ushort prefixLength, out GitObjectID foundId)
+    {
+        throw new NotImplementedException();
+    }
+
+    public void ExpandIDs(Span<GitObjectIDExpandStruct> Ids)
+    {
+        throw new NotImplementedException();
+    }
+
+    public void Refresh()
+    {
+        throw new NotImplementedException();
+    }
+
+    public IEnumerable<GitObjectID> Enumerate()
+    {
+        throw new NotImplementedException();
+    }
+    
+    public GitObjectID Write(ReadOnlySpan<byte> objectData, GitObjectType type)
+    {
+        throw new NotImplementedException();
+    }
+
+    public GitOdbWriteStream OpenWriteStream(long size, GitObjectType objectType)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(size);
+        
+        throw new NotImplementedException();
+    }
+
+    public Stream OpenReadStream(in GitObjectID id, out GitObjectType objectType)
+    {
+        throw new NotImplementedException();
+    }
+
+    public IGitObjectDatabaseWritePack WritePack(Action<GitIndexerProgress> progressCallback)
+    {
+        throw new NotImplementedException();
+    }
+
+    public void WriteMultiPackIndex()
+    {
+        throw new NotImplementedException();
+    }
+
+    public void AddBackend(IGitObjectDatabaseBackend backend, int priority)
+    {
+        throw new NotImplementedException();
+    }
+
+    public void AddAlternate(IGitObjectDatabaseBackend backend, int priority)
+    {
+        throw new NotImplementedException();
+    }
+    
+    public int BackendCount => throw new NotImplementedException();
+
+    public IGitObjectDatabaseBackend this[int index]
+    {
+        get
+        {
+            throw new NotImplementedException();
+        }
+    }
+
+    public void SetCommitGraph(GitCommitGraph graph)
+    {
+        throw new NotImplementedException();
+    }
+    
     private GitOdbObject? ReadSingle(in GitObjectID id, bool onlyRefreshed)
     {
         GitRawObject rawObject = default;
@@ -241,12 +343,12 @@ public sealed class GitObjectDatabase : IDisposable
         throw new NotImplementedException();
     }
 
-    internal static GitObjectID Hash(ReadOnlySpan<byte> data, GitObjectType type, GitObjectIDType oidType)
+    public static GitObjectID Hash(ReadOnlySpan<byte> data, GitObjectType type, GitObjectIDType oidType = GitObjectIDType.SHA1)
     {
         throw new NotImplementedException();
     }
 
-    internal static GitObjectID Hash(string filePath, GitObjectType type, GitObjectIDType oidType)
+    public static GitObjectID Hash(string filePath, GitObjectType type, GitObjectIDType oidType = GitObjectIDType.SHA1)
     {
         throw new NotImplementedException();
     }
@@ -268,11 +370,6 @@ public sealed class GitObjectDatabase : IDisposable
     public static IGitObjectDatabaseBackend OnePackBackend(
         string indexFile,
         in GitObjectDatabasePackBackendOptions options)
-    {
-        throw new NotImplementedException();
-    }
-
-    internal GitObjectID Write(ReadOnlySpan<byte> objectData, GitObjectType type)
     {
         throw new NotImplementedException();
     }
@@ -321,4 +418,18 @@ public sealed class GitObjectDatabase : IDisposable
     {
         return new GitObjectDatabaseException($"Object hash mismatch - expected {expected} but got {actual}");
     }
+}
+
+/// <summary>
+/// Flags for controlling the behavior of Object Database lookup operations
+/// </summary>
+[Flags]
+public enum GitObjectDatabaseLookupFlags
+{
+    /// <summary>
+    /// Skips <see cref="GitObjectDatabase.Refresh()"/> when a lookup fails. This is useful for a batch of lookups for
+    /// objects that may legitimately not exist. With this flag, you may want to call
+    /// <see cref="GitObjectDatabase.Refresh()"/> yourself before processing a batch of objects.
+    /// </summary>
+    NoRefresh = 1
 }

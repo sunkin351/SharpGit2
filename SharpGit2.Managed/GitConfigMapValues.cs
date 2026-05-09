@@ -22,4 +22,8 @@ public static class GitConfigMapValues
     public const int LogalLRefUpdatesTrue = 1;
     public const int LogalLRefUpdatesFalse = 0;
     public const int LogalLRefUpdatesAlways = 3;
+    
+    public const int AbbrevMinimum = 4;
+    public const int AbbrevDefault = 7;
+    public static int AbbrevFalse => GitObjectID.MaxHexSize;
 }
