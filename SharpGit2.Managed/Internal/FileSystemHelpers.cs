@@ -929,9 +929,41 @@ internal static partial class FileSystemHelpers
         }
     }
 
+    public static unsafe bool p_readlink(string path, Span<byte> utf8Buffer, out int written, bool throwIfError = false)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return DoOperation<Win32FileSystem>(path, utf8Buffer, out written, throwIfError);
+        }
+        else
+        {
+            return DoOperation<UnixFileSystem>(path, utf8Buffer, out written, throwIfError);
+        }
+
+        static bool DoOperation<TFileSystem>(string path, Span<byte> utf8Buffer, out int written, bool throwIfError)
+            where TFileSystem: struct, IFileSystem
+        {
+            if (TFileSystem.ReadLink(path, utf8Buffer, out written) == FileSystemResult.Success)
+            {
+                return true;
+            }
+
+            if (throwIfError)
+                throw TFileSystem.GetExceptionForLastError()!;
+
+            return false;
+        }
+    }
+
     [UnsupportedOSPlatform("windows")]
     private static unsafe partial class Unix
     {
+        [LibraryImport("libc", EntryPoint = "readlink", SetLastError = true)]
+        internal static partial int ReadLink(
+            [MarshalUsing(typeof(Utf8StringMarshaller))] string path,
+            byte* buffer,
+            nuint bufferSize);
+        
         [LibraryImport("libc", EntryPoint = "mkdir", SetLastError = true)]
         internal static partial int MakeDirectory([MarshalUsing(typeof(UnixPathMarshaller))] ReadOnlySpan<char> path, FilePermissions mode);
 
@@ -1037,6 +1069,7 @@ internal static partial class FileSystemHelpers
         AlreadyExists,
         AccessDenied,
         NotDirectory,
+        NameTooLong,
     }
     
     private interface IFileSystem
@@ -1051,40 +1084,14 @@ internal static partial class FileSystemHelpers
         
         static abstract FileSystemResult QueryHandleStat(SafeFileHandle handle, out Stat stat);
 
+        static abstract FileSystemResult ReadLink(string path, Span<byte> buffer, out int written);
+
         static abstract Exception? GetExceptionForLastError();
     }
     
     
     private unsafe struct Win32FileSystem : IFileSystem
     {
-        internal static void CreateDirectoryW(ReadOnlySpan<char> path)
-        {
-            int bufferLen = checked(path.Length + 1);
-
-            char[]? array = null;
-            try
-            {
-                Span<char> buffer = bufferLen <= 256 ? stackalloc char[256] : (array = ArrayPool<char>.Shared.Rent(bufferLen));
-
-                path.CopyTo(buffer);
-                buffer[path.Length] = '\0';
-
-                bool success;
-                fixed (char* pBuffer = buffer)
-                    success = Windows.CreateDirectoryW(pBuffer, null);
-
-                if (!success)
-                {
-                    throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
-                }
-            }
-            finally
-            {
-                if (array != null)
-                    ArrayPool<char>.Shared.Return(array);
-            }
-        }
-
         public static FileSystemResult CreateDirectory(string path, UnixFileMode mode)
         {
             fixed (char* pPath = path)
@@ -1093,15 +1100,13 @@ internal static partial class FileSystemHelpers
                     return FileSystemResult.Success;
             }
 
-            switch (Windows.GetLastError())
+            return Windows.GetLastError() switch
             {
-                case ERROR.ERROR_ALREADY_EXISTS:
-                    return FileSystemResult.AlreadyExists;
-                case ERROR.ERROR_ACCESS_DENIED:
-                    return FileSystemResult.AccessDenied;
-            }
-
-            return FileSystemResult.GenericError;
+                ERROR.ERROR_ALREADY_EXISTS => FileSystemResult.AlreadyExists,
+                ERROR.ERROR_ACCESS_DENIED => FileSystemResult.AccessDenied,
+                ERROR.ERROR_FILENAME_EXCED_RANGE => FileSystemResult.NameTooLong,
+                _ => FileSystemResult.GenericError
+            };
         }
 
         public static FileSystemResult DeleteEntry(string path)
@@ -1147,6 +1152,8 @@ internal static partial class FileSystemHelpers
                             break;
                         case ERROR.ERROR_FILE_NOT_FOUND:
                             return FileSystemResult.NotFound;
+                        case ERROR.ERROR_FILENAME_EXCED_RANGE:
+                            return FileSystemResult.NameTooLong;
                         default:
                             return FileSystemResult.GenericError;
                     }
@@ -1224,6 +1231,11 @@ internal static partial class FileSystemHelpers
             return FileSystemResult.GenericError;
         }
 
+        public static FileSystemResult ReadLink(string path, Span<byte> buffer, out int written)
+        {
+            throw new NotImplementedException();
+        }
+
         public static Exception? GetExceptionForLastError()
         {
             return Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
@@ -1250,6 +1262,7 @@ internal static partial class FileSystemHelpers
             var result = Windows.GetLastError() switch
             {
                 ERROR.ERROR_ACCESS_DENIED => FileSystemResult.AccessDenied,
+                ERROR.ERROR_FILENAME_EXCED_RANGE => FileSystemResult.NameTooLong,
                 //ERROR.ERROR_DIRECTORY => FileSystemResult.NotDirectory,
                 _ => FileSystemResult.NotFound
             };
@@ -1388,17 +1401,14 @@ internal static partial class FileSystemHelpers
             }
             
             var error = Syscall.GetLastError();
-            switch (error)
+            return error switch
             {
-                case Errno.ENOENT:
-                    return FileSystemResult.ParentNotFound;
-                case Errno.EACCES:
-                    return FileSystemResult.AccessDenied;
-                case Errno.ENOTDIR:
-                    return FileSystemResult.NotDirectory;
-                default:
-                    return FileSystemResult.GenericError;
-            }
+                Errno.ENOENT => FileSystemResult.ParentNotFound,
+                Errno.EACCES => FileSystemResult.AccessDenied,
+                Errno.ENOTDIR => FileSystemResult.NotDirectory,
+                Errno.ENAMETOOLONG => FileSystemResult.NameTooLong,
+                _ => FileSystemResult.GenericError
+            };
         }
 
         public static FileSystemResult DeleteEntry(string path)
@@ -1409,17 +1419,14 @@ internal static partial class FileSystemHelpers
             }
 
             var error = Syscall.GetLastError();
-            switch (error)
+            return error switch
             {
-                case Errno.ENOENT:
-                    return FileSystemResult.NotFound;
-                case Errno.EACCES:
-                    return FileSystemResult.AccessDenied;
-                case Errno.ENOTDIR:
-                    return FileSystemResult.NotDirectory;
-                default:
-                    return FileSystemResult.GenericError;
-            }
+                Errno.ENOENT => FileSystemResult.NotFound,
+                Errno.EACCES => FileSystemResult.AccessDenied,
+                Errno.ENOTDIR => FileSystemResult.NotDirectory,
+                Errno.ENAMETOOLONG => FileSystemResult.NameTooLong,
+                _ => FileSystemResult.GenericError
+            };
         }
 
         public static FileSystemResult QueryStat(string path, out Stat stat)
@@ -1430,17 +1437,14 @@ internal static partial class FileSystemHelpers
             }
 
             var error = Syscall.GetLastError();
-            switch (error)
+            return error switch
             {
-                case Errno.ENOENT:
-                    return FileSystemResult.NotFound;
-                case Errno.EACCES:
-                    return FileSystemResult.AccessDenied;
-                case Errno.ENOTDIR:
-                    return FileSystemResult.NotDirectory;
-                default:
-                    return FileSystemResult.GenericError;
-            }
+                Errno.ENOENT => FileSystemResult.NotFound,
+                Errno.EACCES => FileSystemResult.AccessDenied,
+                Errno.ENOTDIR => FileSystemResult.NotDirectory,
+                Errno.ENAMETOOLONG => FileSystemResult.NameTooLong,
+                _ => FileSystemResult.GenericError
+            };
         }
 
         public static FileSystemResult QueryLinkStat(string path, out Stat stat, bool posixly)
@@ -1451,17 +1455,14 @@ internal static partial class FileSystemHelpers
             }
 
             var error = Syscall.GetLastError();
-            switch (error)
+            return error switch
             {
-                case Errno.ENOENT:
-                    return FileSystemResult.NotFound;
-                case Errno.EACCES:
-                    return FileSystemResult.AccessDenied;
-                case Errno.ENOTDIR:
-                    return FileSystemResult.NotDirectory;
-                default:
-                    return FileSystemResult.GenericError;
-            }
+                Errno.ENOENT => FileSystemResult.NotFound,
+                Errno.EACCES => FileSystemResult.AccessDenied,
+                Errno.ENOTDIR => FileSystemResult.NotDirectory,
+                Errno.ENAMETOOLONG => FileSystemResult.NameTooLong,
+                _ => FileSystemResult.GenericError
+            };
         }
 
         public static FileSystemResult QueryHandleStat(SafeFileHandle handle, out Stat stat)
@@ -1472,6 +1473,32 @@ internal static partial class FileSystemHelpers
             }
 
             return FileSystemResult.GenericError;
+        }
+
+        public static unsafe FileSystemResult ReadLink(string path, Span<byte> buffer, out int written)
+        {
+            int result;
+            fixed (byte* pBuffer = buffer)
+            {
+                result = Unix.ReadLink(path, pBuffer, (nuint)buffer.Length);
+
+                if (result >= 0)
+                {
+                    written = result;
+                    return FileSystemResult.Success;
+                }
+            }
+
+            written = 0;
+            var errno = Syscall.GetLastError();
+
+            return errno switch
+            {
+                Errno.EACCES => FileSystemResult.AccessDenied,
+                Errno.ENOENT => FileSystemResult.NotFound,
+                Errno.ENAMETOOLONG => FileSystemResult.NameTooLong,
+                _ => FileSystemResult.GenericError
+            };
         }
 
         public static Exception? GetExceptionForLastError()

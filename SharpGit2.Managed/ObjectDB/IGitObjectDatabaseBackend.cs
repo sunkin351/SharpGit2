@@ -10,6 +10,8 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
 {
     public GitObjectDatabase Database { get; set; }
     
+    public bool Refreshed { get; }
+    
     bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type);
 
     bool TryReadPrefix(

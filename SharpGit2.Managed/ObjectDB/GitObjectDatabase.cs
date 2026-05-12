@@ -5,9 +5,11 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using CommunityToolkit.HighPerformance.Buffers;
 using JetBrains.Annotations;
+using Mono.Unix.Native;
 using SharpGit2.Managed.Cache;
 using SharpGit2.Managed.CommitGraph;
 using SharpGit2.Managed.Filter;
+using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.ObjectDB;
 
@@ -41,6 +43,9 @@ public struct GitRawObject
 public sealed class GitObjectDatabase : IDisposable
 {
     internal static bool StrictHashVerification { get; set; } = true;
+
+    internal static int LoosePriority { get; set; } = 1;
+    internal static int PackedPriority { get; set; } = 2;
     
     private readonly Lock Lock = new();
 
@@ -48,15 +53,20 @@ public sealed class GitObjectDatabase : IDisposable
 
     private readonly List<BackendInternal> _backends = [];
 
-    private readonly GitCache _ownCache;
-    private GitCommitGraph _cgraph;
+    private readonly GitCache _ownCache = new();
+    private GitCommitGraph? _cgraph;
     private bool _doFsync;
 
     public GitObjectDatabase(GitObjectIDType type = GitObjectIDType.Default)
     {
         Debug.Assert(type != default);
 
-        Options_OID_Type = type;
+        this.Options_OID_Type = type;
+    }
+
+    public GitObjectDatabase(string objectsDir, GitObjectIDType type = GitObjectIDType.Default) : this(type)
+    {
+        this.AddDefaultBackends(objectsDir, false, 0);
     }
 
     public void Dispose()
@@ -66,12 +76,12 @@ public sealed class GitObjectDatabase : IDisposable
 
     public void AddDiskAlternate(string alt)
     {
-        throw new NotImplementedException();
+        this.AddDefaultBackends(alt, true, 0);
     }
 
     public static GitObjectDatabase Open(string objectsDirectory, GitObjectIDType oidType = GitObjectIDType.Default)
     {
-        throw new NotImplementedException();
+        return new GitObjectDatabase(objectsDirectory, oidType);
     }
 
     internal void SetCaps(GitObjectDatabaseCapabilities caps)
@@ -81,7 +91,81 @@ public sealed class GitObjectDatabase : IDisposable
 
     internal void AddDefaultBackends(string objectsDir, bool asAlternates, int alternateDepth)
     {
-        throw new NotImplementedException();
+        ulong inode = 0;
+        if (!OperatingSystem.IsWindows())
+        {
+            Stat stat;
+            try
+            {
+                FileSystemHelpers.p_stat(objectsDir, out stat, true);
+            }
+            catch (Exception e)
+            {
+                if (asAlternates)
+                {
+                    // TODO: Warn
+                    return;
+                }
+                
+                throw new GitObjectDatabaseException($"Failed to load object database in '{objectsDir}'!", e);
+            }
+
+            inode = stat.st_ino;
+
+            lock (this.Lock)
+            {
+                int count = _backends.Count;
+
+                for (int i = 0; i < count; ++i)
+                {
+                    if (_backends[i].DiskINode == inode)
+                        return; // backend has already been added
+                }
+            }
+        }
+
+        GitObjectDatabaseLooseBackendFlags looseFlags = default;
+        if (this._doFsync)
+            looseFlags |= GitObjectDatabaseLooseBackendFlags.FSync;
+        
+        var looseBackend = LooseBackend(objectsDir, new GitObjectDatabaseLooseBackendOptions() { Flags = looseFlags, ObjectIdType = this.Options_OID_Type });
+        this.AddBackendInternal(looseBackend, LoosePriority, asAlternates, inode);
+
+        var packBackend = PackBackend(objectsDir, new GitObjectDatabasePackBackendOptions() { ObjectIdType = this.Options_OID_Type });
+        this.AddBackendInternal(packBackend, PackedPriority, asAlternates, inode);
+
+        lock (this.Lock)
+        {
+            _cgraph ??= new GitCommitGraph(objectsDir, false, this.Options_OID_Type);
+        }
+        
+        LoadAlternates(objectsDir, alternateDepth);
+    }
+
+    public void AddBackend(IGitObjectDatabaseBackend backend, int priority)
+    {
+        AddBackendInternal(backend, priority, false, 0);
+    }
+
+    public void AddAlternate(IGitObjectDatabaseBackend backend, int priority)
+    {
+        AddBackendInternal(backend, priority, true, 0);
+    }
+
+    private void AddBackendInternal(IGitObjectDatabaseBackend backend, int priority, bool isAlternate, ulong diskINode)
+    {
+        var bi = new BackendInternal()
+        {
+            Backend = backend, DiskINode = diskINode, IsAlternate = isAlternate, Priority = priority
+        };
+
+        lock (this.Lock)
+        {
+            _backends.Add(bi);
+            _backends.Sort();
+
+            backend.Database = this;
+        }
     }
 
     internal GitOdbObject? Read(in GitObjectID id)
@@ -164,29 +248,52 @@ public sealed class GitObjectDatabase : IDisposable
         throw new NotImplementedException();
     }
 
-    public void AddBackend(IGitObjectDatabaseBackend backend, int priority)
-    {
-        throw new NotImplementedException();
-    }
-
-    public void AddAlternate(IGitObjectDatabaseBackend backend, int priority)
-    {
-        throw new NotImplementedException();
-    }
-    
-    public int BackendCount => throw new NotImplementedException();
+    public int BackendCount => _backends.Count;
 
     public IGitObjectDatabaseBackend this[int index]
     {
         get
         {
-            throw new NotImplementedException();
+            lock (this.Lock)
+            {
+                return _backends[index].Backend;
+            }
         }
     }
 
     public void SetCommitGraph(GitCommitGraph graph)
     {
-        throw new NotImplementedException();
+        lock (this.Lock)
+        {
+            _cgraph = graph;
+        }
+    }
+
+    private bool ExistsOne(in GitObjectID id, bool onlyRefreshed)
+    {
+        lock (this.Lock)
+        {
+            foreach (var backendInternal in _backends)
+            {
+                var backend = backendInternal.Backend;
+                
+                if (onlyRefreshed && !backend.Refreshed)
+                    continue;
+
+                if (backend.Exists(in id))
+                    return true;
+            }
+
+            return false;
+        }
+    }
+
+    private void FreshenOne(in GitObjectID id, bool onlyRefreshed)
+    {
+        lock (this.Lock)
+        {
+            
+        }
     }
     
     private GitOdbObject? ReadSingle(in GitObjectID id, bool onlyRefreshed)
@@ -267,6 +374,54 @@ public sealed class GitObjectDatabase : IDisposable
         throw new GitObjectDatabaseException("Object header creation failed!");
     }
 
+    internal static void ThrowIfMismatch(in GitObjectID expected, in GitObjectID actual)
+    {
+        if (!GitObjectID.Equals(in expected, in actual))
+        {
+            throw new GitObjectDatabaseException($"Object ID Mismatch, expected {expected.IdType} {expected}, computed {actual.IdType} {actual}"); // TODO: Find message to use here
+        }
+    }
+
+    internal (GitObject? obj, int size, GitObjectType type) ReadHeaderOrObject(in GitObjectID id)
+    {
+        throw new NotImplementedException();
+    }
+
+    internal GitCommitGraphFile? GetCommitGraphFile()
+    {
+        lock (this.Lock)
+        {
+            return _cgraph.GetFile();
+        }
+    }
+
+    internal void Freshen(in GitObjectID id)
+    {
+        throw new NotImplementedException();
+    }
+
+    public static GitObjectID Hash(ReadOnlySpan<byte> data, GitObjectType type, GitObjectIDType oidType = GitObjectIDType.SHA1)
+    {
+        Span<byte> buffer = stackalloc byte[32];
+        int length = FormatObjectHeader(buffer, data.Length, type);
+
+        using var hash = IncrementalHash.CreateHash(oidType.GetHashAlgorithmName());
+        
+        hash.AppendData(buffer.Slice(0, length));
+        hash.AppendData(data);
+        
+        int written = hash.GetHashAndReset(buffer);
+
+        return new GitObjectID(oidType, buffer.Slice(0, written));
+    }
+
+    public static GitObjectID Hash(string filePath, GitObjectType type, GitObjectIDType oidType = GitObjectIDType.SHA1)
+    {
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        return HashFileStream(stream, type, oidType);
+    }
+
     internal static GitObjectID HashFileStream(FileStream file, GitObjectType objectType, GitObjectIDType oidType)
     {
         long fileLen = file.Length;
@@ -315,42 +470,50 @@ public sealed class GitObjectDatabase : IDisposable
         if (filters == null)
             return HashFileStream(file, objectType, oidType);
 
-        throw new NotImplementedException();
+        var size = checked((int)file.Length);
+        using var raw = new ArrayPoolBufferWriter<byte>(size);
+
+        var readLength = file.ReadAtLeast(raw.GetSpan(size), size, false);
+        raw.Advance(readLength);
+
+        using var post = new ArrayPoolBufferWriter<byte>(size);
+        
+        filters.ApplyToBuffer(raw.WrittenSpan, post);
+        
+        return Hash(post.WrittenSpan, objectType, oidType);
     }
 
-    internal static GitObjectID HashLink(string path, GitObjectType type)
+    internal static GitObjectID HashLink(string path, GitObjectIDType type)
     {
-        throw new NotImplementedException();
-    }
+        FileSystemHelpers.p_lstat(path, out var stat, true);
 
-    internal static void ThrowIfMismatch(in GitObjectID expected, in GitObjectID actual)
-    {
-        if (!GitObjectID.Equals(in expected, in actual))
+        int size = checked((int)(uint)stat.st_size);
+        
+        if ((stat.st_mode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK)
         {
-            throw new Git2Exception(""); // TODO: Find message to use here
+            Span<byte> buffer = size <= 256 ?  stackalloc byte[256] : new byte[size];
+            try
+            {
+                FileSystemHelpers.p_readlink(path, buffer, out int written, true);
+                
+                buffer = buffer.Slice(0, written);
+            }
+            catch (Exception e)
+            {
+                if (e is ArgumentException)
+                    throw;
+                
+                throw new GitOSException($"Failed to read symlink data for '{path}'!", e);
+            }
+
+            return Hash(buffer, GitObjectType.Blob, type);
         }
-    }
+        else
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
 
-    internal (GitObject? obj, int size, GitObjectType type) ReadHeaderOrObject(in GitObjectID id)
-    {
-        throw new NotImplementedException();
-    }
-    
-    internal GitCommitGraphFile GetCommitGraphFile() => throw new NotImplementedException();
-
-    internal void Freshen(in GitObjectID id)
-    {
-        throw new NotImplementedException();
-    }
-
-    public static GitObjectID Hash(ReadOnlySpan<byte> data, GitObjectType type, GitObjectIDType oidType = GitObjectIDType.SHA1)
-    {
-        throw new NotImplementedException();
-    }
-
-    public static GitObjectID Hash(string filePath, GitObjectType type, GitObjectIDType oidType = GitObjectIDType.SHA1)
-    {
-        throw new NotImplementedException();
+            return HashFileStream(stream, GitObjectType.Blob, type);
+        }
     }
 
     public static IGitObjectDatabaseBackend LooseBackend(
@@ -372,14 +535,6 @@ public sealed class GitObjectDatabase : IDisposable
         in GitObjectDatabasePackBackendOptions options)
     {
         throw new NotImplementedException();
-    }
-
-    private struct BackendInternal
-    {
-        public IGitObjectDatabaseBackend Backend;
-        public int Priority;
-        public bool IsAlternate;
-        public ulong DiskINode;
     }
 
     private GitObjectType ObjectTypeFast(in GitObjectID id)
@@ -405,7 +560,29 @@ public sealed class GitObjectDatabase : IDisposable
 
     private void LoadAlternates(string objectsDir, int alternateDepth)
     {
-        throw new NotImplementedException();
+        if (alternateDepth > Constants.AlternatesMaxDepth)
+            return;
+
+        var alternatesPath = Path.Combine(objectsDir, "info/alternates");
+
+        if (!Path.Exists(alternatesPath))
+            return;
+
+        using var reader = new StreamReader(alternatesPath);
+
+        string? alternate;
+        while ((alternate = reader.ReadLine()) != null)
+        {
+            if (alternate.Length == 0 || alternate[0] == '#')
+                continue;
+
+            if (alternate[0] == '.')
+            {
+                alternate = Path.GetFullPath(alternate, objectsDir);
+            }
+            
+            this.AddDefaultBackends(alternate, true, alternateDepth + 1);
+        }
     }
 
     private static void ThrowNullObjectID(string message)
@@ -417,6 +594,21 @@ public sealed class GitObjectDatabase : IDisposable
     private static Exception ExceptionForIdMismatch(in GitObjectID expected, in GitObjectID actual)
     {
         return new GitObjectDatabaseException($"Object hash mismatch - expected {expected} but got {actual}");
+    }
+    
+    private struct BackendInternal : IComparable<BackendInternal>
+    {
+        public IGitObjectDatabaseBackend Backend;
+        public int Priority;
+        public bool IsAlternate;
+        public ulong DiskINode;
+
+        public int CompareTo(BackendInternal other)
+        {
+            return this.Priority == other.Priority
+                ? this.IsAlternate.CompareTo(other.IsAlternate)
+                : this.Priority.CompareTo(other.Priority);
+        }
     }
 }
 

@@ -1,7 +1,15 @@
+using System.Security.Cryptography;
+
 namespace SharpGit2.Managed.ObjectDB;
+
 
 public class GitOdbWriteStream : GitWriteStream
 {
+    private IGitObjectDatabaseBackend Backend;
+    private long DeclaredSize, ReceivedBytes;
+    private IncrementalHash? HashContext;
+    private GitObjectIDType OidType;
+    
     public override void Flush()
     {
         throw new NotImplementedException();
@@ -23,12 +31,26 @@ public class GitOdbWriteStream : GitWriteStream
     }
 }
 
-public class GitOdbReadStream : Stream
+[Flags]
+public enum GitOdbStreamType
 {
+    ReadOnly = 1 << 1,
+    WriteOnly = 1 << 2,
+    ReadWrite = ReadOnly | WriteOnly
+}
+
+public abstract class GitOdbStream : Stream
+{
+    public GitOdbStream(GitOdbStreamType type)
+    {
+        
+    }
+    
     public override bool CanRead => true;
     public override bool CanSeek => false;
     public override bool CanWrite => false;
-    public override long Length { get; }
+
+    public override long Length => throw new NotImplementedException();
 
     public override long Position
     {

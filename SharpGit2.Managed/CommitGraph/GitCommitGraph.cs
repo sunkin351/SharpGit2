@@ -2,4 +2,13 @@
 
 public class GitCommitGraph
 {
+    internal GitCommitGraph(string objectsDir, bool openFile, GitObjectIDType oidType)
+    {
+        throw new NotImplementedException();
+    }
+
+    internal GitCommitGraphFile? GetFile()
+    {
+        throw new NotImplementedException();
+    }
 }

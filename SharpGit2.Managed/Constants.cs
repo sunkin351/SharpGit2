@@ -58,10 +58,6 @@ internal static class Constants
     public const int GitAbbrevDefault = 7;
 
     public const string GitRemoteOrigin = "origin";
-    public const int GitAutoCRLFDefault = GitConfigMapValues.AutoCrlfDefault;
-    public const int GitAutoCRLFFalse = 0;
-    public const int GitAutoCRLFTrue = 1;
-    public const int GitAutoCRLFInput = 2;
 
     public const int MaxReferenceNestingLevel = 10;
     public const int DefaultReferenceNestingLevel = 5;
@@ -69,6 +65,8 @@ internal static class Constants
     public const int MinimumObjectIDPrefixLength = 4;
     public const int MaxPathLength = 4096;
     public const string WorktreeLockFile = "locked";
+
+    public const int AlternatesMaxDepth = 5;
 
     internal static readonly GitObjectID EmptyBlobSHA1 = new GitObjectID(
         GitObjectIDType.SHA1,
