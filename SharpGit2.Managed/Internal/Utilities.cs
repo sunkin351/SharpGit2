@@ -1344,4 +1344,44 @@ internal static partial class Utilities
     {
         return uint.CreateChecked(c) is ' ' or '\r' or '\n' or '\v' or '\t' or '\f';
     }
+    
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "array")]
+    private static extern ref T[]? ArrayPoolBufferWriterArray<T>(ArrayPoolBufferWriter<T> writer);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "index")]
+    private static extern ref int ArrayPoolBufferWriterIndex<T>(ArrayPoolBufferWriter<T> writer);
+    
+    public static void FastClear<T>(this ArrayPoolBufferWriter<T> writer)
+    {
+        // The original Clear() method on this type doesn't
+        // conditionally clear the array like this for some reason.
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        {
+            // Only clear array elements if the type is a reference or contains references.
+            var array = ArrayPoolBufferWriterArray(writer);
+
+            if (array == null)
+                return;
+            
+            int count = ArrayPoolBufferWriterIndex(writer);
+            
+            array.AsSpan(0, count).Clear();
+        }
+        
+        ArrayPoolBufferWriterIndex(writer) = 0;
+    }
+
+    public static Span<byte> GetHashSpan(this ref GitObjectID id)
+    {
+        int byteSize = id.IdType.HashSize;
+
+        return ((Span<byte>)id.Id).Slice(0, byteSize);
+    }
+    
+    public static ReadOnlySpan<byte> GetReadOnlyHashSpan(this ref readonly GitObjectID id)
+    {
+        int byteSize = id.IdType.HashSize;
+
+        return ((ReadOnlySpan<byte>)id.Id).Slice(0, byteSize);
+    }
 }

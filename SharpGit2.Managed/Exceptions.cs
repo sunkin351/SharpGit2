@@ -107,3 +107,14 @@ public class GitInvalidObjectException : Git2Exception
     {
     }
 }
+
+/// <summary>
+/// An exception thrown when a hash collision is detected while writing an object to the Object Database.
+/// Useful for knowing when you'll need to upgrade your repository to use SHA256.
+/// </summary>
+public class GitHashCollisionException : Git2Exception
+{
+    public GitHashCollisionException() : base("A hash collision was detected while writing an object to the Object Database!")
+    {
+    }
+}

@@ -14,6 +14,13 @@ public sealed class GitOdbObject
         RawObject = rawObject;
     }
 
+    internal GitOdbObject(in GitObjectID id, GitObjectType type, byte[] data)
+    {
+        Oid = id;
+        RawObject.Type = type;
+        RawObject.Data = data;
+    }
+
     public ref readonly GitObjectID ObjectID => ref this.Oid;
 
     public ReadOnlySpan<byte> ObjectData => RawObject.Data;

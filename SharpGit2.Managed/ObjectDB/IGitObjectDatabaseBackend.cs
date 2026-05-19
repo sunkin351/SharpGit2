@@ -5,16 +5,83 @@ namespace SharpGit2.Managed.ObjectDB;
 
 public delegate void GitIndexerProgressCallback(in GitIndexerProgress stats);
 
+[Flags]
+public enum GitOdbBackendSupportedOperations
+{
+    /// <summary>
+    /// Associated with <see cref="IGitObjectDatabaseBackend.Refresh()"/>
+    /// </summary>
+    Refresh = 1,
+    /// <summary>
+    /// Associated with <see cref="IGitObjectDatabaseBackend.Freshen"/>
+    /// </summary>
+    Freshen = 1 << 1,
+    /// <summary>
+    /// Associated with <see cref="IGitObjectDatabaseBackend.Exists"/>
+    /// </summary>
+    Exists = 1 << 2,
+    /// <summary>
+    /// Associated with <see cref="IGitObjectDatabaseBackend.ExistsPrefix"/>
+    /// </summary>
+    ExistsPrefix = 1 << 3,
+    /// <summary>
+    /// Associated with <see cref="IGitObjectDatabaseBackend.TryReadPrefix"/>
+    /// </summary>
+    ReadPrefix = 1 << 4,
+    /// <summary>
+    /// Associated with <see cref="IGitObjectDatabaseBackend.TryReadStream"/>
+    /// </summary>
+    ReadStream = 1 << 5,
+    /// <summary>
+    /// Associated with <see cref="IGitObjectDatabaseBackend.Write"/>
+    /// </summary>
+    Write = 1 << 6,
+    /// <summary>
+    /// Associated with <see cref="IGitObjectDatabaseBackend.WriteStream"/>
+    /// </summary>
+    WriteStream = 1 << 7,
+    /// <summary>
+    /// Associated with <see cref="IGitObjectDatabaseBackend.WritePack"/>
+    /// </summary>
+    WritePack = 1 << 8,
+    /// <summary>
+    /// Associated with <see cref="IGitObjectDatabaseBackend.WriteMultiPackIndex"/>
+    /// </summary>
+    WriteMultiPackIndex = 1 << 9,
+}
+
+public enum GitOdbPrefixResult
+{
+    NotFound = 0,
+    Found = 1,
+    Ambiguous = 2
+}
+
+/// <summary>
+/// An interface for custom backends
+/// </summary>
 [PublicAPI]
 public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposable
 {
     public GitObjectDatabase Database { get; set; }
     
-    public bool Refreshed { get; }
+    /// <summary>
+    /// Backends must declare through this property what operations are supported by this database backend.
+    /// </summary>
+    public GitOdbBackendSupportedOperations SupportedOperations { get; }
     
+    /// <summary>
+    /// Attempt to read an object with the given ID.
+    ///
+    /// This method is not optional.
+    /// </summary>
+    /// <param name="id">The given ID of the object</param>
+    /// <param name="destination">The caller provided <seealso cref="IBufferWriter{byte}"/> which the object data is written to</param>
+    /// <param name="type">The type of object returned to the caller</param>
+    /// <returns>True if the object was found in the backend, false otherwise.</returns>
     bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type);
 
-    bool TryReadPrefix(
+    GitOdbPrefixResult TryReadPrefix(
         in GitObjectID prefix,
         ushort prefixLen,
         out GitObjectID id,
@@ -22,18 +89,29 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
         out GitObjectType type);
 
     bool TryReadHeader(in GitObjectID id, out int size, out GitObjectType type);
+    
+    GitOdbPrefixResult TryReadHeaderPrefix(
+        in GitObjectID id,
+        ushort prefixLength,
+        out GitObjectID foundId,
+        out int size,
+        out GitObjectType type);
 
     bool TryReadStream(in GitObjectID id, out GitObjectType type, out Stream stream);
 
-    bool SupportsWriting { get; }
+    /// <summary>
+    /// Writes an object into the backend. The caller has already calculated its id, which is passed in.
+    /// </summary>
+    /// <param name="id">The precalculated ID of the object</param>
+    /// <param name="objectData">The object data</param>
+    /// <param name="type">The object type</param>
     void Write(in GitObjectID id, ReadOnlySpan<byte> objectData, GitObjectType type);
     
-    bool SupportsStreamWriting { get; }
-    Stream WriteStream(int sizeHint, GitObjectType type);
+    GitOdbStream WriteStream(long sizeHint, GitObjectType type);
 
     bool Exists(in GitObjectID id);
     
-    bool ExistsPrefix(in GitObjectID prefix, ushort prefixLen, out GitObjectID id);
+    GitOdbPrefixResult ExistsPrefix(in GitObjectID prefix, ushort prefixLen, out GitObjectID id);
 
     /// <summary>
     /// A backend with a refreshing mechanism exposes it through this member.
@@ -47,12 +125,12 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     /// If the backend supports pack files, it can create a `multi-pack-index` file that indexes all objects
     /// across all the `.pack` files.
     /// </summary>
-    void WriteMIDX(); // TODO: Figure out the exact casing for this method name
+    void WriteMultiPackIndex();
 
     /// <summary>
     /// Freshens an object that already exists, updating its last-used time. This happens when a write finds the
     /// object already present, so it is not written again. The implementation may update last-used timestamps.
     /// </summary>
     /// <param name="id">The object id of the object in question</param>
-    void Freshen(in GitObjectID id);
+    bool Freshen(in GitObjectID id);
 }

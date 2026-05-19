@@ -161,19 +161,19 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
             for (; length < GitObjectID.MaxHexSize; ++length)
             {
 #if DEBUG
-                int result = database.Exists(in this.Oid, unchecked((ushort)length), out var foundId);
+                GitOdbPrefixResult result = database.ExistsPrefix(in this.Oid, unchecked((ushort)length), out var foundId);
                 
-                Debug.Assert(result is 0 or 1 or 2);
-                Debug.Assert(result != 1 || GitObjectID.Equals(in this.Oid, in foundId), "Found ID Does not match ID input");
+                Debug.Assert(result != GitOdbPrefixResult.Found || GitObjectID.Equals(in this.Oid, in foundId), "Found ID Does not match ID input");
 #else
-                int result = database.Exists(in this.Oid, unchecked((ushort)length));
+                GitOdbPrefixResult result = database.ExistsPrefix(in this.Oid, unchecked((ushort)length));
 #endif
-                
-                if (result == 2) // Ambiguous match
-                    continue;
-                
-                if (result == 0) // Not Found, somehow
-                    throw new Git2Exception("Existing object was found to not be in the object database!");
+                switch (result)
+                {
+                    case GitOdbPrefixResult.Ambiguous:
+                        continue;
+                    case GitOdbPrefixResult.NotFound:
+                        throw new Git2Exception("Existing object was found to not be in the object database!");
+                }
                 
                 break;
             }

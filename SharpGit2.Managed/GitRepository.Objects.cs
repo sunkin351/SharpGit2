@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using BitFaster.Caching.Lru;
+using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed;
 
@@ -41,11 +43,15 @@ public partial class GitRepository
 
         GitObjectID shortId = GitObjectID.CopyPrefix(in id, prefixLength);
         
-        var odbObject = this.ObjectDatabase.Read(in shortId, prefixLength);
+        var result = this.ObjectDatabase.ReadPrefix(in shortId, prefixLength, out var odbObject);
         
-        if (odbObject is null)
+        if (result == GitOdbPrefixResult.NotFound)
             throw new GitObjectDatabaseException("Object database does not contain the given object ID!");
-
+        
+        if (result == GitOdbPrefixResult.Ambiguous)
+            throw new GitObjectDatabaseException("Object ID Prefix is ambiguous!");
+        
+        Debug.Assert(odbObject != null);
         var cache = LazyInitializer.EnsureInitialized(ref _objectCache, () => new(512));
 
         return cache.GetOrAdd(
@@ -63,7 +69,8 @@ public partial class GitRepository
 
         try
         {
-            var (_, type) = this.ObjectDatabase.ReadHeader(in id);
+            if (!this.ObjectDatabase.TryReadHeader(in id, out _, out var type))
+                return false;
 
             if (expectedType != GitObjectType.Any && type != expectedType)
                 return false;
