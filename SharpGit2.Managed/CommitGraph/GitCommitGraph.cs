@@ -11,4 +11,9 @@ public class GitCommitGraph
     {
         throw new NotImplementedException();
     }
+
+    internal void Refresh()
+    {
+        throw new NotImplementedException();
+    }
 }

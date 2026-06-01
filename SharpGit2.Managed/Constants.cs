@@ -77,6 +77,20 @@ internal static class Constants
         GitObjectIDType.SHA1,
         [0x4b, 0x82, 0x5d, 0xc6, 0x42, 0xcb, 0x6e, 0xb9, 0xa0, 0x60,
             0xe5, 0x4b, 0xf8, 0xd6, 0x92, 0x88, 0xfb, 0xee, 0x49, 0x04]);
+    
+    public const UnixFileMode PackFileMode = (UnixFileMode)(4 * 64 + 4 * 8 + 4); // 0444
+    public const uint PackSignature = 0x5041434b; // "PACK"
+    public const uint PackIdxSignature = 0xff744f63; // "\377tOc"
+    public const int PackVersion = 2;
+
+    public static bool PackVersionOk(int version) => version == PackVersion;
+
+    public const int PackFileOFSDelta = 6;
+    public const int PackFileREFDelta = 7;
+
+    public const int PackCacheMemoryLimit = 16 * 1024 * 1024;
+    public const int PackCacheSizeLimit = 1024 * 1024;
+    public const string MultiPackIndexFileName = "multi-pack-index";
 
     [DoesNotReturn]
     internal static void ThrowWindowsPlatformNotSupported()

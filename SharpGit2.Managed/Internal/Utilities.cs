@@ -1384,4 +1384,18 @@ internal static partial class Utilities
 
         return ((ReadOnlySpan<byte>)id.Id).Slice(0, byteSize);
     }
+
+    public static int FindIndex<T, TState>(this List<T> collection, Func<T, TState, bool> predicate, TState state)
+        where TState: allows ref struct
+    {
+        var span = CollectionsMarshal.AsSpan(collection);
+
+        for (int i = 0; i < span.Length; ++i)
+        {
+            if (predicate(span[i], state))
+                return i;
+        }
+
+        return -1;
+    }
 }

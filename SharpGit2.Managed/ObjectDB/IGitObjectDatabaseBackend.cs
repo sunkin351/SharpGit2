@@ -48,6 +48,10 @@ public enum GitOdbBackendSupportedOperations
     /// Associated with <see cref="IGitObjectDatabaseBackend.WriteMultiPackIndex"/>
     /// </summary>
     WriteMultiPackIndex = 1 << 9,
+    /// <summary>
+    /// 
+    /// </summary>
+    ReadHeader = 1 << 10,
 }
 
 public enum GitOdbPrefixResult
@@ -88,7 +92,7 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
         IBufferWriter<byte> destination,
         out GitObjectType type);
 
-    bool TryReadHeader(in GitObjectID id, out int size, out GitObjectType type);
+    bool TryReadHeader(in GitObjectID id, out long size, out GitObjectType type);
     
     GitOdbPrefixResult TryReadHeaderPrefix(
         in GitObjectID id,
