@@ -1,10 +1,13 @@
 using System.Buffers.Binary;
 using System.Collections;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using CommunityToolkit.HighPerformance.Buffers;
 using Mono.Unix.Native;
 using SharpGit2.Managed.Internal;
 
@@ -182,7 +185,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
 {
     private const uint MidxSignature = 0x4d494458; // "MIDX"
     private const int MidxVersion = 1;
-    private const int ObjectIdVersion = 1;
+    private const int MidxObjectIdVersion = 1;
 
     private const uint MidxPackFileNamesId = 0x504e414d; // "PNAM"
     private const uint MidxOidFanoutId = 0x4f494446; // "OIDF"
@@ -237,18 +240,18 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
     internal int LargeObjectCount;
     
     internal ChecksumStruct Checksum;
-    internal GitObjectIDType OidType;
+    internal readonly GitObjectIDType OidType;
 
     internal string FileName;
 
     public GitMultiPackIndexFile(string path, GitObjectIDType oidType)
     {
-        OidType = oidType;
+        this.OidType = oidType;
         try
         {
-            IndexFile = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0 /*Map Everything*/, MemoryMappedFileAccess.Read);
+            this.IndexFile = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0 /*Map Everything*/, MemoryMappedFileAccess.Read);
 
-            IndexMap = IndexFile.CreateViewAccessor(); // View everything
+            this.IndexMap = this.IndexFile.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read); // View everything
             
             this.ParseData();
         }
@@ -267,22 +270,35 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private readonly struct MultiPackIndexHeader
+    [SuppressMessage("ReSharper", "ReplaceWithFieldKeyword")]
+    private struct MultiPackIndexHeader
     {
-        private readonly uint _signature;
-        public readonly byte Version;
-        public readonly byte ObjectIDVersion;
-        public readonly byte Chunks;
-        public readonly byte BaseMidxFiles;
-        private readonly uint _packFiles;
+        private uint _signature;
+        public byte Version;
+        public byte ObjectIDVersion;
+        public byte Chunks;
+        public byte BaseMidxFiles;
+        private uint _packFiles;
 
-        public uint Signature => BitConverter.IsLittleEndian
-            ? BinaryPrimitives.ReverseEndianness(_signature)
-            : _signature;
-        
-        public uint PackFiles => BitConverter.IsLittleEndian
-            ? BinaryPrimitives.ReverseEndianness(_packFiles)
-            : _packFiles;
+        public uint Signature
+        {
+            readonly get => BitConverter.IsLittleEndian
+                ? BinaryPrimitives.ReverseEndianness(_signature)
+                : _signature;
+            set => _signature = BitConverter.IsLittleEndian
+                ? BinaryPrimitives.ReverseEndianness(value)
+                : value;
+        }
+
+        public uint PackFiles
+        {
+            readonly get => BitConverter.IsLittleEndian
+                ? BinaryPrimitives.ReverseEndianness(_packFiles)
+                : _packFiles;
+            set => _packFiles = BitConverter.IsLittleEndian
+                ? BinaryPrimitives.ReverseEndianness(value)
+                : value;
+        }
     }
 
     private struct MultiPackIndexChunk
@@ -306,17 +322,17 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
         viewHandle.AcquirePointer(ref rawPointer);
         try
         {
-            var header = (MultiPackIndexHeader*)rawPointer;
+            ref readonly var header = ref *(MultiPackIndexHeader*)rawPointer; // We must not write to any of this memory
 
-            if (header->Signature != MidxSignature
-                || header->Version != MidxVersion
-                || header->ObjectIDVersion != ObjectIdVersion)
+            if (header.Signature != MidxSignature
+                || header.Version != MidxVersion
+                || header.ObjectIDVersion != MidxObjectIdVersion)
                 throw new GitObjectDatabaseException("Unsupported multi-pack index version!");
 
-            if (header->Chunks == 0)
+            if (header.Chunks == 0)
                 throw new GitObjectDatabaseException("No chunks in multi-pack index!");
 
-            ulong lastChunkOffset = (uint)sizeof(MultiPackIndexHeader) + (1u + header->Chunks) * 12u;
+            ulong lastChunkOffset = (uint)sizeof(MultiPackIndexHeader) + (1u + header.Chunks) * 12u;
 
             var checksumSize = oidSize;
             var trailerOffset = size - checksumSize;
@@ -339,7 +355,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
 
             MultiPackIndexChunk* lastChunk = null;
             
-            for (int i = 0; i < header->Chunks; ++i, chunkHeader += 12)
+            for (int i = 0; i < header.Chunks; ++i, chunkHeader += 12)
             {
                 uint chunkId = ReadUInt32BigEndianPointer(chunkHeader);
                 ulong chunkOffset = ReadUInt64BigEndianPointer(chunkHeader + 4);
@@ -388,7 +404,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
 
             lastChunk->Length = checked((uint)(trailerOffset - lastChunkOffset));
             
-            this.ParsePackFileNames(rawPointer, header->PackFiles, in chunkPackfileNames);
+            this.ParsePackFileNames(rawPointer, header.PackFiles, in chunkPackfileNames);
 
             this.ParseOidFanout(rawPointer, in chunkOidFanout);
             
@@ -402,6 +418,8 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
         {
             viewHandle.ReleasePointer();
         }
+        
+        this.PackFileNames.TrimExcess();
     }
 
     private void ParsePackFileNames(byte* rawPointer, uint packFileCount, in MultiPackIndexChunk chunk)
@@ -416,7 +434,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
             throw new GitObjectDatabaseException("Empty Packfile Names chunk!");
 
         if (chunkSize > int.MaxValue)
-            throw new NotImplementedException($"A pack file names chunk larger than {int.MaxValue} is currently not implemented.");
+            throw new NotImplementedException($"Support for a pack file names chunk larger than {int.MaxValue} is currently not implemented.");
         
         var chunkSpan = new ReadOnlySpan<byte>(packFileName, (int)chunkSize);
         for (uint i = 0; i < packFileCount; ++i)
@@ -439,8 +457,10 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
             {
                 throw new GitObjectDatabaseException("Packfile names are not sorted!");
             }
+
+            const string dotIdx = ".idx";
             
-            if (name.Length <= ".idx".Length || !name.EndsWith(".idx"))
+            if (name.Length <= dotIdx.Length || !name.EndsWith(dotIdx))
             {
                 throw new GitObjectDatabaseException("Non-.idx packfile name!");
             }
@@ -693,10 +713,284 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
         return (false, lo);
     }
 
+    public IEnumerable<GitObjectID> EnumerateEntries()
+    {
+        int oidSize = this.OidType.HashSize;
+        uint count = this.ObjectCount;
+
+        using var view = this.IndexFile.CreateViewAccessor(this.OidLookup, (long)count * oidSize, MemoryMappedFileAccess.Read);
+        var viewHandle = view.SafeMemoryMappedViewHandle;
+        long pointerOffset = view.PointerOffset;
+        
+        for (uint i = 0; i < count; ++i)
+        {
+            GitObjectID id;
+            unsafe
+            {
+                byte* oidLookup = null;
+                viewHandle.AcquirePointer(ref oidLookup);
+                try
+                {
+                    oidLookup += pointerOffset; // Needed when the file offset isn't a multiple of the system page size
+                    
+                    id = new GitObjectID(this.OidType, new ReadOnlySpan<byte>(oidLookup + i * oidSize, oidSize));
+                }
+                finally
+                {
+                    viewHandle.ReleasePointer();
+                }
+            }
+
+            yield return id;
+        }
+    }
+
     [InlineArray(GitObjectID.MaxByteSizeConst)]
     public struct ChecksumStruct
     {
         public byte Element;
+    }
+
+    internal sealed class Writer : IDisposable
+    {
+        internal string PackDirectory;
+        internal List<GitPackFile> Packs = [];
+        internal GitObjectIDType OidType;
+        private bool _disposed = false;
+
+        public Writer(string packDirectory, GitObjectIDType oidType)
+        {
+            if (!Enum.IsDefined(oidType))
+                throw new ArgumentOutOfRangeException(nameof(oidType));
+            
+            this.PackDirectory = Path.GetFullPath(packDirectory);
+            this.OidType = oidType;
+        }
+
+        public void Add(string indexPath)
+        {
+            indexPath = GitRepository.PrettifyPath(indexPath, this.PackDirectory);
+            var pack = GitMWindow.GetPack(indexPath, this.OidType);
+            this.Packs.Add(pack!);
+        }
+
+        public void Write(Action<ReadOnlySpan<byte>> writeCallback)
+        {
+            var header = new MultiPackIndexHeader()
+            {
+                Signature = MidxSignature,
+                Version = MidxVersion,
+                ObjectIDVersion = MidxObjectIdVersion,
+                BaseMidxFiles = 0,
+                Chunks = 4,
+                PackFiles = (uint)this.Packs.Count
+            };
+            
+            int oidSize = this.OidType.HashSize;
+            Debug.Assert(oidSize % 4 == 0);
+
+            using var hashContext = IncrementalHash.CreateHash(this.OidType.GetHashAlgorithmName());
+            
+            void Write(ReadOnlySpan<byte> data)
+            {
+                hashContext.AppendData(data);
+
+                writeCallback(data);
+            }
+            
+            using var buffer = new ArrayPoolBufferWriter<byte>(Math.Max(this.Packs.Count * 64, 256));
+
+            var objectEntries = new SortedDictionary<GitObjectID, (long offset, int packIndex)>();
+            var objectIds = new HashSet<GitObjectID>();
+
+            var utf8Encoding = Encoding.UTF8;
+            int packIndex = 0;
+            int largeObjectCount = 0;
+            
+            foreach (var pack in this.Packs.OrderBy(x => x.PackName, StringComparer.Ordinal))
+            {
+                string relativeIndex = Path.GetRelativePath(this.PackDirectory, pack.PackName);
+
+                if (OperatingSystem.IsWindows())
+                    relativeIndex = relativeIndex.Replace('\\', '/');
+
+                const string dotPack = ".pack";
+                const string dotIdx = ".idx";
+
+                if (relativeIndex.Length <= dotPack.Length || !relativeIndex.EndsWith(dotPack))
+                {
+                    throw new GitObjectDatabaseException($"Invalid Packfile name: '{pack.PackName}'");
+                }
+
+                Span<byte> destination = buffer.GetSpan(utf8Encoding.GetMaxByteCount(relativeIndex.Length));
+                
+                // copy everything except the ".pack" at the end
+                int written = utf8Encoding.GetBytes(relativeIndex.AsSpan(0, relativeIndex.Length - dotPack.Length), destination);
+                
+                // Copy ".idx" to replace the extension
+                written += utf8Encoding.GetBytes(dotIdx, destination[written..]);
+                
+                // Null terminate
+                destination[written++] = 0;
+                
+                buffer.Advance(written);
+
+                foreach (var entry in pack.EnumerateEntryOffsets())
+                {
+                    // Only unique ID's; I expect using this to be cheaper than calling objectEntries.ContainsKey()
+                    // because a SortedDictionary is not a hash map like Dictionary is.
+                    if (objectIds.Add(entry.id))
+                    {
+                        largeObjectCount += (ulong)entry.offset > int.MaxValue ? 1 : 0;
+                        objectEntries.Add(entry.id, (entry.offset, packIndex));
+                    }
+                }
+
+                packIndex += 1;
+            }
+
+            if (largeObjectCount != 0)
+            {
+                header.Chunks += 1;
+            }
+            
+            // Pad names chunk to a multiple of 4
+            if ((buffer.WrittenCount & 3) != 0)
+            {
+                int zerosToAdd = 4 - (buffer.WrittenCount & 3);
+                
+                // Clear because we cannot be sure the memory has been reinitialized to 0
+                buffer.GetSpan(zerosToAdd).Slice(0, zerosToAdd).Clear();
+                buffer.Advance(zerosToAdd);
+            }
+
+            Write(MemoryMarshal.AsBytes(new ReadOnlySpan<MultiPackIndexHeader>(in header)));
+
+            Unsafe.SkipInit(out InlineArray12<byte> chunkHeader);
+            Span<byte> chunkHeaderSpan = chunkHeader;
+            
+            long offset = sizeof(MultiPackIndexHeader) + (header.Chunks + 1) * 12;
+            BinaryPrimitives.WriteUInt32BigEndian(chunkHeaderSpan, MidxPackFileNamesId);
+            BinaryPrimitives.WriteInt64BigEndian(chunkHeaderSpan[4..], offset);
+            Write(chunkHeaderSpan);
+
+            offset += buffer.WrittenCount;
+            BinaryPrimitives.WriteUInt32BigEndian(chunkHeaderSpan, MidxOidFanoutId);
+            BinaryPrimitives.WriteInt64BigEndian(chunkHeaderSpan[4..], offset);
+            Write(chunkHeaderSpan);
+
+            offset += sizeof(uint) * 256;
+            BinaryPrimitives.WriteUInt32BigEndian(chunkHeaderSpan, MidxOidLookupId);
+            BinaryPrimitives.WriteInt64BigEndian(chunkHeaderSpan[4..], offset);
+            Write(chunkHeaderSpan);
+
+            offset += (long)objectEntries.Count * oidSize;
+            BinaryPrimitives.WriteUInt32BigEndian(chunkHeaderSpan, MidxObjectOffsetsId);
+            BinaryPrimitives.WriteInt64BigEndian(chunkHeaderSpan[4..], offset);
+            Write(chunkHeaderSpan);
+
+            offset += (long)objectEntries.Count * 12;
+
+            if (largeObjectCount != 0)
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(chunkHeaderSpan, MidxObjectLargeOffsetsId);
+                BinaryPrimitives.WriteInt64BigEndian(chunkHeaderSpan[4..], offset);
+                Write(chunkHeaderSpan);
+
+                offset += (long)largeObjectCount * sizeof(long);
+            }
+            
+            BinaryPrimitives.WriteUInt32BigEndian(chunkHeaderSpan, 0);
+            BinaryPrimitives.WriteInt64BigEndian(chunkHeaderSpan[4..], offset);
+            Write(chunkHeaderSpan);
+            
+            Write(buffer.WrittenSpan);
+            buffer.FastClear();
+            
+            var fanout = objectEntries.Keys.Select(id => id.Id[0])
+                .Aggregate(new uint[256], (fanout, value) =>
+                {
+                    fanout[value] += 1;
+                    return fanout;
+                });
+
+            for (int i = 1; i < fanout.Length; ++i)
+            {
+                uint last = fanout[i - 1];
+                fanout[i] = last + fanout[i];
+                if (BitConverter.IsLittleEndian)
+                    fanout[i - 1] = BinaryPrimitives.ReverseEndianness(last);
+            }
+            
+            if (BitConverter.IsLittleEndian)
+                fanout[^1] = BinaryPrimitives.ReverseEndianness(fanout[^1]);
+
+            Write(MemoryMarshal.AsBytes(fanout));
+
+            using var buffer2 = new ArrayPoolBufferWriter<byte>();
+            using ValueCollections.ValueList<ulong> largeOffsets = [];
+
+            foreach (var (id, other) in objectEntries)
+            {
+                Debug.Assert(id.IdType == this.OidType && other is { packIndex: >= 0, offset: >= 0 });
+                
+                ((ReadOnlySpan<byte>)id.Id).Slice(0, oidSize).CopyTo(buffer.GetSpan(oidSize));
+                buffer.Advance(oidSize);
+
+                var span = buffer2.GetSpan(sizeof(uint) * 2);
+                
+                BinaryPrimitives.WriteInt32BigEndian(span, other.packIndex);
+
+                uint offsetValue;
+                if (unchecked((ulong)other.offset) <= int.MaxValue)
+                {
+                    offsetValue = unchecked((uint)other.offset);
+                }
+                else
+                {
+                    offsetValue = 0x80000000 + (uint)largeOffsets.Count;
+                    largeOffsets.Add(BitConverter.IsLittleEndian ? (ulong)BinaryPrimitives.ReverseEndianness(other.offset) : (ulong)other.offset);
+                }
+                
+                BinaryPrimitives.WriteUInt32BigEndian(span[sizeof(uint)..], offsetValue);
+                buffer2.Advance(sizeof(uint) * 2);
+            }
+            
+            Write(buffer.WrittenSpan);
+            Write(buffer2.WrittenSpan);
+
+            if (largeOffsets.Count > 0)
+            {
+                Debug.Assert(largeObjectCount == largeOffsets.Count);
+
+                Write(MemoryMarshal.AsBytes(largeOffsets.AsSpan()));
+            }
+
+            Unsafe.SkipInit(out ChecksumStruct checksumVar);
+            Span<byte> checksum = checksumVar;
+
+            var written2 = hashContext.GetHashAndReset(checksum);
+            
+            Debug.Assert(written2 == oidSize);
+            
+            writeCallback(checksum.Slice(0, written2));
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            foreach (var pack in this.Packs)
+            {
+                pack.PutPack();
+            }
+            this.Packs.Clear();
+            
+            _disposed = true;
+        }
     }
 }
 
