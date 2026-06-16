@@ -5,10 +5,13 @@ using System.Security.Cryptography;
 
 namespace SharpGit2.Managed.Internal;
 
+/*
+ * The implementation of this type is experimental: it is built on .NET BCL primitives, and some behavioral
+ * differences still need to be resolved.
+ */
+
 internal sealed class GitFileBuffer : IDisposable
 {
-    public const int DeflateShift = 7;
-
     [Flags]
     public enum Flags
     {
@@ -18,8 +21,7 @@ internal sealed class GitFileBuffer : IDisposable
         CreateLeadingDirectories = 1 << 3,
         Temporary = 1 << 4,
         DoNotBuffer = 1 << 5,
-        FSync = 1 << 6,
-
+        FSync = 1 << 6
     }
 
     internal const int DigestType_SHA1 = 1;
@@ -40,7 +42,12 @@ internal sealed class GitFileBuffer : IDisposable
     [ThreadStatic]
     private static FileStreamOptions? _lockFileOptions;
 
-    public GitFileBuffer(string path, Flags flags, UnixFileMode mode, ZLibCompressionOptions? compressionOptions = null, int bufferSize = WriteBufferSize)
+    public GitFileBuffer(
+        string path,
+        Flags flags,
+        UnixFileMode mode,
+        ZLibCompressionOptions? compressionOptions = null,
+        int bufferSize = WriteBufferSize)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
@@ -60,7 +67,7 @@ internal sealed class GitFileBuffer : IDisposable
         }
         else
         {
-            var resolvedPath = ResolveSymlink(path);
+            string resolvedPath = ResolveSymlink(path);
 
             this.PathOriginal = resolvedPath;
             this.PathLock = resolvedPath + ".lock";
@@ -69,18 +76,18 @@ internal sealed class GitFileBuffer : IDisposable
             {
                 throw new InvalidOperationException($"Path '{this.PathOriginal}' is a directory!");
             }
-            
+
             // The lock file is created inline here
             if ((flags & Flags.CreateLeadingDirectories) != 0)
             {
-                var parent = Path.GetDirectoryName(this.PathLock);
+                string? parent = Path.GetDirectoryName(this.PathLock);
 
                 Debug.Assert(parent != null);
 
                 FileSystemHelpers.CreateDirectory(parent, FileSystemHelpers.AllPerms);
             }
 
-            var options = _lockFileOptions ??= new()
+            var options = _lockFileOptions ??= new FileStreamOptions()
             {
                 Mode = FileMode.CreateNew,
                 Access = FileAccess.ReadWrite,
@@ -88,8 +95,12 @@ internal sealed class GitFileBuffer : IDisposable
                 Options = FileOptions.DeleteOnClose
             };
 
+            options.BufferSize = bufferSize;
+            
             if (!OperatingSystem.IsWindows())
+            {
                 options.UnixCreateMode = mode;
+            }
 
             try
             {
@@ -97,7 +108,7 @@ internal sealed class GitFileBuffer : IDisposable
             }
             catch (IOException e)
             {
-                var message = Path.Exists(this.PathLock)
+                string message = Path.Exists(this.PathLock)
                     ? $"Failed to lock file '{this.PathLock}' for writing!"
                     : $"Failed to create locked file '{this.PathLock}'!";
 
@@ -106,7 +117,8 @@ internal sealed class GitFileBuffer : IDisposable
 
             if ((flags & Flags.Append) != 0 && Path.Exists(this.PathOriginal))
             {
-                Debug.Assert(compressionOptions == null, "Compression is being used with append!"); // assert that compression isn't being used with append
+                // assert that compression isn't being used with append
+                Debug.Assert(compressionOptions == null, "Compression is being used with append!");
 
                 using var source = File.OpenRead(this.PathOriginal);
 
@@ -114,14 +126,14 @@ internal sealed class GitFileBuffer : IDisposable
 
                 if (hashState == null)
                 {
-                    source.CopyTo(_fileStream);
+                    source.CopyTo(this._fileStream);
                 }
                 else
                 {
                     byte[] array = ArrayPool<byte>.Shared.Rent(128 * 1024);
                     try
                     {
-                        var destination = _fileStream;
+                        var destination = this._fileStream;
                         int read;
 
                         while ((read = source.Read(array, 0, array.Length)) > 0)
@@ -138,50 +150,62 @@ internal sealed class GitFileBuffer : IDisposable
             }
         }
 
-        this._writeStream = compressionOptions != null
-            ? new DeflateStream(this._fileStream, compressionOptions, leaveOpen: true)
-            : this._fileStream;
-        _fsync = (flags & Flags.FSync) != 0;
+        Stream writeStream = this._fileStream;
+
+        if (compressionOptions != null)
+        {
+            writeStream = new DeflateStream(writeStream, compressionOptions, true);
+        }
+
+        if (this._hashState != null || writeStream == this._fileStream)
+        {
+            writeStream = new HashingStream(writeStream, this._hashState);
+        }
+
+        this._writeStream = writeStream;
+
+        this._fsync = (flags & Flags.FSync) != 0;
     }
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
-        
-        if (_writeStream != _fileStream)
+        if (this._disposed)
         {
-            _writeStream.Dispose();
+            return;
         }
 
-        _fileStream.Dispose(); // Automatically deletes the file, as `DeleteOnClose` was passed in it's creation
-        _hashState?.Dispose();
+        if (this._writeStream != this._fileStream)
+        {
+            this._writeStream.Dispose();
+        }
 
-        _disposed = true;
+        this._fileStream.Dispose(); // Automatically deletes the file, as `DeleteOnClose` was passed in its creation
+        this._hashState?.Dispose();
+
+        this._disposed = true;
     }
 
     public Stream GetWriteStream()
     {
-        if (_hashState == null)
-            return _writeStream;
-
-        return new HashingStream(_writeStream, _hashState);
+        return this._writeStream;
     }
 
     public void Write(ReadOnlySpan<byte> buffer)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
-        _writeStream.Write(buffer);
-        _hashState?.AppendData(buffer);
+        this._writeStream.Write(buffer);
+        this._hashState?.AppendData(buffer);
     }
 
     public int Hash(Span<byte> hashOut)
     {
-        if (_hashState == null)
+        if (this._hashState == null)
+        {
             throw new InvalidOperationException($"Hashing was not enabled on this {nameof(GitFileBuffer)}!");
+        }
 
-        return _hashState.GetCurrentHash(hashOut);
+        return this._hashState.GetCurrentHash(hashOut);
     }
 
     public void Commit()
@@ -201,48 +225,52 @@ internal sealed class GitFileBuffer : IDisposable
 
     public void Commit(string targetPath, Span<byte> checksum)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
 
         if (!checksum.IsEmpty)
         {
-            ArgumentOutOfRangeException.ThrowIfNotEqual(checksum.Length, _hashState?.HashLengthInBytes ?? 0);
+            ArgumentOutOfRangeException.ThrowIfNotEqual(checksum.Length, this._hashState?.HashLengthInBytes ?? 0);
         }
 
-        if (_writeStream is not FileStream)
-            _writeStream.Flush();
+        if (this._writeStream is not FileStream)
+        {
+            this._writeStream.Flush();
+        }
 
         using (var stream = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            var temp = _fileStream;
+            var temp = this._fileStream;
 
             temp.Position = 0;
             temp.CopyTo(stream);
-            
-            if (_fsync)
+
+            if (this._fsync)
+            {
                 stream.Flush(true);
+            }
         }
 
         this.DidRename = true;
 
-        _writeStream.Dispose();
-        _fileStream.Dispose();
+        this._writeStream.Dispose();
+        this._fileStream.Dispose();
 
-        if (!checksum.IsEmpty && _hashState != null)
+        if (!checksum.IsEmpty && this._hashState != null)
         {
-            _hashState.GetCurrentHash(checksum);
+            this._hashState.GetCurrentHash(checksum);
         }
 
-        _hashState?.Dispose();
-        _disposed = true;
+        this._hashState?.Dispose();
+        this._disposed = true;
     }
 
     public (DateTime, long) Stats()
     {
-        if (_fileStream.SafeFileHandle is { IsClosed: false } handle)
+        if (this._fileStream.SafeFileHandle is { IsClosed: false } handle)
         {
-            return (File.GetLastWriteTimeUtc(handle), _fileStream.Length);
+            return (File.GetLastWriteTimeUtc(handle), this._fileStream.Length);
         }
 
         using (handle = File.OpenHandle(this.PathOriginal!, FileMode.Open, FileAccess.Read))
@@ -260,7 +288,9 @@ internal sealed class GitFileBuffer : IDisposable
         catch (IOException e)
         {
             if (e is FileNotFoundException or DirectoryNotFoundException)
+            {
                 return path;
+            }
 
             throw;
         }

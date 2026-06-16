@@ -4,13 +4,13 @@ namespace SharpGit2.Managed.ReferenceDB;
 
 public enum GitReferenceDatabaseType
 {
-    Files = 1,
+    Files = 1
 }
 
 public sealed class GitReferenceDatabase : IDisposable
 {
     internal const string InvalidHead = Constants.RefsHeadsDir + ".invalid";
-    
+
     /// <summary>
     /// Creates a new reference database with no backends.
     /// </summary>
@@ -23,7 +23,7 @@ public sealed class GitReferenceDatabase : IDisposable
     {
         this.Repository = repository;
     }
-    
+
     public GitRepository Repository { get; }
 
     private volatile IGitReferenceDatabaseBackend? _backend;
@@ -33,8 +33,8 @@ public sealed class GitReferenceDatabase : IDisposable
         get => Volatile.Read(ref field);
         set
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            
+            ObjectDisposedException.ThrowIf(this._disposed, this);
+
             Interlocked.Exchange(ref field, value)?.Dispose();
         }
     }
@@ -47,28 +47,28 @@ public sealed class GitReferenceDatabase : IDisposable
     /// </summary>
     public void Compress()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         this.ThrowIfBackendNotSet().Compress();
     }
-    
+
     internal void Initialize(string headTarget, UnixFileMode mode, ReferenceDatabaseBackendInitFlags flags)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
         this.ThrowIfBackendNotSet().Initialize(headTarget, mode, flags);
     }
 
     internal bool Exists(string referenceName)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
         return this.ThrowIfBackendNotSet().Exists(referenceName);
     }
 
     internal GitReference? Lookup(string referenceName)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         var reference = this.ThrowIfBackendNotSet().Lookup(referenceName);
 
@@ -79,27 +79,32 @@ public sealed class GitReferenceDatabase : IDisposable
 
     internal GitReference? Resolve(string referenceName, int maxDereference)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         var reference = this.Lookup(referenceName);
 
         if (reference == null)
+        {
             return null;
+        }
 
         maxDereference = maxDereference < 0
             ? Constants.DefaultReferenceNestingLevel
             : Math.Min(maxDereference, Constants.MaxReferenceNestingLevel);
 
-        for (int nesting = 0; nesting < maxDereference; ++nesting)
+        for (var nesting = 0; nesting < maxDereference; ++nesting)
         {
             if (reference.ReferenceType == GitReferenceType.Direct)
+            {
                 return reference;
+            }
 
             var resolved = this.Lookup(reference.SymbolicTarget!);
 
             if (resolved == null)
-            {
+
                 // A symbolic reference whose target doesn't exist is still returned.
+            {
                 return reference;
             }
 
@@ -113,16 +118,24 @@ public sealed class GitReferenceDatabase : IDisposable
 
         return reference;
     }
-    
-    internal GitReference Rename(string referenceName, string newName, bool force, GitSignature signature, string? logMessage)
+
+    internal GitReference Rename(
+        string referenceName,
+        string newName,
+        bool force,
+        GitSignature signature,
+        string? logMessage)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
         ArgumentException.ThrowIfNullOrWhiteSpace(referenceName);
         ArgumentException.ThrowIfNullOrWhiteSpace(newName);
-        
-        if (string.IsNullOrWhiteSpace(signature.Name) || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
+
+        if (string.IsNullOrWhiteSpace(signature.Name)
+            || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
+        {
             throw new ArgumentException("Invalid signature!");
+        }
 
         var reference = this.ThrowIfBackendNotSet().Rename(referenceName, newName, force, signature, logMessage);
 
@@ -130,54 +143,73 @@ public sealed class GitReferenceDatabase : IDisposable
 
         return reference;
     }
-    
+
     internal IEnumerable<GitReference> EnumerateReferences(string? glob)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         return this.ThrowIfBackendNotSet().EnumerateReferences(glob);
     }
 
     internal IEnumerable<string> EnumerateReferenceNames(string? glob)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         return this.ThrowIfBackendNotSet().EnumerateReferenceNames(glob);
     }
-    
+
     internal void Write(GitReference reference, bool force, GitSignature signature, string? logMessage)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
         ArgumentNullException.ThrowIfNull(reference);
-        
-        if (string.IsNullOrWhiteSpace(signature.Name) || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
+
+        if (string.IsNullOrWhiteSpace(signature.Name)
+            || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
+        {
             throw new ArgumentException("Invalid signature!");
+        }
 
         reference.Database = this;
-        
+
         this.ThrowIfBackendNotSet().Write(reference, force, signature, logMessage);
     }
-    
-    internal void Write(GitReference reference, bool force, GitSignature signature, string? logMessage, in GitObjectID oldId)
+
+    internal void Write(
+        GitReference reference,
+        bool force,
+        GitSignature signature,
+        string? logMessage,
+        in GitObjectID oldId)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
         ArgumentNullException.ThrowIfNull(reference);
-        
-        if (string.IsNullOrWhiteSpace(signature.Name) || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
+
+        if (string.IsNullOrWhiteSpace(signature.Name)
+            || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
+        {
             throw new ArgumentException("Invalid signature!");
+        }
 
         reference.Database = this;
-        
+
         this.ThrowIfBackendNotSet().Write(reference, force, signature, logMessage, in oldId);
     }
-    
-    internal void Write(GitReference reference, bool force, GitSignature signature, string? logMessage, string oldTarget)
+
+    internal void Write(
+        GitReference reference,
+        bool force,
+        GitSignature signature,
+        string? logMessage,
+        string oldTarget)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
         ArgumentNullException.ThrowIfNull(reference);
-        
-        if (string.IsNullOrWhiteSpace(signature.Name) || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
+
+        if (string.IsNullOrWhiteSpace(signature.Name)
+            || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
+        {
             throw new ArgumentException("Invalid signature!");
+        }
 
         reference.Database = this;
 
@@ -186,26 +218,26 @@ public sealed class GitReferenceDatabase : IDisposable
 
     internal void Delete(string referenceName)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
         ArgumentException.ThrowIfNullOrWhiteSpace(referenceName);
 
         this.ThrowIfBackendNotSet().Delete(referenceName);
     }
-    
+
     internal void Delete(string referenceName, in GitObjectID directTarget)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
         ArgumentException.ThrowIfNullOrWhiteSpace(referenceName);
 
         this.ThrowIfBackendNotSet().Delete(referenceName, in directTarget);
     }
-    
+
     internal void Delete(string referenceName, string symbolicTarget)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
         ArgumentException.ThrowIfNullOrWhiteSpace(referenceName);
 
         this.ThrowIfBackendNotSet().Delete(referenceName, symbolicTarget);
@@ -213,8 +245,8 @@ public sealed class GitReferenceDatabase : IDisposable
 
     internal GitReferenceLog ReadReferenceLog(string referenceName)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
         ArgumentException.ThrowIfNullOrWhiteSpace(referenceName);
 
         return this.ThrowIfBackendNotSet().ReflogRead(referenceName);
@@ -222,8 +254,8 @@ public sealed class GitReferenceDatabase : IDisposable
 
     internal void WriteReferenceLog(GitReferenceLog reflog)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
         ArgumentNullException.ThrowIfNull(reflog);
 
         this.ThrowIfBackendNotSet().ReflogWrite(reflog);
@@ -231,9 +263,9 @@ public sealed class GitReferenceDatabase : IDisposable
 
     internal bool ShouldWriteReferenceLog(GitReference reference)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
         ArgumentNullException.ThrowIfNull(reference);
-        
+
         int value = this.Repository.Config.ConfigMapLookup(GitConfigMapItem.LogalLRefUpdates);
 
         switch (value)
@@ -245,7 +277,7 @@ public sealed class GitReferenceDatabase : IDisposable
                        || refName.StartsWith(Constants.RefsHeadsDir)
                        || refName.StartsWith(Constants.RefsRemotesDir)
                        || refName.StartsWith(Constants.RefsNotesDir);
-            
+
             case 3: // always
                 return true;
             case 0: // false
@@ -254,79 +286,101 @@ public sealed class GitReferenceDatabase : IDisposable
                 return false;
         }
     }
-    
+
     internal bool ShouldWriteHeadReferenceLog(GitReference reference)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
         ArgumentNullException.ThrowIfNull(reference);
 
         var head = this.Lookup(Constants.GitHeadFile);
 
         if (head!.ReferenceType == GitReferenceType.Direct)
+        {
             return false;
+        }
 
-        GitReference? resolved = this.Resolve(head.SymbolicTarget!, -1);
+        var resolved = this.Resolve(head.SymbolicTarget!, -1);
 
         string name;
         if (resolved == null)
+        {
             name = head.SymbolicTarget!;
+        }
         else if (resolved.ReferenceType == GitReferenceType.Symbolic)
+        {
             name = resolved.SymbolicTarget!;
+        }
         else
+        {
             name = resolved.ReferenceName;
+        }
 
         return reference.ReferenceName == name;
     }
-    
+
     public bool HasLog(string referenceName)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         return this.ThrowIfBackendNotSet().HasLog(referenceName);
     }
 
     public void EnsureLog(string referenceName)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         this.ThrowIfBackendNotSet().EnsureLog(referenceName);
     }
-    
+
     internal object Lock(string referenceName)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         return this.ThrowIfBackendNotSet().Lock(referenceName);
     }
 
-    internal void Unlock(object payload, bool success, bool updateReflog, GitReference? reference, GitSignature signature, string? message)
+    internal void Unlock(
+        object payload,
+        bool success,
+        bool updateReflog,
+        GitReference? reference,
+        GitSignature signature,
+        string? message)
     {
         this.Unlock(payload, success ? 1 : 0, updateReflog, reference, signature, message);
     }
 
-    internal void Unlock(object payload, int success, bool updateReflog, GitReference? reference, GitSignature signature, string? message)
+    internal void Unlock(
+        object payload,
+        int success,
+        bool updateReflog,
+        GitReference? reference,
+        GitSignature signature,
+        string? message)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
         this.ThrowIfBackendNotSet().Unlock(payload, success, updateReflog, reference, signature, message);
     }
 
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, true))
+        if (Interlocked.Exchange(ref this._disposed, true))
+        {
             return;
+        }
 
-        _backend?.Dispose();
-        _backend = null;
+        this._backend?.Dispose();
+        this._backend = null;
     }
 
     private IGitReferenceDatabaseBackend ThrowIfBackendNotSet()
     {
         return this.Backend ?? throw new InvalidOperationException("Reference database backend has not been set!");
     }
-    
+
     /// <summary>
     /// Creates a new reference database and automatically adds the default backends:
     /// <br/>

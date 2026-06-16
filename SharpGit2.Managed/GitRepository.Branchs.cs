@@ -1,6 +1,6 @@
 using System.Diagnostics;
+
 using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.RefSpec;
 
 namespace SharpGit2.Managed;
 
@@ -13,7 +13,7 @@ public partial class GitRepository
 
         bool success = commit.ObjectID.TryFormat(commidId, out int written);
         Debug.Assert(success);
-        
+
         return this.CreateBranch(branchName, commit, commidId, force);
     }
 
@@ -39,40 +39,44 @@ public partial class GitRepository
         static IEnumerable<(GitBranch, GitBranchType)> EnumerateLocal(GitRepository repo)
         {
             var references = repo.References;
-            foreach (var referenceName in references.EnumerateReferenceNames())
+            foreach (string referenceName in references.EnumerateReferenceNames())
             {
                 if (GitReference.ReferenceNameIsRemote(referenceName))
                 {
                     var reference = references.Lookup(referenceName);
 
                     if (reference != null)
+                    {
                         yield return (new GitBranch(reference), GitBranchType.Local);
+                    }
                 }
             }
         }
-        
+
         static IEnumerable<(GitBranch, GitBranchType)> EnumerateRemote(GitRepository repo)
         {
             var references = repo.References;
-            foreach (var referenceName in references.EnumerateReferenceNames())
+            foreach (string referenceName in references.EnumerateReferenceNames())
             {
                 if (GitReference.ReferenceNameIsBranch(referenceName))
                 {
                     var reference = references.Lookup(referenceName);
 
                     if (reference != null)
+                    {
                         yield return (new GitBranch(reference), GitBranchType.Local);
+                    }
                 }
             }
         }
-        
+
         static IEnumerable<(GitBranch, GitBranchType)> EnumerateAll(GitRepository repo)
         {
             var references = repo.References;
-            foreach (var referenceName in references.EnumerateReferenceNames())
+            foreach (string referenceName in references.EnumerateReferenceNames())
             {
                 GitBranchType branchType;
-                    
+
                 if (GitReference.ReferenceNameIsBranch(referenceName))
                 {
                     branchType = GitBranchType.Local;
@@ -85,11 +89,13 @@ public partial class GitRepository
                 {
                     continue;
                 }
-                    
+
                 var reference = references.Lookup(referenceName);
 
                 if (reference != null) // Just in case this got deleted between when it was enumerated and when it was looked up.
+                {
                     yield return (new GitBranch(reference), branchType);
+                }
             }
         }
     }
@@ -111,7 +117,9 @@ public partial class GitRepository
     internal string? BranchUpstreamName(string referenceName)
     {
         if (!GitReference.ReferenceNameIsBranch(referenceName))
+        {
             GitReference.ThrowNotLocalBranch(referenceName);
+        }
 
         var configSnap = this.Config.CreateSnapshot();
         var branchName = GitReference.GetBranchName(referenceName);
@@ -126,7 +134,7 @@ public partial class GitRepository
 
         if (remoteName != ".")
         {
-            GitRemote? remote = this.RemoteLookup(remoteName);
+            var remote = this.RemoteLookup(remoteName);
 
             return remote?.MatchingRefspec(mergeName)?.Transform(mergeName);
         }
@@ -147,12 +155,14 @@ public partial class GitRepository
 
         foreach (var remote in this.RemoteEnumerate())
         {
-            GitRefSpec? fetchSpec = remote.MatchingDestinationRefSpec(referenceName);
+            var fetchSpec = remote.MatchingDestinationRefSpec(referenceName);
 
             if (fetchSpec != null)
             {
                 if (remoteName == null)
+                {
                     remoteName = remote.Name;
+                }
                 else
                 {
                     throw new GitReferenceException($"Reference '{referenceName}' is ambiguous!");
@@ -170,7 +180,7 @@ public partial class GitRepository
             GitReference.ThrowNotLocalBranch(referenceName);
         }
 
-        ReadOnlySpan<char> nameSpan = GitReference.GetBranchName(referenceName);
+        var nameSpan = GitReference.GetBranchName(referenceName);
 
         return this.Config.GetString($"branch.{nameSpan}.remote");
     }
@@ -182,12 +192,12 @@ public partial class GitRepository
             GitReference.ThrowNotLocalBranch(referenceName);
         }
 
-        ReadOnlySpan<char> nameSpan = GitReference.GetBranchName(referenceName);
+        var nameSpan = GitReference.GetBranchName(referenceName);
 
         return this.Config.GetString($"branch.{nameSpan}.merge");
     }
-    
-    
+
+
     private GitReference? GetBranchReference(string branchName, bool isRemote)
     {
         string prefix = isRemote ? Constants.RefsRemotesDir : Constants.RefsHeadsDir;
@@ -233,16 +243,22 @@ public partial class GitRepository
         Debug.Assert(reference.IsBranch);
 
         if (this.IsBare)
+        {
             return false;
+        }
 
-        GitReference? head = this.References.Lookup(Constants.GitHeadFile);
+        var head = this.References.Lookup(Constants.GitHeadFile);
 
         if (head == null) // Not found
+        {
             return false;
+        }
 
         if (head.ReferenceType != GitReferenceType.Symbolic)
+        {
             return false;
-        
+        }
+
         return head.SymbolicTarget == reference.ReferenceName;
     }
 }

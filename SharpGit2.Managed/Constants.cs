@@ -16,7 +16,7 @@ internal static class Constants
     public static char PathListSeparator => OperatingSystem.IsWindows() ? ';' : ':';
 
     public const string DotGit = ".git";
-    
+
     public const string GitDirectoryShortname = "GIT~1";
 
     public const UnixFileMode FileModeAllPermissions = (UnixFileMode)(7 * 64 + 7 * 8 + 7); // 0777
@@ -36,7 +36,7 @@ internal static class Constants
     public const string RefsNotesDir = RefsDir + "notes/";
     public const string ReflogDir = "logs/";
     public const string WorktreesDir = "worktrees/";
-    
+
     public const UnixFileMode RefsDirMode = FileModeAllPermissions;
     public const UnixFileMode RefsFileMode = FileModeReadWritePermissions;
 
@@ -61,7 +61,7 @@ internal static class Constants
 
     public const int MaxReferenceNestingLevel = 10;
     public const int DefaultReferenceNestingLevel = 5;
-    
+
     public const int MinimumObjectIDPrefixLength = 4;
     public const int MaxPathLength = 4096;
     public const string WorktreeLockFile = "locked";
@@ -83,7 +83,10 @@ internal static class Constants
     public const uint PackIdxSignature = 0xff744f63; // "\377tOc"
     public const int PackVersion = 2;
 
-    public static bool PackVersionOk(int version) => version == PackVersion;
+    public static bool PackVersionOk(int version)
+    {
+        return version == PackVersion;
+    }
 
     public const int PackFileOFSDelta = 6;
     public const int PackFileREFDelta = 7;

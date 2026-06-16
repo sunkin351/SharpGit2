@@ -6,10 +6,10 @@ namespace SharpGit2.Managed;
 public abstract class GitWriteStream : Stream
 {
     protected bool _disposed;
-    
+
     public sealed override bool CanRead => false;
     public sealed override bool CanSeek => false;
-    public sealed override bool CanWrite => !_disposed;
+    public sealed override bool CanWrite => !this._disposed;
 
     public sealed override long Length => throw new NotSupportedException();
 
@@ -18,7 +18,7 @@ public abstract class GitWriteStream : Stream
         get => throw new NotSupportedException();
         set => throw new NotSupportedException();
     }
-    
+
     public sealed override int Read(byte[] buffer, int offset, int count)
     {
         throw new NotSupportedException();

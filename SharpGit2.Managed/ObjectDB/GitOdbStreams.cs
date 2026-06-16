@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.Security.Cryptography;
+
 using JetBrains.Annotations;
 
 namespace SharpGit2.Managed.ObjectDB;
@@ -19,35 +19,39 @@ public abstract class GitOdbStream : Stream
     private readonly GitOdbStreamType _streamMode;
     protected IncrementalHash? HashContext { get; private set; }
     protected GitObjectIDType OidType { get; private set; }
-    
+
     public long DeclaredSize { get; private set; }
     public long ReceivedBytes { get; protected set; }
-    
-    
+
+
     protected GitOdbStream(IGitObjectDatabaseBackend backend, GitOdbStreamType type)
     {
         if (!Enum.IsDefined(type))
+        {
             throw new ArgumentOutOfRangeException(nameof(type));
-        
+        }
+
         this.Backend = backend;
-        _streamMode = type;
+        this._streamMode = type;
     }
 
     internal void PostInitialize(IncrementalHash hash, long declaredSize, GitObjectIDType oidType)
     {
         ArgumentNullException.ThrowIfNull(hash);
         ArgumentOutOfRangeException.ThrowIfNegative(declaredSize);
-        
+
         this.HashContext = hash;
         this.DeclaredSize = declaredSize;
         this.OidType = oidType;
     }
-    
-    public override bool CanRead => (_streamMode & GitOdbStreamType.ReadOnly) != 0;
-    public sealed override bool CanSeek => false;
-    public override bool CanWrite => (_streamMode & GitOdbStreamType.WriteOnly) != 0;
 
-    public override long Length => (_streamMode & GitOdbStreamType.ReadOnly) != 0 ? this.DeclaredSize : throw new NotSupportedException();
+    public override bool CanRead => (this._streamMode & GitOdbStreamType.ReadOnly) != 0;
+    public sealed override bool CanSeek => false;
+    public override bool CanWrite => (this._streamMode & GitOdbStreamType.WriteOnly) != 0;
+
+    public override long Length => (this._streamMode & GitOdbStreamType.ReadOnly) != 0
+        ? this.DeclaredSize
+        : throw new NotSupportedException();
 
     public sealed override int Read(byte[] buffer, int offset, int count)
     {
@@ -57,12 +61,18 @@ public abstract class GitOdbStream : Stream
     public override int Read(Span<byte> buffer)
     {
         if (!this.CanRead)
+        {
             throw new InvalidOperationException();
-        
+        }
+
         throw new NotImplementedException($"{nameof(GitOdbStream)}.{nameof(Read)}(Span<byte>) was not implemented by this stream object!");
     }
 
-    public sealed override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+    public sealed override Task<int> ReadAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken)
     {
         return this.ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
@@ -70,8 +80,10 @@ public abstract class GitOdbStream : Stream
     public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
+        {
             return ValueTask.FromCanceled<int>(cancellationToken);
-        
+        }
+
         try
         {
             return ValueTask.FromResult(this.Read(buffer.Span));
@@ -90,7 +102,9 @@ public abstract class GitOdbStream : Stream
     public override void Write(ReadOnlySpan<byte> buffer)
     {
         if (!this.CanWrite || this.HashContext == null)
+        {
             throw new InvalidOperationException();
+        }
 
         throw new NotImplementedException($"{nameof(GitOdbStream)}.{nameof(Write)}(ReadOnlySpan<byte>) was not implemented by this stream object!");
     }
@@ -103,8 +117,10 @@ public abstract class GitOdbStream : Stream
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
+        {
             return ValueTask.FromCanceled(cancellationToken);
-        
+        }
+
         try
         {
             this.Write(buffer.Span);
@@ -138,11 +154,11 @@ public abstract class GitOdbStream : Stream
             this.HashContext?.Dispose();
         }
     }
-    
+
     // * * * * * * * * * * * * * * * * * * * * * * *
     // Actually not supported by this stream object
     // * * * * * * * * * * * * * * * * * * * * * * *
-    
+
     public override long Position
     {
         get => throw new NotSupportedException();

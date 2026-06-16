@@ -10,7 +10,7 @@ public enum ReferenceDatabaseBackendInitFlags
 public interface IGitReferenceDatabaseBackend : IDisposable
 {
     void Initialize(string? headTarget, UnixFileMode mode, ReferenceDatabaseBackendInitFlags flags);
-    
+
     /// <summary>
     /// Checks whether a reference exists in the backend.
     /// </summary>
@@ -72,5 +72,11 @@ public interface IGitReferenceDatabaseBackend : IDisposable
 
     object Lock(string referenceName);
 
-    void Unlock(object payload, int success, bool update_reflog, GitReference? reference, GitSignature signature, string? message);
+    void Unlock(
+        object payload,
+        int success,
+        bool update_reflog,
+        GitReference? reference,
+        GitSignature signature,
+        string? message);
 }

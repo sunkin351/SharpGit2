@@ -7,5 +7,5 @@ public enum GitFileMode
     Blob = 0x81A4,
     BlobExecutable = 0x81ED,
     Link = 0xA000,
-    Commit = 0xE000,
+    Commit = 0xE000
 }

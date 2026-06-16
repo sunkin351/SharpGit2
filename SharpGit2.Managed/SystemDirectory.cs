@@ -1,12 +1,15 @@
 ﻿using System.Buffers;
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+
 using Microsoft.Win32;
-using Mono.Unix.Native;
 
 using SharpGit2.Managed.Internal;
+
+using UnixSyscall = Mono.Unix.Native.Syscall;
 
 namespace SharpGit2.Managed;
 
@@ -137,7 +140,9 @@ internal static class SystemDirectory
     private static readonly ImmutableHashSet<string> TemplateDirs_InitValue;
     private static readonly ImmutableHashSet<string> HomeDirs_InitValue;
 
-    private static IEqualityComparer<string> PathStringComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    private static IEqualityComparer<string> PathStringComparer => OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase
+        : StringComparer.Ordinal;
 
     private static volatile ImmutableHashSet<string> SystemDirectories;
     private static volatile ImmutableHashSet<string> GlobalDirectories;
@@ -156,14 +161,16 @@ internal static class SystemDirectory
 
         GlobalDirs_InitValue = HomeDirs_InitValue;
         GlobalDirectories = GlobalDirs_InitValue;
-        
+
         XDGDirs_InitValue = GuessXDGDirs();
         XDGDirectories = XDGDirs_InitValue;
-        
+
         ProgramDataDirs_InitValue = !OperatingSystem.IsWindows() ? [] : FindWin32Dirs(["%PROGRAMDATA%\\Git"]);
         ProgramDataDirectories = ProgramDataDirs_InitValue;
-        
-        TemplateDirs_InitValue = !OperatingSystem.IsWindows() ? ["/usr/share/git-core/templates"] : FindSystemDirsWin32("share/git-core/templates");
+
+        TemplateDirs_InitValue = !OperatingSystem.IsWindows()
+            ? ["/usr/share/git-core/templates"]
+            : FindSystemDirsWin32("share/git-core/templates");
         TemplateDirectories = TemplateDirs_InitValue;
     }
 
@@ -177,7 +184,7 @@ internal static class SystemDirectory
             Type.ProgramData => ProgramDataDirectories,
             Type.Template => TemplateDirectories,
             Type.Home => HomeDirectories,
-            _ => throw new ArgumentOutOfRangeException(nameof(which)),
+            _ => throw new ArgumentOutOfRangeException(nameof(which))
         };
     }
 
@@ -263,12 +270,19 @@ internal static class SystemDirectory
     {
         if (OperatingSystem.IsWindows())
         {
-            return FindWin32Dirs(["%XDG_CONFIG_HOME%\\git", "%APPDATA%\\git", "%LOCALAPPDATA%\\git", "%HOME%\\.config\\git", "%HOMEDRIVE%%HOMEPATH%\\.config\\git", "%USERPROFILE%\\.config\\git"]);
+            return FindWin32Dirs([
+                "%XDG_CONFIG_HOME%\\git",
+                "%APPDATA%\\git",
+                "%LOCALAPPDATA%\\git",
+                "%HOME%\\.config\\git",
+                "%HOMEDRIVE%%HOMEPATH%\\.config\\git",
+                "%USERPROFILE%\\.config\\git"
+            ]);
         }
         else
         {
-            uint uid = Syscall.getuid(),
-                euid = Syscall.geteuid();
+            uint uid = UnixSyscall.getuid(),
+                euid = UnixSyscall.geteuid();
 
             string? env;
             if (uid == euid)
@@ -306,8 +320,8 @@ internal static class SystemDirectory
         else
         {
             string? sandbox_id = Environment.GetEnvironmentVariable("APP_SANDBOX_CONTAINER_ID");
-            uint uid = Syscall.getuid(),
-                euid = Syscall.geteuid();
+            uint uid = UnixSyscall.getuid(),
+                euid = UnixSyscall.geteuid();
 
             string? result = (sandbox_id is null && uid == euid ? Environment.GetEnvironmentVariable("HOME") : GetPasswdHome(euid))?.TrimEnd('/');
 
@@ -315,18 +329,26 @@ internal static class SystemDirectory
         }
     }
 
-    private static string? FindInDirectoryList(ImmutableHashSet<string> sysPaths, string? fileName, bool throwIfNotFound, string label)
+    private static string? FindInDirectoryList(
+        ImmutableHashSet<string> sysPaths,
+        string? fileName,
+        bool throwIfNotFound,
+        string label)
     {
         if (string.IsNullOrWhiteSpace(fileName))
         {
-            foreach (var path in sysPaths)
+            foreach (string path in sysPaths)
             {
                 if (Directory.Exists(path))
+                {
                     return path;
+                }
             }
 
             if (throwIfNotFound)
+            {
                 throw new DirectoryNotFoundException($"The {label} directory does not exist!");
+            }
         }
         else
         {
@@ -334,7 +356,7 @@ internal static class SystemDirectory
 
             try
             {
-                foreach (var path in sysPaths)
+                foreach (string path in sysPaths)
                 {
                     int length = path.Length + 1 + fileName.Length;
 
@@ -354,36 +376,45 @@ internal static class SystemDirectory
                     var span = buffer.AsSpan(0, written);
 
                     if (OperatingSystem.IsWindows())
+                    {
                         span.Replace('\\', '/');
+                    }
 
                     string finalPath = span.ToString();
 
                     if (Path.Exists(finalPath))
+                    {
                         return finalPath;
+                    }
                 }
             }
             finally
             {
                 if (buffer is not null)
+                {
                     ArrayPool<char>.Shared.Return(buffer);
+                }
             }
 
             if (throwIfNotFound)
+            {
                 throw new FileNotFoundException($"The {label} file '{fileName}' does not exist!");
+            }
         }
 
         return null;
     }
 
     #region Windows-Specific
+
     [SupportedOSPlatform("windows")]
     private static ImmutableHashSet<string> FindWin32Dirs(ReadOnlySpan<string> templates)
     {
         var builder = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var template in templates)
+        foreach (string template in templates)
         {
-            var path = Environment.ExpandEnvironmentVariables(template);
+            string path = Environment.ExpandEnvironmentVariables(template);
 
             if (!path.StartsWith('%') && Directory.Exists(path))
             {
@@ -405,23 +436,29 @@ internal static class SystemDirectory
         string? registryDir = FindSysDirInRegistry();
 
         if (pathDir is null && registryDir is null)
+        {
             return [];
+        }
 
         if (pathDir == registryDir)
+        {
             registryDir = null;
+        }
 
         char[] array = ArrayPool<char>.Shared.Rent(Math.Max(pathDir?.Length ?? 0, registryDir?.Length ?? 0) + subdir.Length + 9);
 
         var paths = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var path in (ReadOnlySpan<string?>)[pathDir, registryDir])
+        foreach (string? path in (ReadOnlySpan<string?>)[pathDir, registryDir])
         {
             if (path is null)
+            {
                 continue;
+            }
 
             Span<char> buffer = array;
 
-            var written = SanitizePath(path, buffer);
+            int written = SanitizePath(path, buffer);
 
             bool success = Path.TryJoin(buffer.Slice(0, written), subdir, buffer, out int pathLen);
             Debug.Assert(success);
@@ -483,19 +520,24 @@ internal static class SystemDirectory
         }
 
         if (dir.IsEmpty)
+        {
             return null;
+        }
 
         if (Path.GetFileName(dir) is "bin" or "cmd")
+        {
             dir = Path.GetDirectoryName(dir);
+        }
 
         return dir.IsEmpty ? null : dir.ToString();
     }
 
     [SupportedOSPlatform("windows")]
+    [SuppressMessage("ReSharper", "InconsistentNaming")]
     private static string? FindSysDirInRegistry()
     {
-        const string REG_GITFORWINDOWS_KEY = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Git_is1";
-        const string REG_GITFORWINDOWS_KEY_WOW64 = "SOFTWARE\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Git_is1";
+        const string REG_GITFORWINDOWS_KEY = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Git_is1";
+        const string REG_GITFORWINDOWS_KEY_WOW64 = @"SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Git_is1";
 
         if (TryGet(Registry.CurrentUser.OpenSubKey(REG_GITFORWINDOWS_KEY), out string? value)
             || TryGet(Registry.CurrentUser.OpenSubKey(REG_GITFORWINDOWS_KEY_WOW64), out value)
@@ -539,22 +581,22 @@ internal static class SystemDirectory
         private ReadOnlySpan<char> _path;
         private ReadOnlySpan<char> _current;
 
-        public readonly ReadOnlySpan<char> Current => _current;
+        public readonly ReadOnlySpan<char> Current => this._current;
 
         public Win32PathEnumerator(ReadOnlySpan<char> path)
         {
-            _path = path;
+            this._path = path;
         }
 
         public bool MoveNext()
         {
-            if (_path.IsEmpty)
+            if (this._path.IsEmpty)
             {
-                _current = default;
+                this._current = default;
                 return false;
             }
 
-            var path = _path;
+            var path = this._path;
             char term;
 
             if (path.StartsWith('"'))
@@ -571,15 +613,15 @@ internal static class SystemDirectory
 
             if (idx >= 0)
             {
-                _current = path.Slice(0, idx);
+                this._current = path.Slice(0, idx);
                 path = path.Slice(idx + 1);
 
-                _path = term == '"' && path.StartsWith(';') ? path.Slice(1) : path;
+                this._path = term == '"' && path.StartsWith(';') ? path.Slice(1) : path;
             }
             else
             {
-                _current = path;
-                _path = default;
+                this._current = path;
+                this._path = default;
             }
 
             return true;
@@ -590,17 +632,21 @@ internal static class SystemDirectory
             return this;
         }
     }
+
     #endregion
 
     #region Linux-Specific
+
     [UnsupportedOSPlatform("windows")]
     private static unsafe string GetPasswdHome(uint uid)
     {
         // Look up the user's entry in the password database
-        var x = new Passwd();
+        var x = new Mono.Unix.Native.Passwd();
 
-        if (Syscall.getpwuid_r(uid, x, out var result) != 0)
+        if (UnixSyscall.getpwuid_r(uid, x, out var result) != 0)
+        {
             throw new GitOSException("Failed to get passwd entry!");
+        }
 
         if (result == null)
         {
@@ -617,7 +663,12 @@ internal static class SystemDirectory
     private static extern uint GetEffectiveUserID();
 
     [DllImport("libc")]
-    private static unsafe extern int getpwuid_r(uint uid, passwd* pwd, void* buffer, nuint buffer_length, passwd** result);
+    private static extern unsafe int getpwuid_r(
+        uint uid,
+        passwd* pwd,
+        void* buffer,
+        nuint buffer_length,
+        passwd** result);
 
     private unsafe struct passwd
     {
@@ -629,6 +680,7 @@ internal static class SystemDirectory
         public byte* pw_dir;
         public byte* pw_shell;
     }
+
     #endregion
 
     public enum Type

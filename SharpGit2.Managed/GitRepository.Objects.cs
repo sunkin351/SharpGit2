@@ -1,5 +1,7 @@
 using System.Diagnostics;
+
 using BitFaster.Caching.Lru;
+
 using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed;
@@ -7,12 +9,14 @@ namespace SharpGit2.Managed;
 public partial class GitRepository
 {
     internal static bool StrictObjectInputValidation = true;
-    
+
     private ConcurrentLru<GitObjectID, GitObject>? _objectCache;
-    
+
     internal GitObject ObjectLookup(in GitObjectID id, GitObjectType type)
     {
-        var cache = LazyInitializer.EnsureInitialized(ref _objectCache, () => new(512));
+        var cache = LazyInitializer.EnsureInitialized(
+            ref _objectCache,
+            () => new ConcurrentLru<GitObjectID, GitObject>(512));
             
         return cache.GetOrAdd(id, (id, args) =>
         {
@@ -41,18 +45,24 @@ public partial class GitRepository
             return this.ObjectLookup(in id, type);
         }
 
-        GitObjectID shortId = GitObjectID.CopyPrefix(in id, prefixLength);
-        
+        var shortId = GitObjectID.CopyPrefix(in id, prefixLength);
+
         var result = this.ObjectDatabase.ReadPrefix(in shortId, prefixLength, out var odbObject);
-        
+
         if (result == GitOdbPrefixResult.NotFound)
+        {
             throw new GitObjectDatabaseException("Object database does not contain the given object ID!");
-        
+        }
+
         if (result == GitOdbPrefixResult.Ambiguous)
+        {
             throw new GitObjectDatabaseException("Object ID Prefix is ambiguous!");
-        
+        }
+
         Debug.Assert(odbObject != null);
-        var cache = LazyInitializer.EnsureInitialized(ref _objectCache, () => new(512));
+        var cache = LazyInitializer.EnsureInitialized(
+            ref this._objectCache,
+            () => new ConcurrentLru<GitObjectID, GitObject>(512));
 
         return cache.GetOrAdd(
             odbObject.Oid,
@@ -70,10 +80,14 @@ public partial class GitRepository
         try
         {
             if (!this.ObjectDatabase.TryReadHeader(in id, out _, out var type))
+            {
                 return false;
+            }
 
             if (expectedType != GitObjectType.Any && type != expectedType)
+            {
                 return false;
+            }
         }
         catch (GitObjectDatabaseException)
         {

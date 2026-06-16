@@ -13,26 +13,32 @@ internal struct GitAttributeRule
 
     public GitAttributeValue GetValueForAssign(string assignName)
     {
-        if (Assigns.TryGetValue(assignName, out var value))
+        if (this.Assigns.TryGetValue(assignName, out string? value))
         {
             Debug.Assert(value != null);
 
             if (ReferenceEquals(value, Constants.attribute_internal_true))
+            {
                 return GitAttributeValue.True;
+            }
 
             if (ReferenceEquals(value, Constants.attribute_internal_false))
+            {
                 return GitAttributeValue.False;
-            
+            }
+
             if (ReferenceEquals(value, Constants.attribute_internal_unset))
+            {
                 return GitAttributeValue.Unspecified;
-            
+            }
+
             return (GitAttributeValue)value;
         }
 
         return GitAttributeValue.Unspecified;
     }
 
-    private static readonly StringPool _attributeNamePool = new StringPool(256);
+    private static readonly StringPool _attributeNamePool = new(256);
 
     internal static bool TryParse(
         ReadOnlySpan<char> input,
@@ -55,7 +61,9 @@ internal struct GitAttributeRule
             while (currentPos < input.Length)
             {
                 if (!char.IsWhiteSpace(input[currentPos]))
+                {
                     break;
+                }
 
                 currentPos += 1;
             }
@@ -106,7 +114,7 @@ internal struct GitAttributeRule
 
         for (; (uint)currentPos < (uint)input.Length; ++currentPos)
         {
-            var c = input[currentPos];
+            char c = input[currentPos];
 
             if (c == '\\' && !escaped)
             {
@@ -116,8 +124,10 @@ internal struct GitAttributeRule
 
             if (!escaped && char.IsWhiteSpace(c))
             {
-                if (!allow_space || (c is not ' ' and not '\t' and not '\r'))
+                if (!allow_space || c is not ' ' and not '\t' and not '\r')
+                {
                     break;
+                }
             }
             else if (c == '/')
             {
@@ -181,7 +191,9 @@ internal struct GitAttributeRule
             int idx = context.LastIndexOf('/');
 
             if (idx >= 0)
+            {
                 rule.Match.ContainingDir = StringPool.Shared.GetOrAdd(context.AsSpan(0, idx + 1)); // include the slash for easier matching
+            }
         }
 
         rule.Match.Pattern = UnescapeSpaceAndMakeString(pattern);
@@ -189,14 +201,16 @@ internal struct GitAttributeRule
         static string UnescapeSpaceAndMakeString(ReadOnlySpan<char> pattern)
         {
             if (!pattern.Contains('\\'))
+            {
                 return pattern.ToString();
+            }
 
             char[] buffer = ArrayPool<char>.Shared.Rent(pattern.Length);
             int pos = 0;
 
             for (int index = 0; index < pattern.Length; ++index)
             {
-                var c = pattern[index];
+                char c = pattern[index];
 
                 if (c == '\\' && index + 1 < pattern.Length && char.IsWhiteSpace(pattern[index + 1]))
                 {
@@ -231,7 +245,9 @@ internal struct GitAttributeRule
             }
 
             if (shouldBreak || (uint)currentPos >= (uint)input.Length)
+            {
                 break;
+            }
 
             string value = Constants.attribute_internal_true;
 
@@ -263,7 +279,7 @@ internal struct GitAttributeRule
                 currentPos += 1;
             }
 
-            var name = _attributeNamePool.GetOrAdd(input[begin..currentPos]);
+            string name = _attributeNamePool.GetOrAdd(input[begin..currentPos]);
 
             if ((uint)currentPos < (uint)input.Length && input[currentPos] == '=')
             {
@@ -312,7 +328,9 @@ internal struct GitAttributeRule
             }
 
             if (shouldBreak || (uint)currentPos >= (uint)input.Length)
+            {
                 break;
+            }
 
             string value = Constants.attribute_internal_true;
 
@@ -344,7 +362,7 @@ internal struct GitAttributeRule
                 currentPos += 1;
             }
 
-            var name = _attributeNamePool.GetOrAdd(input[begin..currentPos]);
+            string name = _attributeNamePool.GetOrAdd(input[begin..currentPos]);
 
             if ((uint)currentPos < (uint)input.Length && input[currentPos] == '=')
             {
@@ -376,7 +394,9 @@ internal struct GitAttributeRule
     {
         bool result = this.Match.IsMatch(in path);
 
-        Debug.Assert(Unsafe.BitCast<bool, byte>(result) is 0 or 1, "Non-standard boolean value returned from GitAttributeFNMatch.IsMatch()!");
+        Debug.Assert(
+            Unsafe.BitCast<bool, byte>(result) is 0 or 1,
+            "Non-standard boolean value returned from GitAttributeFNMatch.IsMatch()!");
 
         // negate if the negate flag is set, branchless
         return result ^ ((this.Match.Flags & GitAttributeFNMatchFlags.Negate) != 0);

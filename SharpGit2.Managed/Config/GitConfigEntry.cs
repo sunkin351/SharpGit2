@@ -15,7 +15,13 @@ public class GitConfigEntry
     public GitConfigLevel Level { get; }
 
 
-    protected GitConfigEntry(string name, string? value, string backendType, string originPath, uint includeDepth, GitConfigLevel level)
+    protected GitConfigEntry(
+        string name,
+        string? value,
+        string backendType,
+        string originPath,
+        uint includeDepth,
+        GitConfigLevel level)
     {
         this.Name = name;
         this.Value = value;
@@ -24,5 +30,4 @@ public class GitConfigEntry
         this.IncludeDepth = includeDepth;
         this.Level = level;
     }
-
 }

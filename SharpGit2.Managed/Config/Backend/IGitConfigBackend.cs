@@ -26,4 +26,3 @@ public interface IGitConfigBackend : IDisposable, IEnumerable<GitConfigEntry>
 
     void Unlock(bool success);
 }
-

@@ -1,6 +1,7 @@
 ﻿using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+
 using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed.Attributes;
@@ -18,8 +19,10 @@ public enum GitAttributeCheckFlags : uint
     /// It uses the index alone when creating an archive, or for a bare repository with an index given.
     /// </summary>
     FileThenIndex = 0,
+
     ///<inheritdoc cref="FileThenIndex"/>
     IndexThenFile = 1,
+
     ///<inheritdoc cref="FileThenIndex"/>
     IndexOnly = 1 << 1,
 
@@ -34,10 +37,12 @@ public enum GitAttributeCheckFlags : uint
     /// Setting <see cref="IncludeCommit"/> reads attributes from the `.gitattributes` file of a given commit.
     /// </summary>
     NoSystem = 1 << 2,
+
     ///<inheritdoc cref="NoSystem"/>
     IncludeHead = 1 << 3,
+
     ///<inheritdoc cref="NoSystem"/>
-    IncludeCommit = 1 << 4,
+    IncludeCommit = 1 << 4
 }
 
 internal sealed class GitAttributeFile
@@ -55,8 +60,8 @@ internal sealed class GitAttributeFile
 
     public GitAttributeFile(Entry? entry, in Source source)
     {
-        EntryInstance = entry;
-        SourceInstance = source;
+        this.EntryInstance = entry;
+        this.SourceInstance = source;
     }
 
     public void ClearRules(bool need_lock)
@@ -67,12 +72,12 @@ internal sealed class GitAttributeFile
         {
             lock (this.Lock)
             {
-                Rules.Clear();
+                this.Rules.Clear();
             }
         }
         else
         {
-            Rules.Clear();
+            this.Rules.Clear();
         }
     }
 
@@ -103,13 +108,15 @@ internal sealed class GitAttributeFile
                 var id = AttributeFileOidFromIndex(repo, this.EntryInstance!.Path);
 
                 return !GitObjectID.Equals(in this.cache_data_oid, in id);
-            }    
+            }
 
             case SourceType.Head:
                 return !GitObjectID.Equals(in this.cache_data_oid, in repo.GetHeadTree().ObjectID);
 
             case SourceType.Commit:
-                return !GitObjectID.Equals(in this.cache_data_oid, in repo.LookupCommit(in source.CommitId).GetTree().ObjectID);
+                return !GitObjectID.Equals(
+                    in this.cache_data_oid,
+                    in repo.LookupCommit(in source.CommitId)!.GetTree().ObjectID);
 
             default:
                 throw new InvalidOperationException($"Invalid file source {this.SourceInstance.Type}");
@@ -122,9 +129,9 @@ internal sealed class GitAttributeFile
         {
             ref var rule = ref this.Rules[i];
 
-            if (rule.IsMatch(in path) && rule.Assigns.TryGetValue(attribute, out var str_value))
+            if (rule.IsMatch(in path) && rule.Assigns.TryGetValue(attribute, out string? strValue))
             {
-                value = CreateValueFromString(str_value);
+                value = CreateValueFromString(strValue);
                 return true;
             }
         }
@@ -133,26 +140,34 @@ internal sealed class GitAttributeFile
         return false;
     }
 
-    public void LookupMany(in GitAttributePath path, ReadOnlySpan<string> attributes, Span<GitAttributeValue> values, Span<bool> found)
+    public void LookupMany(
+        in GitAttributePath path,
+        ReadOnlySpan<string> attributes,
+        Span<GitAttributeValue> values,
+        Span<bool> found)
     {
         Debug.Assert(attributes.Length == values.Length && attributes.Length == found.Length);
         Debug.Assert(found.Count(false) > 0);
-        
+
         for (int ruleIdx = this.Rules.Count - 1; ruleIdx >= 0; --ruleIdx)
         {
             ref var rule = ref this.Rules[ruleIdx];
 
             if (!rule.IsMatch(in path))
+            {
                 continue;
+            }
 
             var assigns = rule.Assigns;
 
-            for (int attrIdx = 0; attrIdx < attributes.Length; ++attrIdx)
+            for (var attrIdx = 0; attrIdx < attributes.Length; ++attrIdx)
             {
                 if (found[attrIdx])
+                {
                     continue;
+                }
 
-                if (assigns.TryGetValue(attributes[attrIdx], out var value))
+                if (assigns.TryGetValue(attributes[attrIdx], out string? value))
                 {
                     values[attrIdx] = CreateValueFromString(value);
                     found[attrIdx] = true;
@@ -164,13 +179,19 @@ internal sealed class GitAttributeFile
     private static GitAttributeValue CreateValueFromString(string value)
     {
         if (ReferenceEquals(value, Constants.attribute_internal_unset))
+        {
             return new GitAttributeValue(GitAttributeValue.ValueType.Unspecified, null);
+        }
 
         if (ReferenceEquals(value, Constants.attribute_internal_true))
+        {
             return new GitAttributeValue(GitAttributeValue.ValueType.True, null);
+        }
 
         if (ReferenceEquals(value, Constants.attribute_internal_false))
+        {
             return new GitAttributeValue(GitAttributeValue.ValueType.False, null);
+        }
 
         return new GitAttributeValue(GitAttributeValue.ValueType.String, value);
     }
@@ -184,7 +205,13 @@ internal sealed class GitAttributeFile
         return index[pos].Id;
     }
 
-    internal static unsafe GitAttributeFile? Load(GitRepository repo, GitAttributeSession? attributeSession, Entry entry, in Source source, Parser? parser, bool allow_macros)
+    internal static unsafe GitAttributeFile? Load(
+        GitRepository repo,
+        GitAttributeSession? attributeSession,
+        Entry entry,
+        in Source source,
+        Parser? parser,
+        bool allow_macros)
     {
         // Loads the file from its source
 
@@ -215,7 +242,12 @@ internal sealed class GitAttributeFile
             {
                 try
                 {
-                    using var fileHandle = File.OpenHandle(entry.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.SequentialScan);
+                    using var fileHandle = File.OpenHandle(
+                        entry.FullPath,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.Read,
+                        FileOptions.SequentialScan);
                     long length = RandomAccess.GetLength(fileHandle);
 
                     if (length > Constants.MaxAttributeFileSize)
@@ -295,14 +327,22 @@ internal sealed class GitAttributeFile
         parser?.Invoke(repo, file, content, allow_macros);
 
         if (nonexistent)
+        {
             file.NonExistant = true;
+        }
         else if (source.Type is SourceType.Index or SourceType.Head or SourceType.Commit)
+        {
             file.cache_data_oid = id;
+        }
         else if (source.Type == SourceType.File)
+        {
             file.cache_data_stamp = fileWriteTime;
+        }
 
         if (pooledArray is not null)
+        {
             ArrayPool<char>.Shared.Return(pooledArray);
+        }
 
         return file;
     }
@@ -310,8 +350,8 @@ internal sealed class GitAttributeFile
     public static GitAttributeFile LoadStandalone(string path)
     {
         path = Path.GetFullPath(path);
-        
-        var text = File.ReadAllText(path);
+
+        string text = File.ReadAllText(path);
 
         var file = new GitAttributeFile(null, new Source(SourceType.File, path));
 
@@ -322,7 +362,11 @@ internal sealed class GitAttributeFile
         return file;
     }
 
-    public static void ParseBuffer(GitRepository? repo, GitAttributeFile attributes, ReadOnlySpan<char> data, bool allow_macros)
+    public static void ParseBuffer(
+        GitRepository? repo,
+        GitAttributeFile attributes,
+        ReadOnlySpan<char> data,
+        bool allow_macros)
     {
         string? context = null;
 
@@ -349,13 +393,17 @@ internal sealed class GitAttributeFile
                     bool ignoreCase = false;
 
                     if (ignoreCase)
+                    {
                         rule.Match.Flags |= GitAttributeFNMatchFlags.IgnoreCase;
+                    }
 
                     if ((rule.Match.Flags & GitAttributeFNMatchFlags.Macro) != 0)
                     {
                         // TODO: warn if a macro is found in a file below the repository root
                         if (!allow_macros)
+                        {
                             continue;
+                        }
 
                         // TODO: Add Macro to repository cache
                     }

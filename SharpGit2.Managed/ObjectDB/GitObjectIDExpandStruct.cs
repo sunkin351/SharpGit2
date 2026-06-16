@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+
 using JetBrains.Annotations;
 
 namespace SharpGit2.Managed.ObjectDB;

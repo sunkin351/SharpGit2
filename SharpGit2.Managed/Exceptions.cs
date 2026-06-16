@@ -11,6 +11,11 @@ public class Git2Exception : Exception
     }
 }
 
+internal class GitInternalException(string message, Exception? innerException = null)
+    : Git2Exception($"An internal error has occured within SharpGit2: {message}", innerException)
+{
+}
+
 public class GitOSException : Git2Exception
 {
     public GitOSException(string message) : base(message)
@@ -98,7 +103,7 @@ public class GitInvalidObjectException : Git2Exception
     public GitInvalidObjectException() : base("Git object data was found invalid while parsing.")
     {
     }
-    
+
     public GitInvalidObjectException(string message) : base(message)
     {
     }
@@ -114,7 +119,8 @@ public class GitInvalidObjectException : Git2Exception
 /// </summary>
 public class GitHashCollisionException : Git2Exception
 {
-    public GitHashCollisionException() : base("A hash collision was detected while writing an object to the Object Database!")
+    public GitHashCollisionException()
+        : base("A hash collision was detected while writing an object to the Object Database!")
     {
     }
 }

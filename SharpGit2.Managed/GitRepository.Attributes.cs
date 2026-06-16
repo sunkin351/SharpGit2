@@ -1,13 +1,12 @@
 ﻿using System.Diagnostics;
 using System.Runtime.CompilerServices;
+
 using SharpGit2.Managed.Attributes;
 using SharpGit2.Managed.Config;
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed;
-
-using Path = System.IO.Path;
 
 public partial class GitRepository
 {
@@ -17,12 +16,12 @@ public partial class GitRepository
     /// <summary>
     /// Gets the attribute cache for this repository, or null if it hasn't been initialized yet.
     /// </summary>
-    internal GitAttributeCache? AttributeCacheUnsafe => _attributeCache;
+    internal GitAttributeCache? AttributeCacheUnsafe => this._attributeCache;
 
     /// <summary>
     /// Gets the attribute cache for this repository. Triggers lazy initialization when necessary.
     /// </summary>
-    internal GitAttributeCache AttributeCache => _attributeCache ?? InitAttributeCache();
+    internal GitAttributeCache AttributeCache => this._attributeCache ?? this.InitAttributeCache();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private GitAttributeCache InitAttributeCache()
@@ -34,7 +33,7 @@ public partial class GitRepository
         cache.ConfigAttributeFile = LookupPath(config, GitAttributeCache.AttributeConfig, GitAttributeFile.FileNameXDG);
         cache.ConfigExcludeFile = LookupPath(config, GitAttributeCache.IgnoreConfig, "ignore");
 
-        var returnedValue = Interlocked.CompareExchange(ref _attributeCache, cache, null);
+        var returnedValue = Interlocked.CompareExchange(ref this._attributeCache, cache, null);
         if (returnedValue == null) // Did we win the race to init the field? null means yes
         {
             this.AddAttributeMacro("binary", "-diff -merge -text -crlf");
@@ -75,7 +74,10 @@ public partial class GitRepository
         }
     }
 
-    private List<GitAttributeFile> CollectAttributeFiles(GitAttributeSession? session, in GitAttributeOptions options, string path)
+    private List<GitAttributeFile> CollectAttributeFiles(
+        GitAttributeSession? session,
+        in GitAttributeOptions options,
+        string path)
     {
         string? workDir = this.WorkingDirectory;
 
@@ -83,13 +85,13 @@ public partial class GitRepository
 
         Debug.Assert(!Path.IsPathFullyQualified(path));
 
-        AttributeSetup(session, in options);
+        this.AttributeSetup(session, in options);
 
         string directory = Path.GetDirectoryName(workDir is null ? Path.GetFullPath(path) : Path.GetFullPath(path, workDir))!;
 
         List<GitAttributeFile> list = [];
         string attributeFile = this.GetItemPath(GitRepositoryItemType.Info);
-        PushAttributeFile(session, list, attributeFile, GitAttributeFile.FileNameInRepo);
+        this.PushAttributeFile(session, list, attributeFile, GitAttributeFile.FileNameInRepo);
 
         var info = new AttributeWalkUpInfo(this, session, options, workDir, this.GetIndex(), list);
 
@@ -109,16 +111,16 @@ public partial class GitRepository
 
         if (attributeConfigFile is not null)
         {
-            PushAttributeFile(session, list, null, attributeConfigFile);
+            this.PushAttributeFile(session, list, null, attributeConfigFile);
         }
 
         if ((options.Flags & GitAttributeCheckFlags.NoSystem) == 0)
         {
-            var dir = SystemAttributeFile(session);
+            string? dir = SystemAttributeFile(session);
 
             if (dir is not null)
             {
-                PushAttributeFile(session, list, null, dir);
+                this.PushAttributeFile(session, list, null, dir);
             }
         }
 
@@ -128,42 +130,45 @@ public partial class GitRepository
     private void AttributeSetup(GitAttributeSession? session, in GitAttributeOptions options)
     {
         if (session is { InitSetup: true })
+        {
             return;
+        }
 
         string? system = SystemAttributeFile(session);
         if (system is not null)
         {
             // preload system attribute file
-            PreloadAttributeFile(session, null, system);
+            this.PreloadAttributeFile(session, null, system);
         }
 
         var cache = this.AttributeCache;
 
-        PreloadAttributeFile(session, null, cache.AttributesFile);
+        this.PreloadAttributeFile(session, null, cache.AttributesFile);
 
-        var info = GetItemPath(GitRepositoryItemType.Info);
-        PreloadAttributeFile(session, info, GitAttributeFile.FileNameInRepo);
+        string info = this.GetItemPath(GitRepositoryItemType.Info);
+        this.PreloadAttributeFile(session, info, GitAttributeFile.FileNameInRepo);
 
         string? wd = this.WorkingDirectory;
         if (wd is not null)
         {
-            PreloadAttributeFile(session, wd, GitAttributeFile.FileName);
+            this.PreloadAttributeFile(session, wd, GitAttributeFile.FileName);
         }
 
-        var source = new GitAttributeFile.Source() { Type = GitAttributeFile.SourceType.Index, FileName = GitAttributeFile.FileName };
-        PreloadAttributeSource(session, ref source);
+        var source = new GitAttributeFile.Source
+            { Type = GitAttributeFile.SourceType.Index, FileName = GitAttributeFile.FileName };
+        this.PreloadAttributeSource(session, ref source);
 
         if ((options.Flags & GitAttributeCheckFlags.IncludeHead) != 0)
         {
             source.Type = GitAttributeFile.SourceType.Head;
-            PreloadAttributeSource(session, ref source);
+            this.PreloadAttributeSource(session, ref source);
         }
 
         if ((options.Flags & GitAttributeCheckFlags.IncludeCommit) != 0)
         {
             source.Type = GitAttributeFile.SourceType.Commit;
             source.CommitId = options.AttributeCommitId;
-            PreloadAttributeSource(session, ref source);
+            this.PreloadAttributeSource(session, ref source);
         }
 
         session?.InitSetup = true;
@@ -188,11 +193,13 @@ public partial class GitRepository
     private void PreloadAttributeFile(GitAttributeSession? session, string? @base, string filename)
     {
         if (filename is null)
+        {
             return;
+        }
 
         var source = new GitAttributeFile.Source(GitAttributeFile.SourceType.File, filename, @base);
 
-        PreloadAttributeSource(session, in source);
+        this.PreloadAttributeSource(session, in source);
     }
 
     private void PreloadAttributeSource(GitAttributeSession? session, in GitAttributeFile.Source source)
@@ -200,14 +207,22 @@ public partial class GitRepository
         this.AttributeCache.Get(session, in source, GitAttributeFile.ParseBuffer, true);
     }
 
-    private void PushAttributeFile(GitAttributeSession? session, List<GitAttributeFile> list, string? @base, string filename)
+    private void PushAttributeFile(
+        GitAttributeSession? session,
+        List<GitAttributeFile> list,
+        string? @base,
+        string filename)
     {
         var source = new GitAttributeFile.Source(GitAttributeFile.SourceType.File, filename, @base);
 
-        PushAttributeSource(session, list, in source, true);
+        this.PushAttributeSource(session, list, in source, true);
     }
 
-    private void PushAttributeSource(GitAttributeSession? session, List<GitAttributeFile> list, in GitAttributeFile.Source source, bool allow_macros)
+    private void PushAttributeSource(
+        GitAttributeSession? session,
+        List<GitAttributeFile> list,
+        in GitAttributeFile.Source source,
+        bool allow_macros)
     {
         var file = this.AttributeCache.Get(session, in source, GitAttributeFile.ParseBuffer, allow_macros);
 
@@ -235,25 +250,31 @@ public partial class GitRepository
         private int _sourceCount;
         private SourcesArray _sources;
 
-        public AttributeWalkUpInfo(GitRepository repo, GitAttributeSession? session, GitAttributeOptions options, string? workingDirectory, GitIndex? index, List<GitAttributeFile> files)
+        public AttributeWalkUpInfo(
+            GitRepository repo,
+            GitAttributeSession? session,
+            GitAttributeOptions options,
+            string? workingDirectory,
+            GitIndex? index,
+            List<GitAttributeFile> files)
         {
-            Repo = repo;
-            Session = session;
-            Options = options;
-            WorkingDirectory = workingDirectory;
-            Index = index;
-            Files = files;
+            this.Repo = repo;
+            this.Session = session;
+            this.Options = options;
+            this.WorkingDirectory = workingDirectory;
+            this.Index = index;
+            this.Files = files;
 
-            _sourceCount = DecideSources(_sources);
+            this._sourceCount = this.DecideSources(this._sources);
         }
 
         public void PushOne(string path)
         {
-            Span<GitAttributeFile.SourceType> src = _sources;
+            Span<GitAttributeFile.SourceType> src = this._sources;
 
-            src = src.Slice(0, _sourceCount);
+            src = src.Slice(0, this._sourceCount);
 
-            bool allow_macros = WorkingDirectory is not null && path == WorkingDirectory;
+            bool allow_macros = this.WorkingDirectory is not null && path == this.WorkingDirectory;
 
             for (int i = 0; i < src.Length; ++i)
             {
@@ -261,18 +282,18 @@ public partial class GitRepository
 
                 if (source.Type == GitAttributeFile.SourceType.Commit)
                 {
-                    source.CommitId = Options.AttributeCommitId;
+                    source.CommitId = this.Options.AttributeCommitId;
                 }
 
-                Repo.PushAttributeSource(Session, Files, in source, allow_macros);
+                this.Repo.PushAttributeSource(this.Session, this.Files, in source, allow_macros);
             }
         }
 
         private int DecideSources(Span<GitAttributeFile.SourceType> sources)
         {
-            var flags = Options.Flags;
-            var hasWd = WorkingDirectory is not null;
-            var hasIndex = Index is not null;
+            var flags = this.Options.Flags;
+            bool hasWd = this.WorkingDirectory is not null;
+            bool hasIndex = this.Index is not null;
 
             int count = 0;
 
@@ -280,22 +301,34 @@ public partial class GitRepository
             {
                 case GitAttributeCheckFlags.FileThenIndex:
                     if (hasWd)
+                    {
                         sources[count++] = GitAttributeFile.SourceType.File;
+                    }
+
                     if (hasIndex)
+                    {
                         sources[count++] = GitAttributeFile.SourceType.Index;
+                    }
 
                     break;
                 case GitAttributeCheckFlags.IndexThenFile:
                     if (hasIndex)
+                    {
                         sources[count++] = GitAttributeFile.SourceType.Index;
+                    }
+
                     if (hasWd)
+                    {
                         sources[count++] = GitAttributeFile.SourceType.File;
+                    }
 
                     break;
 
                 case GitAttributeCheckFlags.IndexOnly:
                     if (hasIndex)
+                    {
                         sources[count++] = GitAttributeFile.SourceType.Index;
+                    }
 
                     break;
             }

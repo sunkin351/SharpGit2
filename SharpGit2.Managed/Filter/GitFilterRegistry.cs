@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+
 using SharpGit2.Managed.Attributes;
 
 namespace SharpGit2.Managed.Filter;
@@ -10,9 +11,9 @@ public static class GitFilterRegistry
     private static readonly ReaderWriterLockSlim RegistryLock = new();
     private static readonly List<GitFilterDefinition> FilterRegistry = new();
     private static readonly Dictionary<string, GitFilterDefinition> NameLookup = new();
-    
+
     private static volatile bool _shutdown = false;
-    
+
     private const string CrlfFilterName = "crlf";
     private const string IdentFilterName = "ident";
 
@@ -25,8 +26,10 @@ public static class GitFilterRegistry
     internal static void GlobalShutdown()
     {
         if (Interlocked.Exchange(ref _shutdown, true))
+        {
             return;
-        
+        }
+
         RegistryLock.EnterWriteLock();
         try
         {
@@ -34,7 +37,7 @@ public static class GitFilterRegistry
             {
                 definition.Filter.Dispose();
             }
-            
+
             FilterRegistry.Clear();
             NameLookup.Clear();
         }
@@ -58,15 +61,19 @@ public static class GitFilterRegistry
                 var span = attributesSpan[range];
 
                 if (span.IsEmpty)
+                {
                     continue;
-                
+                }
+
                 string attributeName;
                 GitAttributeValue attributeValue = default;
 
                 int eqIdx = span.IndexOf('=');
 
                 if (eqIdx == 0)
+                {
                     continue;
+                }
 
                 if (eqIdx < 0)
                 {
@@ -94,10 +101,10 @@ public static class GitFilterRegistry
                     attributeName = span[..eqIdx].ToString();
                     attributeValue = span[(eqIdx + 1)..].ToString();
                 }
-                
+
                 builder.Add((attributeName, attributeValue));
             }
-            
+
             parsedAttributes = builder.ToImmutable();
         }
 
@@ -117,10 +124,10 @@ public static class GitFilterRegistry
             while (++idx < count && registry[idx].Priority == priority)
             {
             }
-            
+
             registry.Insert(idx, filterDefinition);
         }
-        
+
         NameLookup.Add(name, filterDefinition);
     }
 
@@ -128,16 +135,20 @@ public static class GitFilterRegistry
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentNullException.ThrowIfNull(filter);
-        
+
         RegistryLock.EnterWriteLock();
         try
         {
             if (_shutdown)
+            {
                 throw new InvalidOperationException("Cannot register filter after shutdown!");
-            
+            }
+
             if (NameLookup.ContainsKey(name))
+            {
                 throw new InvalidOperationException($"Attempted to reregister existing filter '{name}'");
-            
+            }
+
             Insert(name, filter, priority);
         }
         finally
@@ -149,12 +160,16 @@ public static class GitFilterRegistry
     public static void Unregister(string name)
     {
         if (_shutdown)
+        {
             return;
-        
+        }
+
         // Do not allow the unregistration of default filters
         if (name is CrlfFilterName or IdentFilterName)
+        {
             throw new InvalidOperationException($"Cannot unregister filter '{name}'");
-        
+        }
+
         RegistryLock.EnterWriteLock();
         try
         {
@@ -173,7 +188,7 @@ public static class GitFilterRegistry
             RegistryLock.ExitWriteLock();
         }
     }
-    
+
     internal static Dictionary<string, GitAttributeValue>? CheckAttributes(
         GitRepository repo,
         GitFilterSession session,
@@ -188,11 +203,15 @@ public static class GitFilterRegistry
         GitAttributeOptions attributeOptions = default;
 
         if ((source.Options.Flags & GitFilterFlags.NoSystemAttributes) != 0)
+        {
             attributeOptions.Flags |= GitAttributeCheckFlags.NoSystem;
-        
+        }
+
         if ((source.Options.Flags & GitFilterFlags.AttributesFromHead) != 0)
+        {
             attributeOptions.Flags |= GitAttributeCheckFlags.IncludeHead;
-        
+        }
+
         if ((source.Options.Flags & GitFilterFlags.AttributesFromCommit) != 0)
         {
             attributeOptions.Flags |= GitAttributeCheckFlags.IncludeCommit;
@@ -220,12 +239,16 @@ public static class GitFilterRegistry
             var found = attributeValues[i];
 
             if (wanted.Type != found.Type)
+            {
                 return null;
-            
+            }
+
             if (wanted.Type == GitAttributeValue.ValueType.String
-                 && wanted.String != found.String
-                 && wanted.String is not "*")
+                && wanted.String != found.String
+                && wanted.String is not "*")
+            {
                 return null;
+            }
         }
 
         return attributeNames.Zip(attributeValues, KeyValuePair.Create).ToDictionary();
@@ -260,15 +283,17 @@ public static class GitFilterRegistry
             {
                 object? context = null;
                 Dictionary<string, GitAttributeValue>? attributes = null;
-                
+
                 if (!filterDefinition.Attributes.IsDefaultOrEmpty)
                 {
                     attributes = CheckAttributes(repo, filterSession, filterDefinition, source);
 
                     if (attributes == null)
+                    {
                         continue;
+                    }
                 }
-                
+
                 filterDefinition.EnsureInitialized();
 
                 if (filterDefinition.Filter.ShouldFilter(source, attributes, ref context))

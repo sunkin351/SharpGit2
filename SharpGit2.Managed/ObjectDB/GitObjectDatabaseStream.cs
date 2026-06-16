@@ -13,18 +13,18 @@ public abstract class GitObjectDatabaseStream : Stream
 
     protected GitObjectDatabaseStream(IGitObjectDatabaseBackend backend, GitObjectIDType type, ulong declaredSize)
     {
-        Backend = backend;
-        ObjectIdType = type;
+        this.Backend = backend;
+        this.ObjectIdType = type;
 
-        HashContext = type switch
+        this.HashContext = type switch
         {
             GitObjectIDType.SHA1 => IncrementalHash.CreateHash(HashAlgorithmName.SHA1),
 #if GIT_EXPERIMENTAL_SHA256
             GitObjectIDType.SHA256 => IncrementalHash.CreateHash(HashAlgorithmName.SHA256),
 #endif
         };
-        
-        DeclaredSize = declaredSize;
+
+        this.DeclaredSize = declaredSize;
     }
 
     /// <summary>

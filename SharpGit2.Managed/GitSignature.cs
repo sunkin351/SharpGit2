@@ -18,15 +18,15 @@ public readonly partial struct GitSignature : ISpanFormattable, IEquatable<GitSi
         {
             ThrowInvalidCharacters(nameof(name));
         }
-        
+
         if (email.ContainsAny('<', '>'))
         {
             ThrowInvalidCharacters(nameof(email));
         }
 
-        Name = name;
-        Email = email;
-        When = when;
+        this.Name = name;
+        this.Email = email;
+        this.When = when;
 
         static void ThrowInvalidCharacters(string paramName)
         {
@@ -42,13 +42,14 @@ public readonly partial struct GitSignature : ISpanFormattable, IEquatable<GitSi
         //     signature = default;
         //     return false;
         // }
-        
+
         value = value.Trim();
 
         int emailStart = value.IndexOf('<');
         int emailEnd = value.IndexOf('>');
 
-        if (emailStart <= 1 || value[emailStart - 1] != ' '
+        if (emailStart <= 1
+            || value[emailStart - 1] != ' '
             || emailEnd < 0
             || emailEnd < emailStart)
         {
@@ -59,52 +60,76 @@ public readonly partial struct GitSignature : ISpanFormattable, IEquatable<GitSi
         var emailSpan = value.Slice(emailStart + 1, emailEnd - emailStart - 1).Trim();
 
         if (nameSpan.IsEmpty || emailSpan.IsEmpty)
+        {
             goto Fail;
+        }
 
         DateTimeOffset time = default;
 
         if (checked((uint)emailEnd + 1) < value.Length)
         {
             if (value[emailEnd + 1] != ' ')
+            {
                 goto Fail;
+            }
 
             var timeSpan = value[(emailEnd + 2)..];
 
             int end = timeSpan.IndexOfAnyExceptInRange('0', '9');
 
             if (end >= 0 && timeSpan[end] != ' ')
+            {
                 goto Fail;
+            }
 
-            if (!ulong.TryParse(end < 0 ? timeSpan : timeSpan[..end], NumberStyles.None, null, out ulong unixTimeSeconds))
+            if (!ulong.TryParse(
+                    end < 0 ? timeSpan : timeSpan[..end],
+                    NumberStyles.None,
+                    null,
+                    out ulong unixTimeSeconds))
+            {
                 goto Fail;
+            }
 
             time = DateTimeOffset.FromUnixTimeSeconds(checked((long)unixTimeSeconds));
 
             if (end >= 0)
             {
                 if (timeSpan[end] != ' ')
+                {
                     goto Fail;
-                
+                }
+
                 timeSpan = timeSpan[(end + 1)..];
 
                 if (timeSpan.Length != 5)
+                {
                     goto Fail;
+                }
 
                 if (timeSpan[0] is not '-' and not '+')
+                {
                     goto Fail;
+                }
 
                 if (!int.TryParse(timeSpan, NumberStyles.AllowLeadingSign, null, out int offset))
+                {
                     goto Fail;
+                }
 
                 (int hours, int minutes) = Math.DivRem(Math.Abs(offset), 100);
 
                 if (hours > 14 || minutes > 59) // validate the individual values
+                {
                     goto Fail;
+                }
 
-                var offset2 = hours * 60 + minutes;
-                
+                int offset2 = hours * 60 + minutes;
+
                 if (offset2 > 14 * 60) // validate the combined offset
+                {
                     goto Fail;
+                }
 
                 time = time.ToOffset(new TimeSpan(0, offset < 0 ? -offset2 : offset2, 0));
             }
@@ -132,19 +157,23 @@ public readonly partial struct GitSignature : ISpanFormattable, IEquatable<GitSi
         string? name = config?.GetString("user.name");
 
         if (name == null)
+        {
             return null;
-        
+        }
+
         string? email = config!.GetString("user.email");
 
         if (email == null)
+        {
             return null;
-        
+        }
+
         return Now(name, email);
     }
-    
+
     public override string ToString()
     {
-        return ToString(true);
+        return this.ToString(true);
     }
 
     public string ToString(string? format, IFormatProvider? formatProvider)
@@ -152,30 +181,42 @@ public readonly partial struct GitSignature : ISpanFormattable, IEquatable<GitSi
         return this.ToString(format == "tc");
     }
 
-    public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null)
+    public bool TryFormat(
+        Span<char> destination,
+        out int charsWritten,
+        ReadOnlySpan<char> format = default,
+        IFormatProvider? provider = null)
     {
         bool includeTimecode = format is "tc";
-        
-        if (!destination.TryWrite($"{Name} <{Email}>", out int totalWritten))
+
+        if (!destination.TryWrite($"{this.Name} <{this.Email}>", out int totalWritten))
+        {
             goto bufferTooSmall;
-        
+        }
+
         if (includeTimecode)
         {
-            int offset = When.TotalOffsetMinutes, written;
-            Span<char> remainingBuffer = destination.Slice(totalWritten);
+            int offset = this.When.TotalOffsetMinutes, written;
+            var remainingBuffer = destination.Slice(totalWritten);
 
             if (offset != 0)
             {
                 char sign = offset < 0 ? '-' : '+';
-                var (hours, minutes) = Math.DivRem(Math.Abs(offset), 60);
+                (int hours, int minutes) = Math.DivRem(Math.Abs(offset), 60);
 
-                if (!remainingBuffer.TryWrite($" {When.ToUnixTimeSeconds()} {sign}{hours:00}{minutes:00}", out written))
+                if (!remainingBuffer.TryWrite(
+                        $" {this.When.ToUnixTimeSeconds()} {sign}{hours:00}{minutes:00}",
+                        out written))
+                {
                     goto bufferTooSmall;
+                }
             }
             else
             {
-                if (!remainingBuffer.TryWrite($" {When.ToUnixTimeSeconds()}", out written))
+                if (!remainingBuffer.TryWrite($" {this.When.ToUnixTimeSeconds()}", out written))
+                {
                     goto bufferTooSmall;
+                }
             }
 
             totalWritten += written;
@@ -183,7 +224,7 @@ public readonly partial struct GitSignature : ISpanFormattable, IEquatable<GitSi
 
         charsWritten = totalWritten;
         return true;
-        
+
     bufferTooSmall:
         charsWritten = 0;
         return false;
@@ -202,26 +243,28 @@ public readonly partial struct GitSignature : ISpanFormattable, IEquatable<GitSi
         {
             buffer = stackalloc char[32];
 
-            int offset = When.TotalOffsetMinutes, written;
+            int offset = this.When.TotalOffsetMinutes, written;
 
             if (offset != 0)
             {
                 char sign = offset < 0 ? '-' : '+';
-                var (hours, minutes) = Math.DivRem(Math.Abs(offset), 60);
+                (int hours, int minutes) = Math.DivRem(Math.Abs(offset), 60);
 
-                bool success = buffer.TryWrite($" {When.ToUnixTimeSeconds()} {sign}{hours:00}{minutes:00}", out written);
+                bool success = buffer.TryWrite(
+                    $" {this.When.ToUnixTimeSeconds()} {sign}{hours:00}{minutes:00}",
+                    out written);
                 Debug.Assert(success);
             }
             else
             {
-                bool success = buffer.TryWrite($" {When.ToUnixTimeSeconds()}", out written);
+                bool success = buffer.TryWrite($" {this.When.ToUnixTimeSeconds()}", out written);
                 Debug.Assert(success);
             }
 
             buffer = buffer.Slice(0, written);
         }
 
-        return $"{Name} <{Email}>{buffer}";
+        return $"{this.Name} <{this.Email}>{buffer}";
     }
 
     public bool IsValid => !string.IsNullOrWhiteSpace(this.Name) && !string.IsNullOrWhiteSpace(this.Email);

@@ -13,7 +13,7 @@ public partial class GitRepository
     {
         var who = GitReference.LogSignature(this);
 
-        return CreateReference(referenceName, in id, force, who, logMessage);
+        return this.CreateReference(referenceName, in id, force, who, logMessage);
     }
 
     internal GitReference ReferenceCreate(
@@ -24,7 +24,7 @@ public partial class GitRepository
     {
         var who = GitReference.LogSignature(this);
 
-        return CreateReference(referenceName, symbolicTarget, force, who, logMessage);
+        return this.CreateReference(referenceName, symbolicTarget, force, who, logMessage);
     }
 
     internal GitReference ReferenceCreateMatching(
@@ -36,7 +36,7 @@ public partial class GitRepository
     {
         var who = GitReference.LogSignature(this);
 
-        return CreateReference(referenceName, in id, force, who, logMessage, in oldId);
+        return this.CreateReference(referenceName, in id, force, who, logMessage, in oldId);
     }
 
     internal GitReference ReferenceCreateMatching(
@@ -48,11 +48,14 @@ public partial class GitRepository
     {
         var who = GitReference.LogSignature(this);
 
-        return CreateReference(referenceName, symbolicTarget, force, who, logMessage, oldTarget);
+        return this.CreateReference(referenceName, symbolicTarget, force, who, logMessage, oldTarget);
     }
-    
-    internal GitReference? ReferenceLookup(string referenceName) => this.ReferenceDatabase.Lookup(referenceName);
-    
+
+    internal GitReference? ReferenceLookup(string referenceName)
+    {
+        return this.ReferenceDatabase.Lookup(referenceName);
+    }
+
     private static readonly (string?, string?)[] _dwimformatters = [
         (null, null),
         (Constants.RefsDir, null),
@@ -69,7 +72,7 @@ public partial class GitRepository
         Span<char> buffer = stackalloc char[128];
 
         bool foundValid = false;
-        foreach (var (before, after) in _dwimformatters)
+        foreach ((string? before, string? after) in _dwimformatters)
         {
             var interpolate = new DefaultInterpolatedStringHandler(0, 3, null, buffer);
             interpolate.AppendFormatted(before);
@@ -81,16 +84,20 @@ public partial class GitRepository
                 buffer.Clear();
                 continue;
             }
-                
+
             foundValid = true;
             var reference = this.ReferenceLookupResolved(interpolate.ToStringAndClear());
 
             if (reference != null)
+            {
                 return reference;
+            }
         }
 
         if (!foundValid)
+        {
             throw new ArgumentException($"Could not use '{name}' as a valid reference name!");
+        }
 
         return null;
     }
@@ -98,13 +105,16 @@ public partial class GitRepository
     internal GitReference? ReferenceLookupResolved(string referenceName, int maxDereference = -1)
     {
         referenceName = GitReference.ReferenceNormalizeForRepo(this, referenceName, true);
-            
-        GitReference? reference = this.ReferenceDatabase.Resolve(referenceName, maxDereference);
-        
+
+        var reference = this.ReferenceDatabase.Resolve(referenceName, maxDereference);
+
         return maxDereference != 0 && reference is { ReferenceType: GitReferenceType.Symbolic } ? null : reference;
     }
 
-    internal bool ReferenceExists(string referenceName) => this.ReferenceDatabase.Exists(referenceName);
+    internal bool ReferenceExists(string referenceName)
+    {
+        return this.ReferenceDatabase.Exists(referenceName);
+    }
 
     internal void ReferenceUpdateTerminal(
         string referenceName,
@@ -149,8 +159,10 @@ public partial class GitRepository
         if (reference != null)
         {
             if (reference.ReferenceType != GitReferenceType.Direct)
+            {
                 throw new InvalidOperationException("Cannot set OID on symbolic reference!");
-                
+            }
+
             this.CreateReference(reference.ReferenceName, in id, true, who, reflogMessage, in reference.DirectTarget);
         }
         else
@@ -159,13 +171,16 @@ public partial class GitRepository
         }
     }
 
-    internal void ReferenceDelete(string referenceName) => this.ReferenceDatabase.Delete(referenceName);
+    internal void ReferenceDelete(string referenceName)
+    {
+        this.ReferenceDatabase.Delete(referenceName);
+    }
 
     internal IEnumerable<GitReference> ReferencesEnumerate(string? glob)
     {
         return this.ReferenceDatabase.EnumerateReferences(glob);
     }
-    
+
     internal IEnumerable<string> ReferencesEnumerateNames(string? glob)
     {
         return this.ReferenceDatabase.EnumerateReferenceNames(glob);
@@ -175,7 +190,7 @@ public partial class GitRepository
     {
         return this.ReferenceDatabase.HasLog(referenceName);
     }
-    
+
     internal void ReferenceEnsureLog(string referenceName)
     {
         this.ReferenceDatabase.EnsureLog(referenceName);
@@ -183,7 +198,7 @@ public partial class GitRepository
 
     internal bool ReferenceTryNameToID(string referenceName, out GitObjectID id)
     {
-        GitReference? reference = this.ReferenceLookupResolved(referenceName);
+        var reference = this.ReferenceLookupResolved(referenceName);
 
         if (reference != null)
         {
@@ -194,17 +209,17 @@ public partial class GitRepository
         id = default;
         return false;
     }
-    
+
     internal GitObjectID ReferenceNameToID(string referenceName)
     {
-        GitReference reference = this.ReferenceLookupResolved(referenceName)
+        var reference = this.ReferenceLookupResolved(referenceName)
             ?? throw new GitReferenceException("Reference name was not found, or did not resolve to an ID (it was unborn)!");
 
         Debug.Assert(reference.ReferenceType == GitReferenceType.Direct);
-        
+
         return reference.DirectTarget;
     }
-    
+
     private GitReference CreateReference(
         string referenceName,
         in GitObjectID oid,
@@ -213,7 +228,7 @@ public partial class GitRepository
         string? logMessage)
     {
         string normalized = GitReference.ReferenceNormalizeForRepo(this, referenceName, true);
-            
+
         this.ValidateObjectID(in oid);
         var reference = new GitReference(normalized, oid, null);
 
@@ -221,7 +236,7 @@ public partial class GitRepository
 
         return reference;
     }
-        
+
     private GitReference CreateReference(
         string referenceName,
         in GitObjectID oid,
@@ -239,7 +254,7 @@ public partial class GitRepository
 
         return reference;
     }
-        
+
     private GitReference CreateReference(
         string referenceName,
         string symbolicTarget,
@@ -250,19 +265,23 @@ public partial class GitRepository
     {
         string normalized = GitReference.ReferenceNormalizeForRepo(this, referenceName, true);
         string normalizedTarget = GitReference.ReferenceNormalizeForRepo(this, symbolicTarget, true);
-            
+
         var reference = new GitReference(normalized, normalizedTarget);
 
         var database = this.ReferenceDatabase;
-        
+
         if (oldTarget == null)
+        {
             database.Write(reference, force, signature, logMessage);
+        }
         else
+        {
             database.Write(reference, force, signature, logMessage, oldTarget);
+        }
 
         return reference;
     }
-    
+
     private void ValidateObjectID(in GitObjectID oid)
     {
         if (!this.IsValidObjectId(in oid, GitObjectType.Any))

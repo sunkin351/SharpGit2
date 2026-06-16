@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using SharpGit2.Managed.Attributes;
 
 namespace SharpGit2.Managed.Filter;
@@ -13,7 +12,7 @@ public interface IGitFilter : IDisposable
     /// The value found is passed to the attribute parameter of <see cref="ShouldFilter"/>.
     /// </summary>
     string? Attributes { get; }
-    
+
     /// <summary>
     /// Called right before the filter is first used, so expensive initialization can be deferred.
     /// </summary>

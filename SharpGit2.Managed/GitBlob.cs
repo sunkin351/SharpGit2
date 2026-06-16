@@ -1,5 +1,7 @@
 ﻿using System.Diagnostics.CodeAnalysis;
+
 using JetBrains.Annotations;
+
 using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed;

@@ -32,8 +32,8 @@ internal sealed class GitGrafts
 
     internal GitGrafts(GitObjectIDType oidType, string? path)
     {
-        oid_type = oidType;
-        Path = path;
+        this.oid_type = oidType;
+        this.Path = path;
     }
 
     public static GitGrafts Open(string? path, GitObjectIDType oidType)
@@ -50,7 +50,9 @@ internal sealed class GitGrafts
         string? path = this.Path;
 
         if (path is null)
+        {
             return;
+        }
 
         Span<byte> newChecksum = stackalloc byte[SHA256.HashSizeInBytes];
 
@@ -67,7 +69,7 @@ internal sealed class GitGrafts
             {
                 stream.Position = 0;
 
-                _commits.Clear();
+                this._commits.Clear();
                 this.Parse(stream);
 
                 newChecksum.CopyTo(this.PathChecksum);
@@ -75,7 +77,7 @@ internal sealed class GitGrafts
         }
         catch (IOException e)
         {
-            _commits.Clear();
+            this._commits.Clear();
 
             if (e is not FileNotFoundException and not DirectoryNotFoundException)
             {
@@ -94,7 +96,7 @@ internal sealed class GitGrafts
 
         while (parser.CurrentLine is not null)
         {
-            if (!parser.TryAdvanceOID(this.oid_type, out GitObjectID graft_oid))
+            if (!parser.TryAdvanceOID(this.oid_type, out var graft_oid))
             {
                 throw new InvalidDataException($"Invalid graft OID at line {parser.LineNumber}!");
             }
@@ -116,22 +118,22 @@ internal sealed class GitGrafts
 
     private void Add(GitObjectID oid, IEnumerable<GitObjectID> parents)
     {
-        _commits[oid] = [.. parents]; // add or update
+        this._commits[oid] = [.. parents]; // add or update
     }
 
     private bool Remove(GitObjectID oid)
     {
-        return _commits.Remove(oid);
+        return this._commits.Remove(oid);
     }
 
     public bool TryGetParents(GitObjectID oid, out ImmutableArray<GitObjectID> parents)
     {
-        return _commits.TryGetValue(oid, out parents);
+        return this._commits.TryGetValue(oid, out parents);
     }
 
-    public IEnumerable<GitObjectID> ObjectIDs => _commits.Keys;
+    public IEnumerable<GitObjectID> ObjectIDs => this._commits.Keys;
 
-    public int Count => _commits.Count;
+    public int Count => this._commits.Count;
 
     private sealed class Parser
     {
@@ -143,30 +145,30 @@ internal sealed class GitGrafts
 
         public Parser(TextReader reader)
         {
-            _reader = reader ?? TextReader.Null;
+            this._reader = reader ?? TextReader.Null;
 
-            CurrentLine = _reader.ReadLine();
-            LineNumber = 1;
+            this.CurrentLine = this._reader.ReadLine();
+            this.LineNumber = 1;
         }
 
         public void AdvanceLine()
         {
             // Naive implementation until proper buffering can be implemented.
-            CurrentLine = _reader.ReadLine();
-            LineNumber += 1;
-            _linePos = 0;
+            this.CurrentLine = this._reader.ReadLine();
+            this.LineNumber += 1;
+            this._linePos = 0;
         }
 
         public void AdvanceCharacters(int count)
         {
-            _linePos = Math.Min(_linePos + count, CurrentLine?.Length ?? 0);
+            this._linePos = Math.Min(this._linePos + count, this.CurrentLine?.Length ?? 0);
         }
 
         public bool TryAdvanceExpected(ReadOnlySpan<char> expected)
         {
-            if (CurrentLine.AsSpan(_linePos).StartsWith(expected))
+            if (this.CurrentLine.AsSpan(this._linePos).StartsWith(expected))
             {
-                AdvanceCharacters(expected.Length);
+                this.AdvanceCharacters(expected.Length);
                 return true;
             }
 
@@ -175,10 +177,10 @@ internal sealed class GitGrafts
 
         public bool AdvanceWhitespace()
         {
-            bool ret = false;
+            var ret = false;
 
-            int pos = _linePos;
-            ReadOnlySpan<char> line = CurrentLine;
+            int pos = this._linePos;
+            ReadOnlySpan<char> line = this.CurrentLine;
 
             while ((uint)pos < (uint)line.Length
                 && char.IsWhiteSpace(line[pos]))
@@ -187,28 +189,32 @@ internal sealed class GitGrafts
                 ret = true;
             }
 
-            _linePos = pos;
+            this._linePos = pos;
             return ret;
         }
 
         public bool TryAdvanceNewLine()
         {
-            if (_linePos < (CurrentLine?.Length ?? 0))
+            if (this._linePos < (this.CurrentLine?.Length ?? 0))
             {
                 return false;
             }
 
-            AdvanceLine();
+            this.AdvanceLine();
             return true;
         }
 
         public long AdvanceDigit(int numberBase)
         {
-            AdvanceWhitespace();
+            this.AdvanceWhitespace();
 
-            if (Utilities.TryParseInt64(CurrentLine.AsSpan(_linePos), out long value, out int consumed, numberBase))
+            if (Utilities.TryParseInt64(
+                    this.CurrentLine.AsSpan(this._linePos),
+                    out long value,
+                    out int consumed,
+                    numberBase))
             {
-                AdvanceCharacters(consumed);
+                this.AdvanceCharacters(consumed);
                 return value;
             }
 
@@ -230,11 +236,13 @@ internal sealed class GitGrafts
             // Each character can only represent a nibble.
             size *= 2;
 
-            ReadOnlySpan<char> line = CurrentLine.AsSpan(_linePos);
+            var line = this.CurrentLine.AsSpan(this._linePos);
 
-            if (line.Length >= size && GitObjectID.TryParsePrefix(line.Slice(0, size), out oid, out ushort nibbleLen) && nibbleLen == size)
+            if (line.Length >= size
+                && GitObjectID.TryParsePrefix(line.Slice(0, size), out oid, out ushort nibbleLen)
+                && nibbleLen == size)
             {
-                AdvanceCharacters(size);
+                this.AdvanceCharacters(size);
                 return true;
             }
 
@@ -244,8 +252,8 @@ internal sealed class GitGrafts
 
         public bool TryPeek(bool skipWhitespace, out char c)
         {
-            ReadOnlySpan<char> line = CurrentLine;
-            line = line.Slice(_linePos);
+            ReadOnlySpan<char> line = this.CurrentLine;
+            line = line.Slice(this._linePos);
 
             if (skipWhitespace)
             {

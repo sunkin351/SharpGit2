@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.Attributes;
@@ -23,37 +24,45 @@ internal class GitAttributeCache
         this.Repository = repo;
     }
 
-    public string AttributesFile { get => throw new NotImplementedException(); }
+    public string AttributesFile => throw new NotImplementedException();
 
-    public string ExcludesFile { get => throw new NotImplementedException(); }
+    public string ExcludesFile => throw new NotImplementedException();
 
     public void InsertOrUpdate(GitAttributeFile file)
     {
-        lock (_lock)
+        lock (this._lock)
         {
             if (this.Files.TryGetValue(file.EntryInstance.Path, out var entry))
+            {
                 Volatile.Write(ref entry.File[(int)file.SourceInstance.Type], file);
+            }
         }
     }
 
     public void Remove(GitAttributeFile file)
     {
         if (file is null)
+        {
             return;
+        }
 
-        lock (_lock)
+        lock (this._lock)
         {
             if (this.Files.TryGetValue(file.EntryInstance!.Path, out var entry))
             {
                 ref var current = ref entry.File[(int)file.SourceInstance.Type];
 
                 if (current == file)
+                {
                     current = null;
+                }
             }
         }
     }
 
-    public (GitAttributeFile?, GitAttributeFile.Entry) Lookup(GitAttributeSession? session, in GitAttributeFile.Source source)
+    public (GitAttributeFile?, GitAttributeFile.Entry) Lookup(
+        GitAttributeSession? session,
+        in GitAttributeFile.Source source)
     {
         var repo = this.Repository;
         string? wd = repo.WorkingDirectory;
@@ -66,7 +75,9 @@ internal class GitAttributeCache
             GitPath.ValidatePathLength(repo, p);
 
             if (session is not null)
+            {
                 session.Tmp = p;
+            }
 
             fileName = p;
         }
@@ -75,19 +86,21 @@ internal class GitAttributeCache
             fileName = source.FileName!;
         }
 
-        if (wd is not null && fileName.StartsWith(wd, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        if (wd is not null && fileName.StartsWith(
+                wd,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
         {
             fileName = fileName.Slice(wd.Length);
         }
 
-        lock (_lock)
+        lock (this._lock)
         {
-            var spanLookup = Files.GetAlternateLookup<ReadOnlySpan<char>>();
+            var spanLookup = this.Files.GetAlternateLookup<ReadOnlySpan<char>>();
 
             GitAttributeFile? file;
             if (!spanLookup.TryGetValue(fileName, out var entry))
             {
-                entry = MakeEntry(repo, fileName.ToString());
+                entry = this.MakeEntry(repo, fileName.ToString());
                 file = null;
             }
             else
@@ -106,8 +119,8 @@ internal class GitAttributeCache
         bool allow_macros)
     {
         // Looks up the cached attribute file for a path, adding an entry for a new one
-        
-        var (file, entry) = Lookup(session, in source);
+
+        var (file, entry) = this.Lookup(session, in source);
         GitAttributeFile? updated = null;
 
         if (file is null || file.OutOfDate(this.Repository, session, in source))
@@ -133,8 +146,10 @@ internal class GitAttributeCache
     {
         // Whether the file is cached and up to date; otherwise it's loaded
 
-        if (!Files.TryGetValue(fileName, out var entry))
+        if (!this.Files.TryGetValue(fileName, out var entry))
+        {
             return false;
+        }
 
         return entry.File[(int)sourceType] != null;
     }
@@ -148,7 +163,9 @@ internal class GitAttributeCache
             int strLen = @base.Length + path.Length;
 
             if (@base[^1] != '/')
+            {
                 strLen += 1;
+            }
 
             fullPath = string.Create(strLen, (@base, path), static (span, input) =>
             {
@@ -186,7 +203,7 @@ internal class GitAttributeCache
             return;
         }
 
-        lock (_lock)
+        lock (this._lock)
         {
             this.Macros[macro.Match.Pattern] = macro;
         }
@@ -196,10 +213,12 @@ internal class GitAttributeCache
     {
         // Looks up a cached macro definition
 
-        lock (_lock) // original was not synchronized like this, but unguarded
+        lock (this._lock) // original was not synchronized like this, but unguarded
         {
-            if (Macros.TryGetValue(name, out var rule))
+            if (this.Macros.TryGetValue(name, out var rule))
+            {
                 return rule;
+            }
         }
 
         return null;
@@ -214,7 +233,7 @@ internal class GitAttributeCache
     {
         var entry = CreateFileEntry(repo, repo.WorkingDirectory, path);
 
-        Files.Add(entry.Path, entry);
+        this.Files.Add(entry.Path, entry);
 
         return entry;
     }

@@ -1,4 +1,5 @@
 ﻿using System.Runtime.CompilerServices;
+
 using BitFaster.Caching.Lru;
 
 namespace SharpGit2.Managed.Cache;
@@ -34,7 +35,7 @@ internal sealed class GitCache
 
         ArgumentOutOfRangeException.ThrowIfNegative(size);
 
-        MaxObjectSize[(int)type] = size;
+        Volatile.Write(ref MaxObjectSize[(int)type], size);
 
 #pragma warning disable CS0420 // A reference to a volatile field will not be treated as volatile
         if (size > 0)
@@ -61,17 +62,17 @@ internal sealed class GitCache
 
     public void Clear()
     {
-        _map.Clear();
+        this._map.Clear();
     }
 
     private static bool ShouldStore(GitObjectType type, int objectSize)
     {
-        return (AllowedObjects & (ObjectTypeMask)(1u << (int)type)) != 0 && MaxObjectSize[(int)type] >= objectSize;
+        return (AllowedObjects & (ObjectTypeMask)(1u << (int)type)) != 0 && objectSize <= MaxObjectSize[(int)type];
     }
 
     private GitObject? CacheGet(in GitObjectID oid, GitCacheStore flags)
     {
-        if (_map.TryGet(oid, out var obj) && (flags == GitCacheStore.Any || obj.Store == flags))
+        if (this._map.TryGet(oid, out var obj) && (flags == GitCacheStore.Any || obj.Store == flags))
         {
             return obj;
         }
@@ -87,9 +88,9 @@ internal sealed class GitCache
         }
 
         // Locking over a concurrent collection because this operation can't be atomic with the collection's current API surface.
-        lock (_writeLock)
+        lock (this._writeLock)
         {
-            if (_map.TryGet(entry.Oid, out var existingEntry))
+            if (this._map.TryGet(entry.Oid, out var existingEntry))
             {
                 if (entry.Store == existingEntry.Store)
                 {
@@ -97,12 +98,12 @@ internal sealed class GitCache
                 }
                 else if (existingEntry.Store == GitCacheStore.Raw && entry.Store == GitCacheStore.Parsed)
                 {
-                    _map.AddOrUpdate(entry.Oid, entry);
+                    this._map.AddOrUpdate(entry.Oid, entry);
                 }
             }
             else
             {
-                _map.AddOrUpdate(entry.Oid, entry);
+                this._map.AddOrUpdate(entry.Oid, entry);
             }
         }
 
@@ -112,28 +113,28 @@ internal sealed class GitCache
     public GitObject StoreRaw(GitObject entry)
     {
         entry.Store = GitCacheStore.Raw;
-        return CacheStore(entry);
+        return this.CacheStore(entry);
     }
 
     public GitObject StoreParsed(GitObject entry)
     {
         entry.Store = GitCacheStore.Parsed;
-        return CacheStore(entry);
+        return this.CacheStore(entry);
     }
 
     public bool TryGetRaw(in GitObjectID oid, out GitObject? value)
     {
-        return (value = CacheGet(in oid, GitCacheStore.Raw)) != null;
+        return (value = this.CacheGet(in oid, GitCacheStore.Raw)) != null;
     }
 
     public bool TryGetParsed(in GitObjectID oid, out GitObject? value)
     {
-        return (value = CacheGet(in oid, GitCacheStore.Parsed)) != null;
+        return (value = this.CacheGet(in oid, GitCacheStore.Parsed)) != null;
     }
 
     public bool TryGetAny(in GitObjectID oid, out GitObject? value)
     {
-        return (value = CacheGet(in oid, GitCacheStore.Any)) != null;
+        return (value = this.CacheGet(in oid, GitCacheStore.Any)) != null;
     }
 
     [Flags]
@@ -144,7 +145,6 @@ internal sealed class GitCache
         Blob = 1 << (int)GitObjectType.Blob,
         Tag = 1 << (int)GitObjectType.Tag,
         OffsetDelta = 1 << (int)GitObjectType.Offset_Delta,
-        REFDelta = 1 << (int)GitObjectType.REF_Delta,
+        REFDelta = 1 << (int)GitObjectType.REF_Delta
     }
 }
-

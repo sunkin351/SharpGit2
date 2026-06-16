@@ -1,4 +1,5 @@
 using System.Buffers;
+
 using CommunityToolkit.HighPerformance.Buffers;
 
 namespace SharpGit2.Managed.Filter;
@@ -10,14 +11,17 @@ public sealed class GitFilterBufferedStream : GitWriteStream
     private readonly ArrayPoolBufferWriter<byte> InputBuffer = new();
     private readonly Func<ReadOnlySpan<byte>, IBufferWriter<byte>, bool> ApplyOperation;
     private bool _disposed;
-    
-    public GitFilterBufferedStream(GitFilterSource source, Stream next, Func<ReadOnlySpan<byte>, IBufferWriter<byte>, bool> applyOperation)
+
+    public GitFilterBufferedStream(
+        GitFilterSource source,
+        Stream next,
+        Func<ReadOnlySpan<byte>, IBufferWriter<byte>, bool> applyOperation)
     {
-        Source = source;
-        Next = next;
-        ApplyOperation = applyOperation;
+        this.Source = source;
+        this.Next = next;
+        this.ApplyOperation = applyOperation;
     }
-    
+
     public override void Flush()
     {
     }
@@ -29,11 +33,13 @@ public sealed class GitFilterBufferedStream : GitWriteStream
 
     public override void Write(ReadOnlySpan<byte> buffer)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         if (buffer.IsEmpty)
+        {
             return;
-        
+        }
+
         var writer = this.InputBuffer;
         var span = writer.GetSpan(buffer.Length);
         buffer.CopyTo(span);
@@ -42,10 +48,12 @@ public sealed class GitFilterBufferedStream : GitWriteStream
 
     protected override void Dispose(bool disposing)
     {
-        if (_disposed || !disposing)
+        if (this._disposed || !disposing)
+        {
             return;
-        
-        _disposed = true;
+        }
+
+        this._disposed = true;
 
         try
         {

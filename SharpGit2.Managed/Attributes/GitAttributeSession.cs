@@ -8,10 +8,15 @@ internal sealed class GitAttributeSession
 
     public GitAttributeSession(GitRepository repo)
     {
-        Key = Interlocked.Increment(ref repo.AttributeSessionKey);
+        this.Key = Interlocked.Increment(ref repo.AttributeSessionKey);
     }
 
-    public void GetMany(GitRepository repo, in GitAttributeOptions options, string path, Span<string> names, Span<string> values_out)
+    public void GetMany(
+        GitRepository repo,
+        in GitAttributeOptions options,
+        string path,
+        Span<string> names,
+        Span<string> values_out)
     {
         ArgumentNullException.ThrowIfNull(repo);
         ArgumentNullException.ThrowIfNull(path);
@@ -19,8 +24,8 @@ internal sealed class GitAttributeSession
         ArgumentOutOfRangeException.ThrowIfNotEqual(values_out.Length, names.Length);
 
         if (names.IsEmpty)
+        {
             return;
-
-
+        }
     }
 }

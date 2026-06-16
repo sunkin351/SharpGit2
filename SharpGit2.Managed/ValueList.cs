@@ -11,45 +11,45 @@ internal struct ValueList<T>
 
     public ValueList()
     {
-        _array = [];
-        _count = 0;
+        this._array = [];
+        this._count = 0;
     }
 
     public ValueList(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
-        _array = capacity == 0 ? [] : new T[capacity];
-        _count = 0;
+        this._array = capacity == 0 ? [] : new T[capacity];
+        this._count = 0;
     }
 
-    public readonly int Count => _count;
+    public readonly int Count => this._count;
 
     public int Capacity
     {
-        readonly get => _array?.Length ?? 0;
+        readonly get => this._array?.Length ?? 0;
         [MemberNotNull(nameof(_array))]
         set
         {
-            ArgumentOutOfRangeException.ThrowIfLessThan(value, _count);
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, this._count);
 
-            var array = _array;
+            var array = this._array;
 
             if (array is null)
             {
-                _array = value > 0 ? new T[value] : [];
+                this._array = value > 0 ? new T[value] : [];
             }
             else if (array.Length != value)
             {
                 if (value > 0)
                 {
                     var tmp = new T[value];
-                    Array.Copy(array, tmp, _count);
+                    Array.Copy(array, tmp, this._count);
 
-                    _array = tmp;
+                    this._array = tmp;
                 }
                 else
                 {
-                    _array = [];
+                    this._array = [];
                 }
             }
         }
@@ -59,42 +59,42 @@ internal struct ValueList<T>
     {
         get
         {
-            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)i, (uint)_count);
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)i, (uint)this._count);
 
-            Debug.Assert(_array is not null && (uint)_count <= (uint)_array.Length);
+            Debug.Assert(this._array is not null && (uint)this._count <= (uint)this._array.Length);
 
-            return ref _array[i];
+            return ref this._array[i];
         }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Add(T value)
     {
-        var array = _array;
-        var count = _count;
+        var array = this._array;
+        int count = this._count;
 
         if (array is not null && (uint)count < (uint)array.Length)
         {
-            _count = count + 1;
+            this._count = count + 1;
             array[count] = value;
             return count;
         }
         else
         {
-            return AddWithResize(value);
+            return this.AddWithResize(value);
         }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private int AddWithResize(T value)
     {
-        Debug.Assert(_count == _array.Length);
+        Debug.Assert(this._count == this._array.Length);
 
-        int count = _count;
-        Grow(count + 1);
+        int count = this._count;
+        this.Grow(count + 1);
 
-        _count = count + 1;
-        _array[count] = value;
+        this._count = count + 1;
+        this._array[count] = value;
         return count;
     }
 
@@ -102,17 +102,17 @@ internal struct ValueList<T>
     {
         if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
         {
-            int count = _count;
-            _count = 0;
+            int count = this._count;
+            this._count = 0;
 
             if (count > 0)
             {
-                Array.Clear(_array, 0, count);
+                Array.Clear(this._array, 0, count);
             }
         }
         else
         {
-            _count = 0;
+            this._count = 0;
         }
     }
 
@@ -121,31 +121,33 @@ internal struct ValueList<T>
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
 
-        if (_array is null || _array.Length < capacity)
+        if (this._array is null || this._array.Length < capacity)
         {
-            Grow(capacity);
+            this.Grow(capacity);
         }
 
-        return _array.Length;
+        return this._array.Length;
     }
 
     public Span<T> GetSpan()
     {
-        return _array.AsSpan(0, _count);
+        return this._array.AsSpan(0, this._count);
     }
 
     public void TrimExcess()
     {
-        if (_count >= (int)(_array.Length * 0.9))
+        if (this._count >= (int)(this._array.Length * 0.9))
+        {
             return;
+        }
 
-        this.Capacity = _count;
+        this.Capacity = this._count;
     }
-    
+
     [MemberNotNull(nameof(_array))]
     private void Grow(int newCap)
     {
-        this.Capacity = GetNewCapacity(newCap);
+        this.Capacity = this.GetNewCapacity(newCap);
     }
 
     /*
@@ -154,19 +156,23 @@ internal struct ValueList<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int GetNewCapacity(int capacity)
     {
-        Debug.Assert(_array is null || _array.Length < capacity);
+        Debug.Assert(this._array is null || this._array.Length < capacity);
 
-        int newCapacity = _array is null || _array.Length == 0 ? 4 : 2 * _array.Length;
+        int newCapacity = this._array is null || this._array.Length == 0 ? 4 : 2 * this._array.Length;
 
         // Allow the list to grow to maximum possible capacity (~2G elements) before encountering overflow.
         // Note that this check works even when _items.Length overflowed thanks to the (uint) cast
         if ((uint)newCapacity > Array.MaxLength)
+        {
             newCapacity = Array.MaxLength;
+        }
 
         // If the computed capacity is still less than specified, set to the original argument.
         // Capacities exceeding Array.MaxLength will be surfaced as OutOfMemoryException by Array.Resize.
         if (newCapacity < capacity)
+        {
             newCapacity = capacity;
+        }
 
         return newCapacity;
     }

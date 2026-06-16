@@ -8,21 +8,29 @@ internal struct GitAttributeFNMatch
 
     public bool IsMatch(in GitAttributePath path)
     {
-        ReadOnlySpan<char> relpath = path.RelativePath;
+        var relpath = path.RelativePath;
 
         ReadOnlySpan<char> filename;
         WildMatch.Flags flags = 0;
 
-        if (ContainingDir is not null)
+        if (this.ContainingDir is not null)
         {
-            if (!relpath.StartsWith(ContainingDir, (Flags & GitAttributeFNMatchFlags.IgnoreCase) != 0 ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            if (!relpath.StartsWith(
+                    this.ContainingDir,
+                    (this.Flags & GitAttributeFNMatchFlags.IgnoreCase) != 0
+                        ? StringComparison.OrdinalIgnoreCase
+                        : StringComparison.Ordinal))
+            {
                 return false;
+            }
 
-            relpath = relpath.Slice(ContainingDir.Length);
+            relpath = relpath.Slice(this.ContainingDir.Length);
         }
 
         if ((this.Flags & GitAttributeFNMatchFlags.IgnoreCase) != 0)
+        {
             flags |= WildMatch.Flags.CaseFold;
+        }
 
         if ((this.Flags & GitAttributeFNMatchFlags.FullPath) != 0)
         {
@@ -37,10 +45,18 @@ internal struct GitAttributeFNMatch
         if ((this.Flags & GitAttributeFNMatchFlags.Directory) != 0 && !path.IsDirectory)
         {
             if ((this.Flags & GitAttributeFNMatchFlags.Ignore) == 0 || path.Basename == relpath)
+            {
                 return false;
+            }
 
-            if (relpath.Equals(this.Pattern, (this.Flags & GitAttributeFNMatchFlags.IgnoreCase) != 0 ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            if (relpath.Equals(
+                    this.Pattern,
+                    (this.Flags & GitAttributeFNMatchFlags.IgnoreCase) != 0
+                        ? StringComparison.OrdinalIgnoreCase
+                        : StringComparison.Ordinal))
+            {
                 return false;
+            }
 
             return WildMatch.Match(this.Pattern, relpath, flags) == WildMatch.Result.Match;
         }

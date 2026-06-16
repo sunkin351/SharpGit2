@@ -65,31 +65,37 @@ public enum GitRepositoryInitFlags : uint
     /// Creates a bare repository with no working directory.
     /// </summary>
     Bare = 1,
+
     /// <summary>
     /// Returns <see cref="GitError.Exists"/> if the path already looks like a git repository.
     /// </summary>
     NoReinit = 1 << 1,
+
     /// <summary>
     /// Normally a "/.git/" will be appended to the repo path for
     /// non-bare repos (if it is not already there), but passing this flag
     /// prevents that behavior.
     /// </summary>
     NoDotGitFolder = 1 << 2,
+
     /// <summary>
     /// Creates the repository path and the working directory path as needed. The ".git" directory is created regardless
     /// of this flag. With this flag, the last component of both paths is created as needed too.
     /// </summary>
     MakeDirectory = 1 << 3,
+
     /// <summary>
     /// Recursively creates all components of the repository and working directory paths as necessary.
     /// </summary>
     MakePath = 1 << 4,
+
     /// <summary>
     /// By default the repository is set up from the built-in templates. This flag switches to external templates. The
     /// template directory is taken from the options when set, otherwise from the <c>init.templatedir</c> global config,
     /// otherwise from "/usr/share/git-core/templates" if that exists.
     /// </summary>
     ExternalTemplate = 1 << 5,
+
     /// <summary>
     /// If an alternate working directory is specified, relative paths are used for the git directory and core.worktree.
     /// </summary>
@@ -176,7 +182,9 @@ public sealed partial class GitRepository : IDisposable
         repo.LoadGrafts();
 
         if ((flags & GitRepositoryOpenFlags.Bare) != 0)
+        {
             repo.IsBare = true;
+        }
         else if (config != null)
         {
             repo.LoadConfigData(config);
@@ -195,7 +203,7 @@ public sealed partial class GitRepository : IDisposable
 
     public static GitRepository OpenBare(string barePath)
     {
-        var path = PrettifyPath_Directory(barePath, null);
+        string path = PrettifyPath_Directory(barePath, null);
 
         if (!IsValidRepositoryPath(path, default, out string commonPath))
         {
@@ -254,7 +262,10 @@ public sealed partial class GitRepository : IDisposable
         return InitRepository_Internal(path, ref copy);
     }
 
-    private static GitRepository InitRepository_Internal(string path, ref GitRepositoryInitOptions options, bool useEnvironment = false)
+    private static GitRepository InitRepository_Internal(
+        string path,
+        ref GitRepositoryInitOptions options,
+        bool useEnvironment = false)
     {
         var oid_type = GitObjectIDType.Default;
 
@@ -266,9 +277,14 @@ public sealed partial class GitRepository : IDisposable
         InitDirectories(path, ref options, out string repoPath, out string? workdirpath);
 
         if ((options.Flags & GitRepositoryInitFlags.Bare) != 0)
+        {
             workdirpath = null;
+        }
 
-        if (IsValidRepositoryPath(workdirpath, useEnvironment ? GitRepositoryOpenFlags.FromEnvironment : default, out string commonPath))
+        if (IsValidRepositoryPath(
+                workdirpath,
+                useEnvironment ? GitRepositoryOpenFlags.FromEnvironment : default,
+                out string commonPath))
         {
             if ((options.Flags & GitRepositoryInitFlags.NoReinit) != 0)
             {
@@ -304,31 +320,36 @@ public sealed partial class GitRepository : IDisposable
     public string? WorkingDirectory { get; private set; }
 
     private volatile bool _disposed = false;
+
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, true))
+        if (Interlocked.Exchange(ref this._disposed, true))
+        {
             return;
-        
-        Interlocked.Exchange(ref _configField, null)?.Dispose();
-        Interlocked.Exchange(ref _refdbField, null)?.Dispose();
-        Interlocked.Exchange(ref _indexField, null)?.Dispose();
-        Interlocked.Exchange(ref _odbField, null)?.Dispose();
+        }
+
+        Interlocked.Exchange(ref this._configField, null)?.Dispose();
+        Interlocked.Exchange(ref this._refdbField, null)?.Dispose();
+        Interlocked.Exchange(ref this._indexField, null)?.Dispose();
+        Interlocked.Exchange(ref this._odbField, null)?.Dispose();
     }
 
     public void SetWorkingDirectory(string workingDirectory, bool updateGitLink)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
-        
-        var path = PrettifyPath_Directory(workingDirectory, null);
+
+        string path = PrettifyPath_Directory(workingDirectory, null);
 
         if (this.WorkingDirectory == path)
+        {
             return;
+        }
 
         if (updateGitLink)
         {
             var config = this.Config;
-            
-            bool necessary = WriteGitlink(path, GitDirectory, false);
+
+            bool necessary = WriteGitlink(path, this.GitDirectory, false);
 
             if (necessary)
             {
@@ -338,20 +359,20 @@ public sealed partial class GitRepository : IDisposable
             {
                 config.DeleteEntry("core.worktree");
             }
-            
+
             config.Set("core.bare", false);
         }
-        
+
         this.WorkingDirectory = path;
         this.IsBare = false;
     }
-    
+
     private string GitDirectory;
     internal string? CommonDirectory;
 
     public string? Namespace { get; private set; }
     public string RepositoryPath => this.GitDirectory;
-    
+
     public string? IdentityName { get; private set; }
     public string? IdentityEmail { get; private set; }
 
@@ -363,21 +384,29 @@ public sealed partial class GitRepository : IDisposable
 
     internal GitObjectIDType ObjectIdType { get; private set; } = GitObjectIDType.Default;
 
-    public void GetAttribute(GitAttributeCheckFlags flags, string pathname, string name, out GitAttributeValue value_out)
+    public void GetAttribute(
+        GitAttributeCheckFlags flags,
+        string pathname,
+        string name,
+        out GitAttributeValue value_out)
     {
         GitAttributeOptions options = new() { Flags = flags };
 
-        GetAttribute(in options, pathname, name, out value_out);
+        this.GetAttribute(in options, pathname, name, out value_out);
     }
 
-    public void GetAttribute(in GitAttributeOptions options, string pathname, string name, out GitAttributeValue value_out)
+    public void GetAttribute(
+        in GitAttributeOptions options,
+        string pathname,
+        string name,
+        out GitAttributeValue value_out)
     {
         ArgumentNullException.ThrowIfNull(pathname);
         ArgumentNullException.ThrowIfNull(name);
 
         var path = new GitAttributePath(pathname, this.WorkingDirectory, this.IsBare ? false : null);
 
-        var files = CollectAttributeFiles(null, in options, pathname);
+        var files = this.CollectAttributeFiles(null, in options, pathname);
 
         foreach (var file in files)
         {
@@ -390,29 +419,44 @@ public sealed partial class GitRepository : IDisposable
         value_out = default;
     }
 
-    public int GetAttributes(GitAttributeCheckFlags flags, string pathname, ReadOnlySpan<string> names, Span<GitAttributeValue> values_out)
+    public int GetAttributes(
+        GitAttributeCheckFlags flags,
+        string pathname,
+        ReadOnlySpan<string> names,
+        Span<GitAttributeValue> values_out)
     {
         GitAttributeOptions options = new() { Flags = flags };
 
         return this.GetAttributes(in options, pathname, names, values_out);
     }
 
-    public int GetAttributes(in GitAttributeOptions options, string pathname, ReadOnlySpan<string> names, Span<GitAttributeValue> values_out)
+    public int GetAttributes(
+        in GitAttributeOptions options,
+        string pathname,
+        ReadOnlySpan<string> names,
+        Span<GitAttributeValue> values_out)
     {
         return this.GetAttributesWithSession(null, in options, pathname, names, values_out);
     }
 
-    internal int GetAttributesWithSession(GitAttributeSession? session, in GitAttributeOptions options, string pathname, ReadOnlySpan<string> names, Span<GitAttributeValue> values_out)
+    internal int GetAttributesWithSession(
+        GitAttributeSession? session,
+        in GitAttributeOptions options,
+        string pathname,
+        ReadOnlySpan<string> names,
+        Span<GitAttributeValue> values_out)
     {
         ArgumentNullException.ThrowIfNull(pathname);
         ArgumentOutOfRangeException.ThrowIfNotEqual(values_out.Length, names.Length);
 
         if (names.IsEmpty)
+        {
             return 0;
+        }
 
         values_out.Clear();
 
-        var path = new GitAttributePath(pathname, this.WorkingDirectory, dirFlag: this.IsBare ? false : null);
+        var path = new GitAttributePath(pathname, this.WorkingDirectory, this.IsBare ? false : null);
         var files = this.CollectAttributeFiles(session, in options, pathname);
 
         Span<bool> foundAttributes = names.Length <= 32 ? stackalloc bool[names.Length] : new bool[names.Length];
@@ -424,13 +468,15 @@ public sealed partial class GitRepository : IDisposable
 
             // We count false values because true values can be any value that isn't 0, whereas false can only be 0.
             foundAttributeCount = foundAttributes.Count(false);
-            
+
             if (foundAttributeCount == 0)
+            {
                 return foundAttributes.Length;
+            }
 
             foundAttributeCount = foundAttributes.Length - foundAttributeCount;
         }
-        
+
         return foundAttributeCount;
     }
 
@@ -443,11 +489,13 @@ public sealed partial class GitRepository : IDisposable
     public GitReference? GetHead()
     {
         var head = this.References.Lookup(Constants.GitHeadFile);
-        
+
         Debug.Assert(head != null, "HEAD reference was null somehow!");
 
         if (head.ReferenceType == GitReferenceType.Direct)
+        {
             return head;
+        }
 
         return this.References.LookupResolved(head.SymbolicTarget!, -1);
     }
@@ -466,12 +514,12 @@ public sealed partial class GitRepository : IDisposable
 
     public GitBlob? LookupBlob(in GitObjectID oid)
     {
-        return (GitBlob?)LookupObject(in oid, GitObjectType.Blob);
+        return (GitBlob?)this.LookupObject(in oid, GitObjectType.Blob);
     }
 
     public GitCommit? LookupCommit(in GitObjectID oid)
     {
-        return (GitCommit?)LookupObject(in oid, GitObjectType.Commit);
+        return (GitCommit?)this.LookupObject(in oid, GitObjectType.Commit);
     }
 
     public GitReference? LookupReference(string referenceName)
@@ -491,15 +539,17 @@ public sealed partial class GitRepository : IDisposable
 
     public string GetItemPath(GitRepositoryItemType item)
     {
-        if (TryGetItemPath(item, out string? path))
+        if (this.TryGetItemPath(item, out string? path))
+        {
             return path;
+        }
 
         throw new Git2Exception($"Could not find path for item {item}!");
     }
 
     public bool TryGetItemPath(GitRepositoryItemType item, [NotNullWhen(true)] out string? path)
     {
-        var (parent, fallback, name, isDir) = Items[(int)item];
+        (var parent, var fallback, string? name, bool isDir) = Items[(int)item];
 
         string? parentPath = ResolvedParentPath(this, parent, fallback);
 
@@ -508,25 +558,29 @@ public sealed partial class GitRepository : IDisposable
             path = null;
             return false;
         }
-        
+
         Debug.Assert(parentPath.Length > 0);
 
         if (name != null || isDir)
         {
             // $"{parentPath}/{name}{(name != null && isDir ? "/" : "")}" but more efficient
             var handler = new DefaultInterpolatedStringHandler(0, 4, null, stackalloc char[256]);
-            
+
             handler.AppendFormatted(parentPath);
-            
+
             if (!Path.EndsInDirectorySeparator(parentPath))
+            {
                 handler.AppendFormatted("/");
+            }
 
             if (name != null)
             {
                 handler.AppendFormatted(name);
-                
+
                 if (isDir)
+                {
                     handler.AppendFormatted("/");
+                }
             }
 
             parentPath = handler.ToStringAndClear();
@@ -534,8 +588,11 @@ public sealed partial class GitRepository : IDisposable
 
         path = parentPath;
         return true;
-        
-        static string? ResolvedParentPath(GitRepository repo, GitRepositoryItemType item, GitRepositoryItemType fallback)
+
+        static string? ResolvedParentPath(
+            GitRepository repo,
+            GitRepositoryItemType item,
+            GitRepositoryItemType fallback)
         {
             string? parent = item switch
             {
@@ -587,8 +644,8 @@ public sealed partial class GitRepository : IDisposable
         var head = this.ReferenceLookup(Constants.GitHeadFile);
 
         Debug.Assert(head != null, "HEAD reference was null somehow!");
-        
-        var initialBranch = this.GetInitialBranch();
+
+        string initialBranch = this.GetInitialBranch();
 
         return head.ReferenceType == GitReferenceType.Symbolic
                && head.SymbolicTarget == initialBranch
@@ -601,7 +658,7 @@ public sealed partial class GitRepository : IDisposable
         if (this.Config.TryGetEntry("init.defaultbranch", out var entry) && !string.IsNullOrEmpty(entry.Value))
         {
             branch = Constants.RefsHeadsDir + entry.Value;
-            
+
             if (!GitReference.IsReferenceNameValid(branch))
             {
                 throw new GitConfigException("The value of init.defaultbranch is not a valid branch name!");
@@ -620,9 +677,9 @@ public sealed partial class GitRepository : IDisposable
     {
         throw new NotImplementedException();
     }
-    
+
     public BranchCollection Branches => new(this);
-    
+
     [PublicAPI]
     public readonly struct BranchCollection(GitRepository parentRepository)
     {
@@ -647,14 +704,26 @@ public sealed partial class GitRepository : IDisposable
         {
             return parentRepository.BranchLookup(branchName, type);
         }
-        
-        public string? GetUpstreamName(string referenceName) => parentRepository.BranchUpstreamName(referenceName);
-        
-        public string? GetRemoteName(string referenceName) => parentRepository.BranchRemoteName(referenceName);
-        
-        public string? GetUpstreamRemote(string referenceName) => parentRepository.BranchUpstreamRemote(referenceName);
 
-        public string? GetUpstreamMerge(string referenceName) => parentRepository.BranchUpstreamMerge(referenceName);
+        public string? GetUpstreamName(string referenceName)
+        {
+            return parentRepository.BranchUpstreamName(referenceName);
+        }
+
+        public string? GetRemoteName(string referenceName)
+        {
+            return parentRepository.BranchRemoteName(referenceName);
+        }
+
+        public string? GetUpstreamRemote(string referenceName)
+        {
+            return parentRepository.BranchUpstreamRemote(referenceName);
+        }
+
+        public string? GetUpstreamMerge(string referenceName)
+        {
+            return parentRepository.BranchUpstreamMerge(referenceName);
+        }
     }
 
     public ObjectCollection Objects => new(this);
@@ -672,21 +741,45 @@ public sealed partial class GitRepository : IDisposable
             return parentRepository.ObjectLookupPrefix(in id, prefixLength, type);
         }
 
-        public GitBlob LookupBlob(in GitObjectID id) => (GitBlob)parentRepository.ObjectLookup(in id, GitObjectType.Blob);
-        
-        public GitCommit LookupCommit(in GitObjectID id) => (GitCommit)parentRepository.ObjectLookup(in id, GitObjectType.Commit);
+        public GitBlob LookupBlob(in GitObjectID id)
+        {
+            return (GitBlob)parentRepository.ObjectLookup(in id, GitObjectType.Blob);
+        }
 
-        public GitTag LookupTag(in GitObjectID id) => (GitTag)parentRepository.ObjectLookup(in id, GitObjectType.Tag);
+        public GitCommit LookupCommit(in GitObjectID id)
+        {
+            return (GitCommit)parentRepository.ObjectLookup(in id, GitObjectType.Commit);
+        }
 
-        public GitTree LookupTree(in GitObjectID id) => (GitTree)parentRepository.ObjectLookup(in id, GitObjectType.Tree);
+        public GitTag LookupTag(in GitObjectID id)
+        {
+            return (GitTag)parentRepository.ObjectLookup(in id, GitObjectType.Tag);
+        }
 
-        public GitBlob LookupBlobPrefix(in GitObjectID id, ushort prefixLength) => (GitBlob)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Blob);
-        
-        public GitCommit LookupCommitPrefix(in GitObjectID id, ushort prefixLength) => (GitCommit)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Commit);
+        public GitTree LookupTree(in GitObjectID id)
+        {
+            return (GitTree)parentRepository.ObjectLookup(in id, GitObjectType.Tree);
+        }
 
-        public GitTag LookupTagPrefix(in GitObjectID id, ushort prefixLength) => (GitTag)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Tag);
+        public GitBlob LookupBlobPrefix(in GitObjectID id, ushort prefixLength)
+        {
+            return (GitBlob)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Blob);
+        }
 
-        public GitTree LookupTreePrefix(in GitObjectID id, ushort prefixLength) => (GitTree)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Tree);
+        public GitCommit LookupCommitPrefix(in GitObjectID id, ushort prefixLength)
+        {
+            return (GitCommit)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Commit);
+        }
+
+        public GitTag LookupTagPrefix(in GitObjectID id, ushort prefixLength)
+        {
+            return (GitTag)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Tag);
+        }
+
+        public GitTree LookupTreePrefix(in GitObjectID id, ushort prefixLength)
+        {
+            return (GitTree)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Tree);
+        }
     }
 
     public ReferenceCollection References => new(this);
@@ -713,7 +806,7 @@ public sealed partial class GitRepository : IDisposable
         {
             return parentRepository.ReferenceCreate(referenceName, in id, force, logMessage);
         }
-        
+
         public GitReference Create(
             string referenceName,
             string symbolicTarget,
@@ -740,7 +833,12 @@ public sealed partial class GitRepository : IDisposable
             string oldTarget,
             string? logMessage = null)
         {
-            return parentRepository.ReferenceCreateMatching(referenceName, symbolicTarget, force, oldTarget, logMessage);
+            return parentRepository.ReferenceCreateMatching(
+                referenceName,
+                symbolicTarget,
+                force,
+                oldTarget,
+                logMessage);
         }
 
         /// <summary>
@@ -774,12 +872,20 @@ public sealed partial class GitRepository : IDisposable
             return parentRepository.ReferenceExists(referenceName);
         }
 
-        internal void UpdateTerminal(string referenceName, in GitObjectID oid, GitSignature? signature, string logMessage)
+        internal void UpdateTerminal(
+            string referenceName,
+            in GitObjectID oid,
+            GitSignature? signature,
+            string logMessage)
         {
             parentRepository.ReferenceUpdateTerminal(referenceName, oid, signature, logMessage);
         }
 
-        internal void UpdateForCommit(GitReference? reference, string referenceName, in GitObjectID id, string? operation)
+        internal void UpdateForCommit(
+            GitReference? reference,
+            string referenceName,
+            in GitObjectID id,
+            string? operation)
         {
             parentRepository.ReferenceUpdateForCommit(reference, referenceName, in id, operation);
         }
@@ -806,14 +912,14 @@ public sealed partial class GitRepository : IDisposable
 
         IEnumerator IEnumerable.GetEnumerator()
         {
-            return GetEnumerator();
+            return this.GetEnumerator();
         }
 
         public IEnumerable<GitReference> EnumerateReferences()
         {
             return parentRepository.ReferencesEnumerate(null);
         }
-        
+
         public IEnumerable<GitReference> EnumerateReferences(string? glob)
         {
             return parentRepository.ReferencesEnumerate(glob);
@@ -839,7 +945,7 @@ public sealed partial class GitRepository : IDisposable
             parentRepository.ReferenceEnsureLog(referenceName);
         }
     }
-    
+
     public SubmoduleCollection Submodules => new(this);
 
     public readonly struct SubmoduleCollection(GitRepository parentRepository) : IEnumerable<GitSubmodule>
@@ -849,17 +955,26 @@ public sealed partial class GitRepository : IDisposable
             throw new NotImplementedException();
         }
 
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator()
+        {
+            return this.GetEnumerator();
+        }
     }
 
     public WorktreeCollection Worktrees => new(this);
-    
+
     [PublicAPI]
     public readonly struct WorktreeCollection(GitRepository parentRepository)
     {
-        public IEnumerable<string> EnumerateNames() => parentRepository.WorktreeEnumerateNames();
+        public IEnumerable<string> EnumerateNames()
+        {
+            return parentRepository.WorktreeEnumerateNames();
+        }
 
-        public GitWorktree? Lookup(string name) => parentRepository.WorktreeLookup(name);
+        public GitWorktree? Lookup(string name)
+        {
+            return parentRepository.WorktreeLookup(name);
+        }
 
         public GitWorktree Add(string name, string path, in GitWorktreeAddOptions options)
         {

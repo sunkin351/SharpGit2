@@ -1,8 +1,9 @@
 ﻿using System.Buffers;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Security.Cryptography;
+
 using JetBrains.Annotations;
+
 using SharpGit2.Managed.Cache;
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Tree;
@@ -16,30 +17,37 @@ public enum GitObjectType : short
     /// Object can be any of the following
     /// </summary>
     Any = -2,
+
     /// <summary>
     /// Object is invalid
     /// </summary>
     Invalid = -1,
+
     /// <summary>
     /// A commit object
     /// </summary>
     Commit = 1,
+
     /// <summary>
     /// A tree (directory listing) object
     /// </summary>
     Tree = 2,
+
     /// <summary>
     /// A file revision object.
     /// </summary>
     Blob = 3,
+
     /// <summary>
     /// An annotated tag object
     /// </summary>
     Tag = 4,
+
     /// <summary>
     /// A delta, base is given by an offset
     /// </summary>
     Offset_Delta = 6,
+
     /// <summary>
     /// A delta, base is given by object id
     /// </summary>
@@ -61,7 +69,7 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
 
     public GitRepository Repository { get; }
 
-    public ref readonly GitObjectID ObjectID { get => ref Oid; }
+    public ref readonly GitObjectID ObjectID => ref this.Oid;
 
     GitObjectType ICacheableObject.ObjectType => this.ObjectType;
 
@@ -71,8 +79,8 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
 
     internal GitObject(in GitObjectID oid, GitRepository repository)
     {
-        Oid = oid;
-        Repository = repository;
+        this.Oid = oid;
+        this.Repository = repository;
     }
 
     public override bool Equals(object? obj)
@@ -83,7 +91,7 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
 
     public override int GetHashCode()
     {
-        return Oid.GetHashCode();
+        return this.Oid.GetHashCode();
     }
 
     public bool Equals(GitObject? other)
@@ -116,7 +124,7 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
         peeledObject = null;
         return false;
     }
-    
+
     public GitObject Peel(GitObjectType targetType = GitObjectType.Any)
     {
         if (this.TryPeel(targetType, out var peeledObject))
@@ -153,7 +161,7 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
         int length = repository.AbbreviationLength();
 
         Debug.Assert(unchecked((uint)length <= (uint)GitObjectID.MaxHexSize));
-        
+
         if (length < GitObjectID.MaxHexSize)
         {
             var database = repository.ObjectDatabase;
@@ -161,9 +169,11 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
             for (; length < GitObjectID.MaxHexSize; ++length)
             {
 #if DEBUG
-                GitOdbPrefixResult result = database.ExistsPrefix(in this.Oid, unchecked((ushort)length), out var foundId);
-                
-                Debug.Assert(result != GitOdbPrefixResult.Found || GitObjectID.Equals(in this.Oid, in foundId), "Found ID Does not match ID input");
+                var result = database.ExistsPrefix(in this.Oid, unchecked((ushort)length), out var foundId);
+
+                Debug.Assert(
+                    result != GitOdbPrefixResult.Found || GitObjectID.Equals(in this.Oid, in foundId),
+                    "Found ID Does not match ID input");
 #else
                 GitOdbPrefixResult result = database.ExistsPrefix(in this.Oid, unchecked((ushort)length));
 #endif
@@ -174,10 +184,10 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
                     case GitOdbPrefixResult.NotFound:
                         throw new Git2Exception("Existing object was found to not be in the object database!");
                 }
-                
+
                 break;
             }
-            
+
             // Don't allocate more heap memory than necessary, initial buffer on the stack
             Span<char> buffer = stackalloc char[GitObjectID.MaxHexSize];
 
@@ -189,14 +199,18 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
 
         return this.Oid.ToString();
     }
-    
+
     protected abstract bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject);
 
     internal abstract void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType);
-    
+
     internal abstract void Parse(GitOdbObject obj, GitObjectIDType oidType);
 
-    internal static GitObject FromRaw(ReadOnlySpan<byte> data, GitObjectType objectType, GitObjectIDType oidType, GitRepository repository)
+    internal static GitObject FromRaw(
+        ReadOnlySpan<byte> data,
+        GitObjectType objectType,
+        GitObjectIDType oidType,
+        GitRepository repository)
     {
         if (objectType is not GitObjectType.Commit
             and not GitObjectType.Tree
@@ -205,17 +219,17 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
         {
             throw new ArgumentOutOfRangeException(nameof(objectType));
         }
-        
+
         ArgumentNullException.ThrowIfNull(repository);
 
-        GitObjectID objectId = GitObjectDatabase.Hash(data, objectType, oidType);
-        
+        var objectId = GitObjectDatabase.Hash(data, objectType, oidType);
+
         GitObject obj = objectType switch
         {
             GitObjectType.Commit => new GitCommit(in objectId, repository),
             GitObjectType.Tree => new GitTree(in objectId, repository),
             GitObjectType.Blob => new GitBlob(in objectId, repository),
-            GitObjectType.Tag => new GitTag(in objectId, repository),
+            GitObjectType.Tag => new GitTag(in objectId, repository)
         };
 
         obj.Parse(data, oidType);
@@ -249,7 +263,7 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
             GitObjectType.Blob => new GitBlob(in odbObject.Oid, repository),
             GitObjectType.Tag => new GitTag(in odbObject.Oid, repository)
         };
-        
+
         obj.Parse(odbObject, repository.ObjectIdType);
 
         return obj;
@@ -290,11 +304,11 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
         if ((uint)(header.Length + hexSize + 1) > (uint)bufferTmp.Length
             || !bufferTmp.StartsWith(header)
             || bufferTmp[header.Length + hexSize] != (byte)'\n'
-            || !GitObjectID.TryParse(bufferTmp[header.Length..], out GitObjectID id, oidType))
+            || !GitObjectID.TryParse(bufferTmp[header.Length..], out var id, oidType))
         {
             throw new InvalidDataException();
         }
-        
+
         buffer = bufferTmp.Slice(header.Length + hexSize + 1);
         return id;
     }
@@ -310,12 +324,12 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
         var span = bufferWriter.GetSpan(size);
 
         header.CopyTo(span);
-        
+
         bool success = id.TryFormat(span[header.Length..], out int written);
         Debug.Assert(success && written == hexSize);
 
         span[header.Length + hexSize] = (byte)'\n';
-        
+
         bufferWriter.Advance(size);
     }
 

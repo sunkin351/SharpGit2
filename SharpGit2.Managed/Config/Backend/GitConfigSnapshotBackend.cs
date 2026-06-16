@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Collections.Immutable;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
@@ -9,7 +8,7 @@ internal class GitConfigSnapshotBackend
     : IGitConfigBackend
 {
     public bool IsReadOnly => true;
-    
+
     public GitConfig Config { get; set; } = null!;
 
     private IGitConfigBackend Source;
@@ -18,42 +17,48 @@ internal class GitConfigSnapshotBackend
     private ValueList<GitConfigEntry> _entries = new();
 
     private volatile bool _disposed = false;
-    
+
     public GitConfigSnapshotBackend(IGitConfigBackend source)
     {
-        Source = source ?? throw new ArgumentNullException(nameof(source));
+        this.Source = source ?? throw new ArgumentNullException(nameof(source));
     }
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, true))
-            return;
-        
-        lock (_lock)
+        if (Interlocked.Exchange(ref this._disposed, true))
         {
-            _nameLookup.Clear();
-            _entries.Clear();
+            return;
+        }
+
+        lock (this._lock)
+        {
+            this._nameLookup.Clear();
+            this._entries.Clear();
         }
     }
 
     public IEnumerator<GitConfigEntry> GetEnumerator()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
-        lock (_lock)
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
+        lock (this._lock)
         {
             // For now, make a copy of the data
-            return (_entries.Count == 0 ? Enumerable.Empty<GitConfigEntry>() : _entries.GetSpan().ToArray()).GetEnumerator();
+            return (this._entries.Count == 0 ? Enumerable.Empty<GitConfigEntry>() : this._entries.GetSpan().ToArray())
+                .GetEnumerator();
         }
     }
 
-    IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator()
+    {
+        return this.GetEnumerator();
+    }
 
     public void Open(GitConfigLevel level, GitRepository? repo)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
-        lock (_lock)
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
+        lock (this._lock)
         {
             foreach (var entry in this.Source)
             {
@@ -62,20 +67,20 @@ internal class GitConfigSnapshotBackend
                 value.Entry = entry;
                 value.Multivar = exists;
 
-                _entries.Add(entry);
+                this._entries.Add(entry);
             }
-            
-            _entries.Capacity = _entries.Count;
+
+            this._entries.Capacity = this._entries.Count;
         }
     }
 
     public GitConfigEntry? Get(string key)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        
-        lock (_lock)
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
+        lock (this._lock)
         {
-            _nameLookup.TryGetValue(key, out var value);
+            this._nameLookup.TryGetValue(key, out var value);
 
             return value.Entry; // Null if not found
         }

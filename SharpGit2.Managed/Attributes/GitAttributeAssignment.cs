@@ -8,14 +8,18 @@ internal class GitAttributeAssignment : IComparable<GitAttributeAssignment>
 
     public int CompareTo(GitAttributeAssignment? other)
     {
-        var hash = this.NameHash;
-        var otherHash = other!.NameHash;
+        uint hash = this.NameHash;
+        uint otherHash = other!.NameHash;
 
         if (hash < otherHash)
+        {
             return -1;
+        }
 
         if (hash > otherHash)
+        {
             return 1;
+        }
 
         return string.Compare(this.Name, other.Name);
     }

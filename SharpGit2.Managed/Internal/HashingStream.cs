@@ -2,15 +2,19 @@
 
 namespace SharpGit2.Managed.Internal;
 
+/// <summary>
+/// A stream that automatically hashes the data as it's being streamed in.
+/// This type doubles as a stream that won't dispose the wrapped stream if <see cref="_hash"/> is null. 
+/// </summary>
 internal sealed class HashingStream : Stream
 {
     private readonly Stream _stream;
-    private readonly IncrementalHash _hash;
+    private readonly IncrementalHash? _hash;
 
-    public HashingStream(Stream stream, IncrementalHash hashctx)
+    public HashingStream(Stream stream, IncrementalHash? hashctx)
     {
-        _stream = stream;
-        _hash = hashctx;
+        this._stream = stream;
+        this._hash = hashctx;
     }
 
     public override bool CanRead => false;
@@ -29,7 +33,7 @@ internal sealed class HashingStream : Stream
 
     public override void Flush()
     {
-        _stream.Flush();
+        this._stream.Flush();
     }
 
     public override int Read(byte[] buffer, int offset, int count)
@@ -49,23 +53,26 @@ internal sealed class HashingStream : Stream
 
     public override void Write(byte[] buffer, int offset, int count)
     {
-        this.Write(buffer.AsSpan(offset, count));
+        this._stream.Write(buffer, offset, count);
+        this._hash?.AppendData(buffer.AsSpan(offset, count));
     }
 
     public override void Write(ReadOnlySpan<byte> buffer)
     {
-        _stream.Write(buffer);
-        _hash.AppendData(buffer);
+        this._stream.Write(buffer);
+        this._hash?.AppendData(buffer);
     }
 
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
+        {
             return Task.FromCanceled(cancellationToken);
+        }
 
-        var task = _stream.WriteAsync(buffer, offset, count, cancellationToken);
+        var task = this._stream.WriteAsync(buffer, offset, count, cancellationToken);
 
-        _hash.AppendData(buffer, offset, count);
+        this._hash?.AppendData(buffer, offset, count);
 
         return task;
     }
@@ -73,12 +80,22 @@ internal sealed class HashingStream : Stream
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
+        {
             return ValueTask.FromCanceled(cancellationToken);
+        }
 
-        var task = _stream.WriteAsync(buffer, cancellationToken);
+        var task = this._stream.WriteAsync(buffer, cancellationToken);
 
-        _hash.AppendData(buffer.Span);
+        this._hash?.AppendData(buffer.Span);
 
         return task;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && this._stream is not FileStream)
+        {
+            this._stream.Dispose();
+        }
     }
 }

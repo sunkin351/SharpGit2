@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+
 using SharpGit2.Managed.Config.Backend;
 
 namespace SharpGit2.Managed.Config;
@@ -15,7 +16,10 @@ public partial class GitConfig
         return new GitConfigMemoryBackend(config, backendType, originPath);
     }
 
-    public static IGitConfigBackend GetBackendFromValues(IEnumerable<KeyValuePair<string, string>> values, string? backendType, string? originPath)
+    public static IGitConfigBackend GetBackendFromValues(
+        IEnumerable<KeyValuePair<string, string>> values,
+        string? backendType,
+        string? originPath)
     {
         return new GitConfigMemoryBackend(values, backendType, originPath);
     }
@@ -39,11 +43,13 @@ public partial class GitConfig
         if (level == GitConfigLevel.HighestLevel)
         {
             if (readers.Count > 0)
-                found = _backendArray[readers[0]].Backend;
+            {
+                found = this._backendArray[readers[0]].Backend;
+            }
         }
         else
         {
-            ref var entry = ref _backendArray[GetConfigLevelIndex(level)];
+            ref var entry = ref this._backendArray[GetConfigLevelIndex(level)];
 
             if (entry.EntryInUse)
             {
@@ -51,9 +57,11 @@ public partial class GitConfig
                 found = entry.Backend;
             }
         }
-        
+
         if (throwIfNotFound && found == null)
+        {
             throw new Git2Exception($"No configuration exists for the given level '{level}'");
+        }
 
         return found;
     }
@@ -64,11 +72,11 @@ public partial class GitConfig
         ValidateConfigLevel(level, true);
 #endif
 
-        var backends = _backendArray;
+        var backends = this._backendArray;
         int entryIndex = GetConfigLevelIndex(level);
 
         ref var entry = ref backends[entryIndex];
-        
+
         if (entry.EntryInUse)
         {
             Debug.Assert(entry.Backend != null);
@@ -93,13 +101,17 @@ public partial class GitConfig
     private void AddInstance(IGitConfigBackend instance, GitConfigLevel level, bool force)
     {
         if (force)
-            TryRemoveExistingBackend(level);
+        {
+            this.TryRemoveExistingBackend(level);
+        }
 
         int backendEntryIndex = GetConfigLevelIndex(level);
-        ref var entry = ref _backendArray[backendEntryIndex];
+        ref var entry = ref this._backendArray[backendEntryIndex];
 
         if (entry.EntryInUse)
+        {
             throw new InvalidOperationException($"Configuration at level '{level}' already exists!");
+        }
 
         entry = new BackendEntry(instance, level, (int)level); // automatically sets the `EntryInUse` field to true
         Debug.Assert(entry.EntryInUse == true);
@@ -107,18 +119,18 @@ public partial class GitConfig
         var readers = this._readers;
         var writers = this._writers;
 
-        int idx = readers.BinarySearch(backendEntryIndex, _readerCompare);
+        int idx = readers.BinarySearch(backendEntryIndex, this._readerCompare);
         Debug.Assert(idx < 0);
 
         readers.Insert(~idx, backendEntryIndex);
 
-        idx = writers.BinarySearch(backendEntryIndex, _writerCompare);
+        idx = writers.BinarySearch(backendEntryIndex, this._writerCompare);
 
         if (idx >= 0)
         {
             for (int i = idx + 1; i < writers.Count; ++i)
             {
-                if (_backendArray[writers[i]].WriteOrder != entry.WriteOrder)
+                if (this._backendArray[writers[i]].WriteOrder != entry.WriteOrder)
                 {
                     break;
                 }
@@ -134,14 +146,16 @@ public partial class GitConfig
 
     private IGitConfigBackend? GetWriter()
     {
-        foreach (var index in this._writers)
+        foreach (int index in this._writers)
         {
-            ref var entry = ref _backendArray[index];
+            ref var entry = ref this._backendArray[index];
 
             Debug.Assert(entry.EntryInUse);
 
             if (entry.Backend.IsReadOnly || entry.WriteOrder < 0)
+            {
                 continue;
+            }
 
             return entry.Backend;
         }

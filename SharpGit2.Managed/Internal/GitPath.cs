@@ -11,11 +11,12 @@ using System.Text;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 
-using Mono.Unix.Native;
-
 using SharpGit2.Managed.Config;
 
 using TerraFX.Interop.Windows;
+
+using StatMode = Mono.Unix.Native.FilePermissions;
+using UnixSyscall = Mono.Unix.Native.Syscall;
 
 namespace SharpGit2.Managed.Internal;
 
@@ -93,43 +94,69 @@ internal static class GitPath
 
     internal interface IPathValidator
     {
-        bool ValidateCharacter(char c) => true;
+        bool ValidateCharacter(char c)
+        {
+            return true;
+        }
 
-        bool ValidateComponent(ReadOnlySpan<char> component) => true;
+        bool ValidateComponent(ReadOnlySpan<char> component)
+        {
+            return true;
+        }
 
-        bool ValidateLength(ReadOnlySpan<char> path, int unicodeCharacters) => true;
+        bool ValidateLength(ReadOnlySpan<char> path, int unicodeCharacters)
+        {
+            return true;
+        }
     }
 
-    internal static bool ValidateFileSystemPath<TValidator>(ReadOnlySpan<char> path, ValidationFlags flags, TValidator validator)
-        where TValidator: IPathValidator
+    internal static bool ValidateFileSystemPath<TValidator>(
+        ReadOnlySpan<char> path,
+        ValidationFlags flags,
+        TValidator validator)
+        where TValidator : IPathValidator
     {
         if (flags == 0)
+        {
             return true;
+        }
 
         if (Path.IsPathRooted(path)) // allow validating fully qualified windows paths
+        {
             path = path.Slice(Path.GetPathRoot(path).Length);
+        }
 
         int start = 0;
         for (int i = 0; i < path.Length; ++i)
         {
-            var c = path[i];
+            char c = path[i];
 
             if (!ValidateCharacter(c, flags))
+            {
                 return false;
+            }
 
             if (!validator.ValidateCharacter(c))
+            {
                 return false;
+            }
 
             if (c != '/')
+            {
                 continue;
+            }
 
             var component = path[start..i];
 
             if (!ValidateComponent(component, flags))
+            {
                 return false;
+            }
 
             if (!validator.ValidateComponent(component))
+            {
                 return false;
+            }
 
             start = i + 1;
         }
@@ -137,10 +164,14 @@ internal static class GitPath
         if ((uint)start < (uint)path.Length)
         {
             if (!ValidateComponent(path.Slice(start), flags))
+            {
                 return false;
+            }
 
             if (!validator.ValidateComponent(path.Slice(start)))
+            {
                 return false;
+            }
         }
 
         if (OperatingSystem.IsWindows() && (flags & ValidationFlags.RejectLongPaths) != 0)
@@ -148,7 +179,9 @@ internal static class GitPath
             int codeUnits = GetUnicodeCharacterLength(path);
 
             if (codeUnits > Win32MaxPath || !validator.ValidateLength(path, codeUnits))
+            {
                 return false;
+            }
         }
 
         return true;
@@ -156,18 +189,26 @@ internal static class GitPath
         static bool ValidateCharacter(char c, ValidationFlags flags)
         {
             if (c == '\0') // In C#, the null character is a valid character in strings, but not paths
+            {
                 return false;
+            }
 
             if ((flags & ValidationFlags.RejectBackSlash) != 0 && c == '\\')
+            {
                 return false;
+            }
 
             if ((flags & ValidationFlags.RejectSlash) != 0 && c == '/')
+            {
                 return false;
+            }
 
             if ((flags & ValidationFlags.RejectNTChars) != 0)
             {
                 if ((uint)c < 32 || c is '<' or '>' or ':' or '"' or '|' or '?' or '*')
+                {
                     return false;
+                }
             }
 
             return true;
@@ -176,19 +217,29 @@ internal static class GitPath
         static bool ValidateComponent(ReadOnlySpan<char> component, ValidationFlags flags)
         {
             if (component.Length == 0)
+            {
                 return (flags & ValidationFlags.RejectEmptyComponent) == 0;
+            }
 
             if ((flags & ValidationFlags.RejectTraversal) != 0 && component is "." or "..")
+            {
                 return false;
+            }
 
             if ((flags & ValidationFlags.RejectTrailingDot) != 0 && component.EndsWith('.'))
+            {
                 return false;
+            }
 
             if ((flags & ValidationFlags.RejectTrailingSpace) != 0 && component.EndsWith(' '))
+            {
                 return false;
+            }
 
             if ((flags & ValidationFlags.RejectTrailingColon) != 0 && component.EndsWith(':'))
+            {
                 return false;
+            }
 
             if ((flags & ValidationFlags.RejectDOSPaths) != 0)
             {
@@ -198,7 +249,9 @@ internal static class GitPath
                     || !ValidateDosPath(component, "NUL", false)
                     || !ValidateDosPath(component, "COM", true)
                     || !ValidateDosPath(component, "LPT", true))
+                {
                     return false;
+                }
             }
 
             return true;
@@ -210,25 +263,37 @@ internal static class GitPath
                 int last = trailingNum ? 4 : 3;
 
                 if (component.Length < last || !component[..3].Equals(dospath, StringComparison.OrdinalIgnoreCase))
+                {
                     return true;
+                }
 
                 if (trailingNum && !char.IsBetween(component[3], '0', '9'))
+                {
                     return true;
+                }
 
                 return (uint)last < (uint)component.Length && component[last] is not '.' and not ':';
             }
         }
     }
 
-    public static bool PathStringIsValid(GitRepository? repo, ReadOnlySpan<char> path, FilePermissions filemode, ValidationFlags flags)
+    public static bool PathStringIsValid(
+        GitRepository? repo,
+        ReadOnlySpan<char> path,
+        StatMode filemode,
+        ValidationFlags flags)
     {
         // Upgrade the ".git" checks based on platform
         if ((flags & ValidationFlags.RejectDotGit) != 0)
+        {
             flags = DotGitFlags(repo, flags);
+        }
 
         // Update the length checks based on platform
         if ((flags & ValidationFlags.RejectLongPaths) != 0)
+        {
             flags = LengthFlags(repo, flags);
+        }
 
         return ValidateFileSystemPath(path, flags, new RepoPathValidator(repo, filemode, flags));
     }
@@ -250,9 +315,11 @@ internal static class GitPath
     public static bool PathIsGitFile(ReadOnlySpan<char> path, GitFile gitFile, FileSystem fs)
     {
         if (!Enum.IsDefined(gitFile))
+        {
             throw new ArgumentOutOfRangeException(nameof(gitFile), "Invalid gitfile for path validation");
+        }
 
-        var (file, hash) = GitFiles[(int)gitFile];
+        (string file, string hash) = GitFiles[(int)gitFile];
 
         switch (fs)
         {
@@ -268,9 +335,14 @@ internal static class GitPath
         }
     }
 
-    private static bool ValidateDotGitNTFSGeneric(ReadOnlySpan<char> name, ReadOnlySpan<char> dotgitName, ReadOnlySpan<char> shortname_prefix)
+    private static bool ValidateDotGitNTFSGeneric(
+        ReadOnlySpan<char> name,
+        ReadOnlySpan<char> dotgitName,
+        ReadOnlySpan<char> shortname_prefix)
     {
-        if (name.StartsWith('.') && name.Length >= dotgitName.Length && !name.Slice(1).StartsWith(dotgitName, StringComparison.OrdinalIgnoreCase))
+        if (name.StartsWith('.')
+            && name.Length >= dotgitName.Length
+            && !name.Slice(1).StartsWith(dotgitName, StringComparison.OrdinalIgnoreCase))
         {
             return !NTFSEndOfFilename(name.Slice(dotgitName.Length));
         }
@@ -287,17 +359,23 @@ internal static class GitPath
         for (; i < 8; ++i)
         {
             if ((uint)i >= (uint)name.Length)
+            {
                 return true;
+            }
 
             if (saw_tilde)
             {
                 if (!char.IsBetween(name[i], '0', '9'))
+                {
                     return true;
+                }
             }
             else if (name[i] == '~')
             {
                 if ((uint)i + 1 >= (uint)name.Length || !char.IsBetween(name[i + 1], '0', '9'))
+                {
                     return true;
+                }
 
                 saw_tilde = true;
             }
@@ -315,10 +393,14 @@ internal static class GitPath
             for (; ; ++c)
             {
                 if ((uint)c >= (uint)path.Length || path[c] == ':')
+                {
                     return true;
+                }
 
                 if (path[c] is not ' ' and not '.')
+                {
                     return false;
+                }
             }
         }
     }
@@ -337,7 +419,9 @@ internal static class GitPath
             var rune = NextHFSCharacter(ref name);
 
             if (rune != (Rune)needle[i])
+            {
                 return true;
+            }
         }
 
         if (NextHFSCharacter(ref name) == null)
@@ -354,7 +438,7 @@ internal static class GitPath
             {
                 var result = Rune.DecodeFromUtf16(span, out var rune, out int consumed);
 
-                if (result != System.Buffers.OperationStatus.Done)
+                if (result != OperationStatus.Done)
                 {
                     return null;
                 }
@@ -395,7 +479,7 @@ internal static class GitPath
     {
         int start = 0;
 
-        foreach (var r in repo?.GetReservedNames(true) ?? GitRepository.ReservedNamesWin32)
+        foreach (string r in repo?.GetReservedNames(true) ?? GitRepository.ReservedNamesWin32)
         {
             if (path.StartsWith(r, StringComparison.OrdinalIgnoreCase))
             {
@@ -405,14 +489,18 @@ internal static class GitPath
         }
 
         if (start == 0)
+        {
             return true;
+        }
 
         if ((uint)start < (uint)path.Length && path[start] is not ':' and not '\\')
         {
             for (int i = start; i < path.Length; i++)
             {
                 if (path[i] is not ' ' and not '.')
+                {
                     return true;
+                }
             }
         }
 
@@ -429,7 +517,9 @@ internal static class GitPath
         if (repo is not null)
         {
             if (!protectHFS)
+            {
                 protectHFS = repo.ConfigMapLookup(GitConfigMapItem.ProtectHFS) != 0;
+            }
 
             protectNTFS = repo.ConfigMapLookup(GitConfigMapItem.ProtectNTFS) != 0;
         }
@@ -454,10 +544,14 @@ internal static class GitPath
             bool allow = false;
 
             if (repo is not null && !repo.TryConfigMapLookup(GitConfigMapItem.LongPaths, out allow))
+            {
                 allow = false;
+            }
 
             if (allow)
+            {
                 flags &= ~ValidationFlags.RejectLongPaths;
+            }
         }
         else
         {
@@ -485,13 +579,19 @@ internal static class GitPath
     public static string PosixJoin(string? path1, string? path2)
     {
         if (!OperatingSystem.IsWindows())
+        {
             return Path.Join(path1, path2);
-        
+        }
+
         if (string.IsNullOrEmpty(path1))
+        {
             return path2 ?? "";
+        }
 
         if (string.IsNullOrEmpty(path2))
+        {
             return path1;
+        }
 
         return PosixJoin(path1.AsSpan(), path2.AsSpan());
     }
@@ -499,18 +599,26 @@ internal static class GitPath
     public static string PosixJoin(ReadOnlySpan<char> path1, ReadOnlySpan<char> path2)
     {
         if (path1.IsEmpty)
+        {
             return path2.IsEmpty ? "" : path2.ToString();
+        }
 
         if (path2.IsEmpty)
+        {
             return path1.ToString();
+        }
 
         if (OperatingSystem.IsWindows())
         {
             if (IsDirectorySeparator(path1[^1]))
+            {
                 path1 = path1[..^1];
+            }
 
             if (IsDirectorySeparator(path2[0]))
+            {
                 path2 = path2[1..];
+            }
 
             return string.Concat(path1, "/", path2);
         }
@@ -540,17 +648,19 @@ internal static class GitPath
         }
 
         var iter = path.AsSpan();
-        var scan = iter.Length;
+        int scan = iter.Length;
 
-        var dsc = Path.DirectorySeparatorChar;
-        var adsc = Path.AltDirectorySeparatorChar;
+        char dsc = Path.DirectorySeparatorChar;
+        char adsc = Path.AltDirectorySeparatorChar;
 
         while (scan >= stop)
         {
             callback(iter);
 
             if (iter.EndsWith(dsc) || (dsc != adsc && iter.EndsWith(adsc)))
+            {
                 iter = iter[..^1];
+            }
 
             if (dsc == adsc)
             {
@@ -588,39 +698,41 @@ internal static class GitPath
 
         public WalkUpEnumerator(ReadOnlySpan<char> path, ReadOnlySpan<char> ceiling)
         {
-            _span = path;
-            _state = 0;
+            this._span = path;
+            this._state = 0;
 
             if (!ceiling.IsEmpty)
             {
                 if (path.StartsWith(ceiling, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 {
-                    _stop = ceiling.Length;
+                    this._stop = ceiling.Length;
                 }
                 else
                 {
-                    _stop = path.Length;
+                    this._stop = path.Length;
                 }
             }
             else
             {
-                _stop = 0;
+                this._stop = 0;
             }
         }
 
         public bool MoveNext()
         {
-            if (_state < 0)
-                return false;
-
-            if (_state == 0)
+            if (this._state < 0)
             {
-                _state = _span.IsEmpty ? -1 : 1; // Return original path once
+                return false;
+            }
+
+            if (this._state == 0)
+            {
+                this._state = this._span.IsEmpty ? -1 : 1; // Return original path once
                 return true;
             }
 
             // This assumes that a path only uses one directory separator to separate directories.
-            var span = Path.TrimEndingDirectorySeparator(_span);
+            var span = Path.TrimEndingDirectorySeparator(this._span);
 
             int idx;
             idx = Path.DirectorySeparatorChar == Path.AltDirectorySeparatorChar
@@ -629,30 +741,30 @@ internal static class GitPath
 
             if (idx >= 0)
             {
-                if (idx + 1 < _stop)
+                if (idx + 1 < this._stop)
                 {
-                    _state = -1;
+                    this._state = -1;
                     return false;
                 }
 
-                _span = span = span.Slice(0, idx + 1);
+                this._span = span = span.Slice(0, idx + 1);
 
                 if (Path.GetPathRoot(span) == span)
                 {
-                    _state = -1;
+                    this._state = -1;
                 }
 
                 return true;
             }
             else
             {
-                _state = -1;
+                this._state = -1;
 
-                return _stop == 0 && !Path.IsPathRooted(span);
+                return this._stop == 0 && !Path.IsPathRooted(span);
             }
         }
 
-        public readonly ReadOnlySpan<char> Current => _span;
+        public readonly ReadOnlySpan<char> Current => this._span;
 
         public WalkUpEnumerator GetEnumerator()
         {
@@ -660,7 +772,12 @@ internal static class GitPath
         }
     }
 
-    internal static int ComparePaths(ReadOnlySpan<char> path1, bool isDir1, ReadOnlySpan<char> path2, bool isDir2, bool ignoreCase = false)
+    internal static int ComparePaths(
+        ReadOnlySpan<char> path1,
+        bool isDir1,
+        ReadOnlySpan<char> path2,
+        bool isDir2,
+        bool ignoreCase = false)
     {
         Debug.Assert(!EndsWithDirectorySeparator(path1));
         Debug.Assert(!EndsWithDirectorySeparator(path2));
@@ -672,7 +789,7 @@ internal static class GitPath
             return path1.Length.CompareTo(path2.Length);
         }
 
-        
+
         int cmp;
         if (OperatingSystem.IsWindows())
         {
@@ -691,7 +808,9 @@ internal static class GitPath
         }
 
         if (cmp != 0)
+        {
             return cmp;
+        }
 
         char c1;
         if ((uint)minLen < (uint)path1.Length)
@@ -699,7 +818,9 @@ internal static class GitPath
             c1 = path1[minLen];
 
             if (OperatingSystem.IsWindows() && c1 == '\\')
+            {
                 c1 = '/';
+            }
         }
         else
         {
@@ -712,7 +833,9 @@ internal static class GitPath
             c2 = path2[minLen];
 
             if (OperatingSystem.IsWindows() && c2 == '\\')
+            {
                 c2 = '/';
+            }
         }
         else
         {
@@ -863,13 +986,19 @@ internal static class GitPath
                     ushort p2Val = Unsafe.Add(ref p2, i);
 
                     if (p1Val == comparand)
+                    {
                         p1Val = replacement;
+                    }
 
                     if (p2Val == comparand)
+                    {
                         p2Val = replacement;
+                    }
 
                     if (p1Val != p2Val)
+                    {
                         return p1Val < p2Val ? -1 : 1;
+                    }
                 }
             }
 
@@ -890,16 +1019,22 @@ internal static class GitPath
         else
         {
             if (path1.Length != path2.Length)
+            {
                 return false;
+            }
 
             if (path1.Length == 0)
+            {
                 return true;
+            }
 
             ref ushort p1 = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(path1));
             ref ushort p2 = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(path2));
 
             if (Unsafe.AreSame(ref p1, ref p2))
+            {
                 return true;
+            }
 
             // '\' and '/' need to be considered equal
             return _ImplWin32(ref p1, ref p2, path1.Length);
@@ -1030,13 +1165,19 @@ internal static class GitPath
                     ushort p2Val = Unsafe.Add(ref p2, i);
 
                     if (p1Val == comparand)
+                    {
                         p1Val = replacement;
+                    }
 
                     if (p2Val == comparand)
+                    {
                         p2Val = replacement;
+                    }
 
                     if (p1Val != p2Val)
+                    {
                         return false;
+                    }
                 }
             }
 
@@ -1053,7 +1194,7 @@ internal static class GitPath
     {
         if (OperatingSystem.IsWindows())
         {
-            var fullpath = Path.GetFullPath(path);
+            string fullpath = Path.GetFullPath(path);
 
             int maxLen = fullpath.StartsWith("//?/") || fullpath.StartsWith("\\\\?\\") ? 32_767 : Win32MaxPath;
 
@@ -1075,7 +1216,7 @@ internal static class GitPath
 
                 Debug.Assert(outputLen <= maxLen);
 
-                Span<char> outputPath = buffer.AsSpan(0, outputLen);
+                var outputPath = buffer.AsSpan(0, outputLen);
                 outputPath.Replace('\\', '/');
 
                 return outputPath.SequenceEqual(path) ? path : outputPath.ToString();
@@ -1109,14 +1250,18 @@ internal static class GitPath
                 }
 
                 if (ret == null)
+                {
                     return null;
+                }
 
                 var span = new ReadOnlySpan<byte>(buffer, MaxPath);
 
                 int nullTerminator = span.IndexOf((byte)0);
 
                 if (nullTerminator >= 0)
+                {
                     span = span[..nullTerminator];
+                }
 
                 string? retVal;
                 if (span.SequenceEqual(bytePath.AsSpan(0, actualLen)))
@@ -1235,7 +1380,8 @@ internal static class GitPath
                 }
 
                 BOOL is_admin = default;
-                if (admin_owned && (ownerType & PathOwnerType.UserIsAdministrator) != 0 && Windows.CheckTokenMembership(default, owner_sid, &is_admin) && is_admin)
+                if (admin_owned && (ownerType & PathOwnerType.UserIsAdministrator) != 0
+                                && Windows.CheckTokenMembership(default, owner_sid, &is_admin) && is_admin)
                 {
                     return true;
                 }
@@ -1251,7 +1397,9 @@ internal static class GitPath
             static unsafe void* FileOwnerSID(string path)
             {
                 if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1))
+                {
                     throw new GitOSException("Only Windows versions higher than NT 6.1 are supported!");
+                }
 
                 void* owner_sid = null, descriptor = null;
                 uint ret;
@@ -1260,7 +1408,15 @@ internal static class GitPath
                 {
                     fixed (char* p = path)
                     {
-                        ret = Windows.GetNamedSecurityInfoW(p, SE_OBJECT_TYPE.SE_FILE_OBJECT, Windows.OWNER_SECURITY_INFORMATION | Windows.DACL_SECURITY_INFORMATION, &owner_sid, null, null, null, &descriptor);
+                        ret = Windows.GetNamedSecurityInfoW(
+                            p,
+                            SE_OBJECT_TYPE.SE_FILE_OBJECT,
+                            Windows.OWNER_SECURITY_INFORMATION | Windows.DACL_SECURITY_INFORMATION,
+                            &owner_sid,
+                            null,
+                            null,
+                            null,
+                            &descriptor);
                     }
 
                     if (ret == ERROR.ERROR_FILE_NOT_FOUND || ret == ERROR.ERROR_PATH_NOT_FOUND)
@@ -1281,7 +1437,9 @@ internal static class GitPath
                 finally
                 {
                     if (descriptor != null)
+                    {
                         Windows.LocalFree((HLOCAL)descriptor);
+                    }
                 }
             }
 
@@ -1292,19 +1450,31 @@ internal static class GitPath
                 using var currentProcess = Process.GetCurrentProcess();
 
                 uint len = 0;
-                if (Windows.GetTokenInformation((HANDLE)currentProcess.Handle, TOKEN_INFORMATION_CLASS.TokenUser, null, 0, &len)
+                if (Windows.GetTokenInformation(
+                        (HANDLE)currentProcess.Handle,
+                        TOKEN_INFORMATION_CLASS.TokenUser,
+                        null,
+                        0,
+                        &len)
                     || Windows.GetLastError() != ERROR.ERROR_INSUFFICIENT_BUFFER)
                 {
                     throw new GitOSException("Could not lookup token metadata!");
                 }
 
-                TOKEN_USER* info = (TOKEN_USER*)NativeMemory.AllocZeroed(len);
+                var info = (TOKEN_USER*)NativeMemory.AllocZeroed(len);
                 if (info == null)
+                {
                     throw new OutOfMemoryException();
+                }
 
                 try
                 {
-                    if (!Windows.GetTokenInformation((HANDLE)currentProcess.Handle, TOKEN_INFORMATION_CLASS.TokenUser, info, len, &len))
+                    if (!Windows.GetTokenInformation(
+                            (HANDLE)currentProcess.Handle,
+                            TOKEN_INFORMATION_CLASS.TokenUser,
+                            info,
+                            len,
+                            &len))
                     {
                         throw new GitOSException("Could not lookup current user!");
                     }
@@ -1326,7 +1496,9 @@ internal static class GitPath
                 void* new_sid = NativeMemory.AllocZeroed(len);
 
                 if (new_sid == null)
+                {
                     throw new OutOfMemoryException();
+                }
 
                 if (!Windows.CopySid(len, new_sid, sid))
                 {
@@ -1341,11 +1513,8 @@ internal static class GitPath
 
         static bool _Posix(string path, PathOwnerType ownerType)
         {
-            uint euid = Syscall.geteuid();
-            if (Syscall.lstat(path, out var stat) != 0)
-            {
-                throw Syscall.GetLastError() == Errno.ENOENT ? new FileNotFoundException(null, path) : new GitOSException($"Could not stat '{path}'!");
-            }
+            uint euid = UnixSyscall.geteuid();
+            FileSystemHelpers.p_lstat(path, out var stat, true);
 
             if ((ownerType & PathOwnerType.CurrentUser) != 0 && stat.st_uid == euid)
             {
@@ -1359,7 +1528,8 @@ internal static class GitPath
 
             if ((ownerType & PathOwnerType.RunningSudo) != 0 && euid == 0)
             {
-                if (uint.TryParse(Environment.GetEnvironmentVariable("SUDO_UID"), out uint sudo_uid) && sudo_uid == stat.st_uid)
+                if (uint.TryParse(Environment.GetEnvironmentVariable("SUDO_UID"), out uint sudo_uid)
+                    && sudo_uid == stat.st_uid)
                 {
                     return true;
                 }
@@ -1367,7 +1537,6 @@ internal static class GitPath
 
             return false;
         }
-
     }
 
     public static ReadOnlySpan<char> TrimNamespace(ReadOnlySpan<char> path)
@@ -1379,23 +1548,28 @@ internal static class GitPath
                 path = path.Slice(4);
 
                 if (path.StartsWith(@"UNC\"))
+                {
                     path = path.Slice(4);
+                }
             }
         }
 
         return path;
     }
 
-    private record struct RepoPathValidator(GitRepository? Repo, FilePermissions FileMode, ValidationFlags Flags) : IPathValidator
+    private record struct RepoPathValidator(GitRepository? Repo, StatMode FileMode, ValidationFlags Flags)
+        : IPathValidator
     {
         public readonly bool ValidateComponent(ReadOnlySpan<char> component)
         {
             if ((this.Flags & ValidationFlags.RejectDotGitHFS) != 0)
             {
                 if (!ValidateDotGitHFSGeneric(component, "git"))
+                {
                     return false;
+                }
 
-                if ((this.FileMode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK
+                if (this.FileMode.IsSymbolicLink
                     && PathIsGitFile(component, GitFile.GitModules, FileSystem.HFS))
                 {
                     return false;
@@ -1404,10 +1578,12 @@ internal static class GitPath
 
             if ((this.Flags & ValidationFlags.RejectDotGitNTFS) != 0)
             {
-                if (!ValidateDotGitNTFS(Repo, component))
+                if (!ValidateDotGitNTFS(this.Repo, component))
+                {
                     return false;
+                }
 
-                if ((FileMode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK
+                if (this.FileMode.IsSymbolicLink
                     && PathIsGitFile(component, GitFile.GitModules, FileSystem.NTFS))
                 {
                     return false;
@@ -1420,9 +1596,11 @@ internal static class GitPath
                 if (component.StartsWith(".git", StringComparison.OrdinalIgnoreCase))
                 {
                     if (component.Length == 4)
+                    {
                         return false;
+                    }
 
-                    if ((this.FileMode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK
+                    if (this.FileMode.IsSymbolicLink
                         && component.Equals(".gitmodules", StringComparison.OrdinalIgnoreCase))
                     {
                         return false;
@@ -1438,48 +1616,65 @@ internal static class GitPath
     public enum PathOwnerType
     {
         None = 0,
+
         /// <summary>
         /// The file must belong to the current user.
         /// </summary>
         CurrentUser = 1 << 0,
+
         /// <summary>
         /// The file must belong to the system account.
         /// </summary>
         Administrator = 1 << 1,
+
         /// <summary>
         /// Ownership by a system account is allowed when the current user belongs to an administrator group.
         /// Windows only; a no-op elsewhere.
         /// </summary>
         UserIsAdministrator = 1 << 2,
+
         /// <summary>
         /// The file belongs to the current user, who is running `sudo`.
         /// </summary>
         RunningSudo = 1 << 3,
+
         /// <summary>
         /// The file may belong to another user.
         /// </summary>
-        Other = 1 << 4,
+        Other = 1 << 4
     }
 
     public static IEqualityComparer<string> PathEqualityComparer { get; } = OperatingSystem.IsWindows() ? new Win32PathComparer() : StringComparer.Ordinal;
-    public static IComparer<string> PathComparer { get; } = OperatingSystem.IsWindows() ? (IComparer<string>)PathEqualityComparer : Comparer<string>.Default;
 
-    internal sealed class Win32PathComparer : IEqualityComparer<string>, IComparer<string>, IAlternateEqualityComparer<ReadOnlySpan<char>, string>
+    public static IComparer<string> PathComparer { get; } = OperatingSystem.IsWindows()
+        ? (IComparer<string>)PathEqualityComparer
+        : Comparer<string>.Default;
+
+    internal sealed class Win32PathComparer
+        : IEqualityComparer<string>, IComparer<string>, IAlternateEqualityComparer<ReadOnlySpan<char>, string>
     {
         public bool Equals(string? x, string? y)
         {
             if (ReferenceEquals(x, y))
+            {
                 return true;
+            }
 
             if (x is null || y is null)
+            {
                 return false;
+            }
 
             if (x.Length != y.Length)
+            {
                 return false;
+            }
 
             // Unknown if this is necessary
             if (x.Length == 0)
+            {
                 return true;
+            }
 
             return PathsAreEqual(
                 ref Unsafe.As<char, ushort>(ref x.DangerousGetReference()),
@@ -1490,10 +1685,14 @@ internal static class GitPath
         public bool Equals(ReadOnlySpan<char> alternate, string other)
         {
             if (alternate.Length != other.Length)
+            {
                 return false;
+            }
 
             if (alternate.IsEmpty) // Length == 0
+            {
                 return true;
+            }
 
             return PathsAreEqual(
                 ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(alternate)),
@@ -1503,13 +1702,15 @@ internal static class GitPath
 
         public int GetHashCode([DisallowNull] string obj)
         {
-            return GetHashCode(obj.AsSpan());
+            return this.GetHashCode(obj.AsSpan());
         }
 
         public int GetHashCode(ReadOnlySpan<char> alternate)
         {
             if (alternate.IsEmpty)
+            {
                 return 0;
+            }
 
             char[] buffer = ArrayPool<char>.Shared.Rent(alternate.Length);
 
@@ -1663,13 +1864,19 @@ internal static class GitPath
                     ushort p2Val = Unsafe.Add(ref p2, i);
 
                     if (p1Val == comparand)
+                    {
                         p1Val = replacement;
+                    }
 
                     if (p2Val == comparand)
+                    {
                         p2Val = replacement;
+                    }
 
                     if (p1Val != p2Val)
+                    {
                         return false;
+                    }
                 }
             }
 
@@ -1681,8 +1888,8 @@ internal static class GitPath
     {
         path = Path.GetFullPath(path);
 
-        var file = Path.Combine(path, Path.GetRandomFileName());
-        var symlinkPath = Path.Combine(path, "testing");
+        string file = Path.Combine(path, Path.GetRandomFileName());
+        string symlinkPath = Path.Combine(path, "testing");
 
         try
         {
@@ -1756,6 +1963,7 @@ internal static class GitPath
 
     private static readonly EnumerationOptions _copyDirOptions = new() { RecurseSubdirectories = true };
 
+    [Flags]
     internal enum CopyDirectoryFlags
     {
         None = 0,
@@ -1764,7 +1972,7 @@ internal static class GitPath
         CopyDotFiles            = 1 << 2,
         Overwrite               = 1 << 3,
         ChangeModeDirectories   = 1 << 4,
-        SimpleTargetMode            = 1 << 5,
+        SimpleTargetMode        = 1 << 5,
         LinkFiles               = 1 << 6,
     }
 
@@ -1779,7 +1987,9 @@ internal static class GitPath
 
         if ((flags & CopyDirectoryFlags.CopyDotFiles) == 0
             && Path.GetFileName(source.AsSpan()).StartsWith('.'))
+        {
             return;
+        }
 
         if (!Path.Exists(source))
         {
@@ -1787,24 +1997,28 @@ internal static class GitPath
         }
 
         bool exists = Path.Exists(target);
-        FileAttributes sourceAttributes = File.GetAttributes(source);
-        FileAttributes targetAttributes = exists ? File.GetAttributes(target) : default;
+        var sourceAttributes = File.GetAttributes(source);
+        var targetAttributes = exists ? File.GetAttributes(target) : default;
 
-        UnixFileMode sourceMode = !OperatingSystem.IsWindows() ? File.GetUnixFileMode(source) : default;
+        var sourceMode = !OperatingSystem.IsWindows() ? File.GetUnixFileMode(source) : default;
 
         if ((sourceAttributes & FileAttributes.Directory) != 0)
         {
             if ((flags & CopyDirectoryFlags.ChangeModeDirectories) == 0)
+            {
                 mode = sourceMode;
+            }
 
             if (!exists && (flags & CopyDirectoryFlags.CreateEmptyDirectories) != 0)
+            {
                 FileSystemHelpers.CreateDirectory(target, mode);
+            }
 
             if (!exists || (targetAttributes & FileAttributes.Directory) != 0)
             {
-                foreach (var nextSource in Directory.EnumerateFileSystemEntries(source))
+                foreach (string nextSource in Directory.EnumerateFileSystemEntries(source))
                 {
-                    var nextTarget = Path.Join(target, Path.GetFileName(nextSource.AsSpan()));
+                    string nextTarget = Path.Join(target, Path.GetFileName(nextSource.AsSpan()));
 
                     CopyRecursive_Core(nextSource, nextTarget, flags, mode);
                 }
@@ -1815,7 +2029,9 @@ internal static class GitPath
             if (exists)
             {
                 if ((flags & CopyDirectoryFlags.Overwrite) == 0)
+                {
                     return;
+                }
 
                 try
                 {
@@ -1829,11 +2045,13 @@ internal static class GitPath
 
             if ((sourceAttributes & FileAttributes.Normal) == 0
                 && ((sourceAttributes & FileAttributes.ReparsePoint) == 0 || (flags & CopyDirectoryFlags.CopySymlinks) == 0))
+            {
                 return;
+            }
 
             if ((flags & CopyDirectoryFlags.CreateEmptyDirectories) == 0)
             {
-                var parent = PathPool.GetOrAdd(Path.GetDirectoryName(target.AsSpan()));
+                string parent = PathPool.GetOrAdd(Path.GetDirectoryName(target.AsSpan()));
 
                 FileSystemHelpers.CreateDirectory(parent, mode);
             }
@@ -1842,17 +2060,19 @@ internal static class GitPath
             {
                 File.CreateSymbolicLink(target, source);
             }
-            else if ((sourceAttributes & FileAttributes.ReparsePoint) != 0 && File.ResolveLinkTarget(source, false) is { } link)
+            else if ((sourceAttributes & FileAttributes.ReparsePoint) != 0
+                     && File.ResolveLinkTarget(source, false) is { } link)
             {
                 File.CreateSymbolicLink(target, link.FullName);
             }
             else
             {
                 if (!OperatingSystem.IsWindows())
-                { // create the file with the given filemode
+                {
+                    // create the file with the given filemode
 
                     // thread static/local
-                    var targetOptions = CopyRecursive_FileCreateOptions ??= new FileStreamOptions()
+                    var targetOptions = CopyRecursive_FileCreateOptions ??= new FileStreamOptions
                     {
                         Mode = FileMode.CreateNew,
                         Access = FileAccess.Write,
@@ -1860,7 +2080,9 @@ internal static class GitPath
                     };
 
                     targetOptions.UnixCreateMode = (flags & CopyDirectoryFlags.SimpleTargetMode) != 0
-                        ? ((sourceMode & (UnixFileMode)0x100) != 0 ? (UnixFileMode)0x1ff /*0777*/ : (UnixFileMode)0x1B6 /*0666*/)
+                        ? (sourceMode & (UnixFileMode)0x100) != 0
+                            ? (UnixFileMode)0x1ff /*0777*/
+                            : (UnixFileMode)0x1B6 /*0666*/
                         : sourceMode;
 
                     using var sourceStream = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -1885,7 +2107,9 @@ internal static class GitPath
         target = Path.GetFullPath(target);
 
         if (source == target)
+        {
             return;
+        }
 
         CopyRecursive_Core(source, target, flags, mode);
     }
@@ -1900,27 +2124,34 @@ internal static class GitPath
         }
 
         if ((int)sourceAttributes == -1)
+        {
             throw Marshal.GetLastWin32Error() == ERROR.ERROR_FILE_NOT_FOUND
                 ? new FileNotFoundException()
                 : Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
+        }
 
         FileAttributes targetAttributes;
         fixed (char* pTarget = target)
         {
             targetAttributes = (FileAttributes)Windows.GetFileAttributesW(pTarget);
         }
-        
+
         if ((int)targetAttributes == -1 && (sourceAttributes & FileAttributes.Directory) != 0)
         {
             Directory.CreateDirectory(target);
         }
 
-        var enumerable = new FileSystemEnumerable<(string, FileAttributes)>(source, (ref entry) => (entry.ToFullPath(), entry.Attributes), _copyDirOptions)
+        var enumerable = new FileSystemEnumerable<(string, FileAttributes)>(
+            source,
+            (ref entry) => (entry.ToFullPath(), entry.Attributes),
+            _copyDirOptions)
         {
             ShouldIncludePredicate = (ref entry) =>
             {
                 if ((flags & CopyDirectoryFlags.CreateEmptyDirectories) == 0 && entry.IsDirectory)
+                {
                     return false;
+                }
 
                 return !entry.FileName.StartsWith('.') || (flags & CopyDirectoryFlags.CopyDotFiles) != 0;
             },
@@ -1930,7 +2161,7 @@ internal static class GitPath
             }
         };
 
-        foreach (var (sourcePath, attributes) in enumerable)
+        foreach ((string sourcePath, var attributes) in enumerable)
         {
             string targetPath = Path.Join(target, sourcePath.AsSpan(source.Length));
 
@@ -1952,7 +2183,9 @@ internal static class GitPath
             {
                 // is the destination a file?
                 if (exists)
+                {
                     continue;
+                }
 
                 Directory.CreateDirectory(targetPath);
             }
@@ -1961,7 +2194,9 @@ internal static class GitPath
                 if (exists)
                 {
                     if ((flags & CopyDirectoryFlags.Overwrite) == 0)
+                    {
                         continue;
+                    }
 
                     try
                     {
@@ -1975,17 +2210,18 @@ internal static class GitPath
 
                 if ((sourceAttributes & FileAttributes.Normal) == 0
                     && ((sourceAttributes & FileAttributes.ReparsePoint) == 0 || (flags & CopyDirectoryFlags.CopySymlinks) == 0))
+                {
                     continue;
+                }
 
-                Directory.CreateDirectory(
-                    PathPool.GetOrAdd(
-                        Path.GetDirectoryName(targetPath.AsSpan()))!);
+                Directory.CreateDirectory(PathPool.GetOrAdd(Path.GetDirectoryName(targetPath.AsSpan()))!);
 
                 if ((flags & CopyDirectoryFlags.LinkFiles) != 0)
                 {
                     File.CreateSymbolicLink(targetPath, sourcePath);
                 }
-                else if ((sourceAttributes & FileAttributes.ReparsePoint) != 0 && File.ResolveLinkTarget(sourcePath, false) is { } link)
+                else if ((sourceAttributes & FileAttributes.ReparsePoint) != 0
+                         && File.ResolveLinkTarget(sourcePath, false) is { } link)
                 {
                     File.CreateSymbolicLink(targetPath, link.FullName);
                 }
@@ -2003,7 +2239,9 @@ internal static class GitPath
         source = Path.GetFullPath(source);
 
         if (!Directory.Exists(source))
+        {
             return;
+        }
 
         target = Path.GetFullPath(target);
 
@@ -2012,7 +2250,9 @@ internal static class GitPath
             var td = Directory.CreateDirectory(target);
 
             if (!OperatingSystem.IsWindows())
+            {
                 td.UnixFileMode = mode;
+            }
         }
 
         var enumerable = new FileSystemEnumerable<string>(source, (ref entry) => entry.ToFullPath(), _copyDirOptions)
@@ -2020,7 +2260,9 @@ internal static class GitPath
             ShouldIncludePredicate = (ref entry) =>
             {
                 if ((flags & CopyDirectoryFlags.CreateEmptyDirectories) == 0 && entry.IsDirectory)
+                {
                     return false;
+                }
 
                 return !entry.FileName.StartsWith('.') || (flags & CopyDirectoryFlags.CopyDotFiles) != 0;
             },
@@ -2030,7 +2272,7 @@ internal static class GitPath
             }
         };
 
-        foreach (var sourcePath in enumerable)
+        foreach (string sourcePath in enumerable)
         {
             string targetPath = Path.Join(target, sourcePath.AsSpan(source.Length));
 
@@ -2042,7 +2284,9 @@ internal static class GitPath
 
                 // is the destination a file?
                 if (!exists || (File.GetAttributes(targetPath) & FileAttributes.Directory) == 0)
+                {
                     continue;
+                }
 
                 Directory.CreateDirectory(targetPath);
             }
@@ -2051,24 +2295,31 @@ internal static class GitPath
                 if (Path.Exists(targetPath))
                 {
                     if ((flags & CopyDirectoryFlags.Overwrite) == 0)
+                    {
                         continue;
+                    }
 
                     File.Delete(targetPath);
                 }
 
                 if ((sourceAttributes & FileAttributes.Normal) == 0
                     && ((sourceAttributes & FileAttributes.ReparsePoint) == 0 || (flags & CopyDirectoryFlags.CopySymlinks) == 0))
+                {
                     continue;
+                }
 
-                var targetDir = Path.GetDirectoryName(targetPath)!;
+                string targetDir = Path.GetDirectoryName(targetPath)!;
                 if (!Directory.Exists(targetDir))
+                {
                     Directory.CreateDirectory(targetDir);
+                }
 
                 if ((flags & CopyDirectoryFlags.LinkFiles) != 0)
                 {
                     File.CreateSymbolicLink(targetPath, sourcePath);
                 }
-                else if ((sourceAttributes & FileAttributes.ReparsePoint) != 0 && File.ResolveLinkTarget(sourcePath, false) is { } link)
+                else if ((sourceAttributes & FileAttributes.ReparsePoint) != 0
+                         && File.ResolveLinkTarget(sourcePath, false) is { } link)
                 {
                     File.CreateSymbolicLink(targetPath, link.FullName);
                 }
@@ -2090,7 +2341,9 @@ internal static class GitPath
     public static string SquashSlashes(string relativePath)
     {
         if (!relativePath.Contains("//")) // early return, optimization
+        {
             return relativePath;
+        }
 
         ReadOnlySpan<char> path = relativePath;
         int index;

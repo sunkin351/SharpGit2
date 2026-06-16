@@ -5,29 +5,33 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
-using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
 using BitFaster.Caching.Lfu;
-using CommunityToolkit.HighPerformance.Buffers;
-using SharpGit2.Managed.Internal;
 
-using TerraFX.Interop.Windows;
+using CommunityToolkit.HighPerformance.Buffers;
+
+using Microsoft.Win32.SafeHandles;
+
+using Mono.Unix.Native;
 
 namespace SharpGit2.Managed;
 
 internal static partial class Utilities
 {
     #region Percent Decode
+
     private static readonly Regex _percentRegex = PercentRegex();
 
     [return: NotNullIfNotNull(nameof(input))]
     public static string? PercentDecode(string? input)
     {
         if (string.IsNullOrEmpty(input) || !_percentRegex.IsMatch(input))
+        {
             return input;
+        }
 
         return PercentDecode(input.AsSpan());
     }
@@ -46,27 +50,34 @@ internal static partial class Utilities
             character |= Decode(input[match.Index + 2]);
 
             if ((uint)character >= 128)
+            {
                 throw new InvalidDataException("Unable to handle non-ascii percent characters!");
+            }
 
             builder.Append((char)character);
         }
 
         if ((uint)lastEnd < (uint)input.Length)
+        {
             builder.Append(input.Slice(lastEnd));
+        }
 
         return builder.ToString();
 
         static int Decode(char c)
         {
-            return unchecked(char.IsBetween(c, '0', '9') ? c - '0' : 10 + ((c | 0x20) - 'a')); // regex guarantees the character will be within these ranges
+            // regex guarantees the character will be within these ranges
+            return unchecked(char.IsBetween(c, '0', '9') ? c - '0' : 10 + ((c | 0x20) - 'a'));
         }
     }
 
     [GeneratedRegex(@"\%[0-9a-fA-F]{2}", RegexOptions.None)]
     private static partial Regex PercentRegex();
+
     #endregion
 
     #region Git Number Parsing
+
     /// <summary>
     /// Parses an integer from the start of the input, the way git does. Unlike long.TryParse(), the whole input does not
     /// need to be a number: it returns how much of the input it consumed. The number base is given by the caller.
@@ -76,14 +87,18 @@ internal static partial class Utilities
     {
         return TryParseInt64<char>(input, out value, out consumed, numberBase);
     }
-    
+
     public static bool TryParseInt64(ReadOnlySpan<byte> utf8Input, out long value, out int consumed, int numberBase = 0)
     {
         return TryParseInt64<byte>(utf8Input, out value, out consumed, numberBase);
     }
-    
-    private static bool TryParseInt64<TChar>(ReadOnlySpan<TChar> input, out long value, out int consumed, int numberBase)
-        where TChar: struct, INumberBase<TChar>, IBitwiseOperators<TChar, TChar, TChar>
+
+    private static bool TryParseInt64<TChar>(
+        ReadOnlySpan<TChar> input,
+        out long value,
+        out int consumed,
+        int numberBase)
+        where TChar : struct, INumberBase<TChar>, IBitwiseOperators<TChar, TChar, TChar>
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(numberBase, 36);
         ArgumentOutOfRangeException.ThrowIfNegative(numberBase);
@@ -93,7 +108,9 @@ internal static partial class Utilities
         for (; (uint)p < (uint)input.Length; p += 1)
         {
             if (!IsSpace(input[p]))
+            {
                 break;
+            }
         }
 
         if ((uint)p >= (uint)input.Length)
@@ -126,7 +143,9 @@ internal static partial class Utilities
                     p += 2;
 
                     if ((uint)p >= (uint)input.Length)
+                    {
                         goto fail;
+                    }
                 }
                 else
                 {
@@ -142,11 +161,13 @@ internal static partial class Utilities
                  && (uint)p + 1 < (uint)input.Length
                  && input[p] == TChar.CreateChecked('0')
                  && (input[p + 1] | toLowerConst) == TChar.CreateChecked('x'))
-        { 
+        {
             p += 2;
 
             if ((uint)p >= (uint)input.Length)
+            {
                 goto fail;
+            }
         }
 
         long result = 0;
@@ -171,14 +192,18 @@ internal static partial class Utilities
             }
 
             if ((uint)intermediate >= (uint)numberBase)
+            {
                 break;
+            }
 
             result = checked(result * numberBase + intermediate);
             digits += 1;
         }
 
         if (digits == 0)
+        {
             goto fail;
+        }
 
         consumed = p;
         value = neg ? -result : result;
@@ -192,7 +217,8 @@ internal static partial class Utilities
 
     public static bool TryParseInt32(ReadOnlySpan<char> input, out int value, out int consumed, int numberBase = 0)
     {
-        if (TryParseInt64(input, out long value64, out consumed, numberBase) && value64 is <= int.MaxValue and >= int.MinValue)
+        if (TryParseInt64(input, out long value64, out consumed, numberBase)
+            && value64 is <= int.MaxValue and >= int.MinValue)
         {
             value = unchecked((int)value64);
             return true;
@@ -201,10 +227,11 @@ internal static partial class Utilities
         value = 0;
         return false;
     }
-    
+
     public static bool TryParseInt32(ReadOnlySpan<byte> utf8Input, out int value, out int consumed, int numberBase = 0)
     {
-        if (TryParseInt64(utf8Input, out long value64, out consumed, numberBase) && value64 is <= int.MaxValue and >= int.MinValue)
+        if (TryParseInt64(utf8Input, out long value64, out consumed, numberBase)
+            && value64 is <= int.MaxValue and >= int.MinValue)
         {
             value = unchecked((int)value64);
             return true;
@@ -213,9 +240,9 @@ internal static partial class Utilities
         value = 0;
         return false;
     }
-    
+
     #endregion
-    
+
     extension(File)
     {
         public static void ReadAllText(string filePath, IBufferWriter<char> buffer)
@@ -231,7 +258,9 @@ internal static partial class Utilities
                 int read = reader.Read(span);
 
                 if (read == 0)
+                {
                     break;
+                }
 
                 buffer.Advance(read);
             }
@@ -250,7 +279,9 @@ internal static partial class Utilities
                 int read = reader.Read(span);
 
                 if (read == 0)
+                {
                     break;
+                }
 
                 buffer.Advance(read);
             }
@@ -376,12 +407,16 @@ internal static partial class Utilities
             var enumerator = builder.GetChunks();
 
             if (!enumerator.MoveNext())
+            {
                 return default;
+            }
 
-            ReadOnlyMemory<char> firstBlock = enumerator.Current;
+            var firstBlock = enumerator.Current;
 
             if (!enumerator.MoveNext())
+            {
                 return new ReadOnlySequence<char>(firstBlock);
+            }
 
             StringBuilderSegment? first = new(firstBlock), last = first.Append(enumerator.Current);
 
@@ -400,10 +435,12 @@ internal static partial class Utilities
         {
             ref int @ref = ref MemoryMarshal.GetReference(span);
 
-            if (Vector.IsHardwareAccelerated && Vector<int>.Count > Vector128<int>.Count && span.Length >= Vector<int>.Count)
+            if (Vector.IsHardwareAccelerated
+                && Vector<int>.Count > Vector128<int>.Count
+                && span.Length >= Vector<int>.Count)
             {
                 ref int lenMinusOne = ref Unsafe.Add(ref @ref, span.Length - Vector<int>.Count);
-                Vector<int> value = Vector<int>.Indices;
+                var value = Vector<int>.Indices;
 
                 while (Unsafe.IsAddressLessThan(ref @ref, ref lenMinusOne))
                 {
@@ -419,7 +456,7 @@ internal static partial class Utilities
             else
             {
                 ref int lenMinusOne = ref Unsafe.Add(ref @ref, span.Length - Vector128<int>.Count);
-                Vector128<int> value = Vector128<int>.Indices;
+                var value = Vector128<int>.Indices;
 
                 while (Unsafe.IsAddressLessThan(ref @ref, ref lenMinusOne))
                 {
@@ -443,7 +480,7 @@ internal static partial class Utilities
     }
 
     internal static int BinarySearch<T, TComparable>(this List<T> list, TComparable value)
-        where TComparable: IComparable<T>
+        where TComparable : IComparable<T>
     {
         return CollectionsMarshal.AsSpan(list).BinarySearch(value);
     }
@@ -473,14 +510,23 @@ internal static partial class Utilities
     {
         return RegexCache.GetOrAdd(regexPattern, x => new Regex(x));
     }
-    
-    private static readonly StringPool _stringPool = new StringPool();
 
-    internal static string GetPooledString(ReadOnlySpan<char> text) => _stringPool.GetOrAdd(text);
-    internal static string GetPooledString(string text) => _stringPool.GetOrAdd(text);
+    private static readonly StringPool _stringPool = new();
 
-    internal static bool IsValidObjectType(GitObjectType type) =>
-        type is GitObjectType.Commit or GitObjectType.Tree or GitObjectType.Blob or GitObjectType.Tag;
+    internal static string GetPooledString(ReadOnlySpan<char> text)
+    {
+        return _stringPool.GetOrAdd(text);
+    }
+
+    internal static string GetPooledString(string text)
+    {
+        return _stringPool.GetOrAdd(text);
+    }
+
+    internal static bool IsValidObjectType(GitObjectType type)
+    {
+        return type is GitObjectType.Commit or GitObjectType.Tree or GitObjectType.Blob or GitObjectType.Tag;
+    }
 
     public enum ByteOrderMark
     {
@@ -491,7 +537,7 @@ internal static partial class Utilities
         Utf32LE,
         Utf32BE
     }
-    
+
     public static ByteOrderMark DetectByteOrderMark(ReadOnlySpan<byte> data, out int byteCount)
     {
         if (data.Length < 2)
@@ -560,13 +606,13 @@ internal static partial class Utilities
 
         public TextStats(ByteOrderMark bom, int printable, int nul, int nonprintable, int lf, int cr, int crlf)
         {
-            Bom = bom;
-            Printable = printable;
-            Nul = nul;
-            Nonprintable = nonprintable;
-            LF = lf;
-            CR = cr;
-            CRLF = crlf;
+            this.Bom = bom;
+            this.Printable = printable;
+            this.Nul = nul;
+            this.Nonprintable = nonprintable;
+            this.LF = lf;
+            this.CR = cr;
+            this.CRLF = crlf;
         }
     }
 
@@ -583,8 +629,10 @@ internal static partial class Utilities
 
         var bom = DetectByteOrderMark(data, out int toSkip);
         if (skip_bom)
+        {
             data = data.Slice(toSkip);
-        
+        }
+
         int printable = 0, nonprintable = 0;
         int nul = 0;
         int lf = 0, cr = 0, crlf = 0;
@@ -604,7 +652,7 @@ internal static partial class Utilities
                     escapeConst = Vector512.Create((byte)'\e'),
                     crConst = Vector512.Create((byte)'\r'),
                     lfConst = Vector512.Create((byte)'\n');
-            
+
                 Vector512<byte> charData, printableVec, crVec, lfVec, crlfVec, zeroVec;
 
                 while (Unsafe.IsAddressLessThan(ref reference, ref minusOneVec))
@@ -616,7 +664,7 @@ internal static partial class Utilities
 
                     crVec = Vector512.Equals(charData, crConst);
                     cr += Vector512.CountWhereAllBitsSet(crVec);
-                    
+
                     lfVec = Vector512.Equals(charData, lfConst);
                     lf += Vector512.CountWhereAllBitsSet(lfVec);
 
@@ -624,7 +672,7 @@ internal static partial class Utilities
                         Vector512.LessThanOrEqual(charData - c2, c3),
                         crVec | lfVec)
                         | Vector512.Equals(charData, escapeConst);
-                    
+
                     printable += Vector512.CountWhereAllBitsSet(printableVec);
 
                     printableVec |= crVec | lfVec;
@@ -633,46 +681,50 @@ internal static partial class Utilities
                     // ahead of the current read. So this should always be safe.
                     crlfVec = crVec & Vector512.Equals(lfConst, Vector512.LoadUnsafe(ref reference, 1u));
                     crlf += Vector512.CountWhereAllBitsSet(crlfVec);
-                
+
                     zeroVec = Vector512.Equals(charData, Vector512<byte>.Zero);
                     nul += Vector512.CountWhereAllBitsSet(zeroVec);
 
                     nonprintable += Vector512.CountWhereAllBitsSet(~printableVec);
-                
+
                     reference = ref Unsafe.Add(ref reference, Vector512<byte>.Count);
                 }
 
                 int remaining = data.Length % Vector512<byte>.Count;
                 var resultMask = remaining == 0
                     ? Vector512<byte>.AllBitsSet
-                    : Vector512.GreaterThanOrEqual(Vector512<byte>.Indices, Vector512.Create((byte)(Vector512<byte>.Count - remaining)));
+                    : Vector512.GreaterThanOrEqual(
+                        Vector512<byte>.Indices,
+                        Vector512.Create((byte)(Vector512<byte>.Count - remaining)));
 
                 charData = Vector512.LoadUnsafe(ref minusOneVec);
-            
+
                 printableVec = Vector512.GreaterThan(charData, c0);
                 printableVec = Vector512.AndNot(printableVec, Vector512.Equals(charData, c1));
 
                 crVec = Vector512.Equals(charData, crConst);
                 cr += Vector512.CountWhereAllBitsSet(crVec & resultMask);
-                    
+
                 lfVec = Vector512.Equals(charData, lfConst);
                 lf += Vector512.CountWhereAllBitsSet(lfVec & resultMask);
 
                 printableVec |= Vector512.AndNot(
-                             Vector512.LessThanOrEqual(charData - c2, c3),
-                             crVec | lfVec)
-                         | Vector512.Equals(charData, escapeConst);
-                    
+                                    Vector512.LessThanOrEqual(charData - c2, c3),
+                                    crVec | lfVec)
+                                | Vector512.Equals(charData, escapeConst);
+
                 printable += Vector512.CountWhereAllBitsSet(printableVec & resultMask);
 
                 printableVec |= crVec | lfVec;
 
                 // shuffle the entire vector over by 1 byte, zeroing the last bytes
-                crlfVec = crVec & Vector512.Shuffle(lfVec,
-                        Vector512.Create(1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16,
-                            17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
-                            33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
-                            49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, byte.MaxValue));
+                crlfVec = crVec & Vector512.Shuffle(
+                    lfVec,
+                    Vector512.Create(
+                        1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16,
+                        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+                        33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+                        49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, byte.MaxValue));
                 crlf += Vector512.CountWhereAllBitsSet(crlfVec & resultMask);
 
                 zeroVec = Vector512.Equals(charData, Vector512<byte>.Zero);
@@ -691,7 +743,7 @@ internal static partial class Utilities
                     escapeConst = Vector256.Create((byte)'\e'),
                     crConst = Vector256.Create((byte)'\r'),
                     lfConst = Vector256.Create((byte)'\n');
-            
+
                 Vector256<byte> charData, printableVec, crVec, lfVec, crlfVec, zeroVec;
 
                 while (Unsafe.IsAddressLessThan(ref reference, ref minusOneVec))
@@ -703,7 +755,7 @@ internal static partial class Utilities
 
                     crVec = Vector256.Equals(charData, crConst);
                     cr += Vector256.CountWhereAllBitsSet(crVec);
-                    
+
                     lfVec = Vector256.Equals(charData, lfConst);
                     lf += Vector256.CountWhereAllBitsSet(lfVec);
 
@@ -720,44 +772,48 @@ internal static partial class Utilities
                     // ahead of the current read. So this should always be safe.
                     crlfVec = crVec & Vector256.Equals(lfConst, Vector256.LoadUnsafe(ref reference, 1u));
                     crlf += Vector256.CountWhereAllBitsSet(crlfVec);
-                
+
                     zeroVec = Vector256.Equals(charData, Vector256<byte>.Zero);
                     nul += Vector256.CountWhereAllBitsSet(zeroVec);
 
                     nonprintable += Vector256.CountWhereAllBitsSet(~printableVec);
-                
+
                     reference = ref Unsafe.Add(ref reference, Vector256<byte>.Count);
                 }
 
                 int remaining = data.Length % Vector256<byte>.Count;
                 var resultMask = remaining == 0
                     ? Vector256<byte>.AllBitsSet
-                    : Vector256.GreaterThanOrEqual(Vector256<byte>.Indices, Vector256.Create((byte)(Vector256<byte>.Count - remaining)));
+                    : Vector256.GreaterThanOrEqual(
+                        Vector256<byte>.Indices,
+                        Vector256.Create((byte)(Vector256<byte>.Count - remaining)));
 
                 charData = Vector256.LoadUnsafe(ref minusOneVec);
-            
+
                 printableVec = Vector256.GreaterThan(charData, c0);
                 printableVec = Vector256.AndNot(printableVec, Vector256.Equals(charData, c1));
 
                 crVec = Vector256.Equals(charData, crConst);
                 cr += Vector256.CountWhereAllBitsSet(crVec & resultMask);
-                    
+
                 lfVec = Vector256.Equals(charData, lfConst);
                 lf += Vector256.CountWhereAllBitsSet(lfVec & resultMask);
 
                 printableVec |= Vector256.AndNot(
-                             Vector256.LessThanOrEqual(charData - c2, c3),
-                             crVec | lfVec)
-                         | Vector256.Equals(charData, escapeConst);
+                         Vector256.LessThanOrEqual(charData - c2, c3),
+                         crVec | lfVec)
+                     | Vector256.Equals(charData, escapeConst);
                     
                 printable += Vector256.CountWhereAllBitsSet(printableVec & resultMask);
 
                 printableVec |= crVec | lfVec;
 
                 // shuffle the entire vector over by 1 byte, zeroing the last bytes
-                crlfVec = crVec & Vector256.Shuffle(lfVec,
-                        Vector256.Create(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
-                            17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, byte.MaxValue));
+                crlfVec = crVec & Vector256.Shuffle(
+                    lfVec,
+                    Vector256.Create(
+                        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, byte.MaxValue));
                 crlf += Vector256.CountWhereAllBitsSet(crlfVec & resultMask);
 
                 zeroVec = Vector256.Equals(charData, Vector256<byte>.Zero);
@@ -776,7 +832,7 @@ internal static partial class Utilities
                     escapeConst = Vector128.Create((byte)'\e'),
                     crConst = Vector128.Create((byte)'\r'),
                     lfConst = Vector128.Create((byte)'\n');
-            
+
                 Vector128<byte> charData, printableVec, crVec, lfVec, crlfVec, zeroVec;
 
                 while (Unsafe.IsAddressLessThan(ref reference, ref minusOneVec))
@@ -788,7 +844,7 @@ internal static partial class Utilities
 
                     crVec = Vector128.Equals(charData, crConst);
                     cr += Vector128.CountWhereAllBitsSet(crVec);
-                    
+
                     lfVec = Vector128.Equals(charData, lfConst);
                     lf += Vector128.CountWhereAllBitsSet(lfVec);
 
@@ -805,28 +861,30 @@ internal static partial class Utilities
                     // ahead of the current read. So this should always be safe.
                     crlfVec = crVec & Vector128.Equals(lfConst, Vector128.LoadUnsafe(ref reference, 1u));
                     crlf += Vector128.CountWhereAllBitsSet(crlfVec);
-                
+
                     zeroVec = Vector128.Equals(charData, Vector128<byte>.Zero);
                     nul += Vector128.CountWhereAllBitsSet(zeroVec);
 
                     nonprintable += Vector128.CountWhereAllBitsSet(~printableVec);
-                
+
                     reference = ref Unsafe.Add(ref reference, Vector128<byte>.Count);
                 }
 
                 int remaining = data.Length % Vector128<byte>.Count;
                 var resultMask = remaining == 0
                     ? Vector128<byte>.AllBitsSet
-                    : Vector128.GreaterThanOrEqual(Vector128<byte>.Indices, Vector128.Create((byte)(Vector128<byte>.Count - remaining)));
+                    : Vector128.GreaterThanOrEqual(
+                        Vector128<byte>.Indices,
+                        Vector128.Create((byte)(Vector128<byte>.Count - remaining)));
 
                 charData = Vector128.LoadUnsafe(ref minusOneVec);
-            
+
                 printableVec = Vector128.GreaterThan(charData, c0);
                 printableVec = Vector128.AndNot(printableVec, Vector128.Equals(charData, c1));
 
                 crVec = Vector128.Equals(charData, crConst);
                 cr += Vector128.CountWhereAllBitsSet(crVec & resultMask);
-                    
+
                 lfVec = Vector128.Equals(charData, lfConst);
                 lf += Vector128.CountWhereAllBitsSet(lfVec & resultMask);
 
@@ -840,8 +898,9 @@ internal static partial class Utilities
                 printableVec |= crVec | lfVec;
 
                 // shuffle the entire vector over by 1 byte, zeroing the last bytes
-                crlfVec = crVec & Vector128.Shuffle(lfVec,
-                        Vector128.Create(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, byte.MaxValue));
+                crlfVec = crVec & Vector128.Shuffle(
+                    lfVec,
+                    Vector128.Create(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, byte.MaxValue));
                 crlf += Vector128.CountWhereAllBitsSet(crlfVec & resultMask);
 
                 zeroVec = Vector128.Equals(charData, Vector128<byte>.Zero);
@@ -858,7 +917,9 @@ internal static partial class Utilities
                 byte c = data[i];
 
                 if (c > 0x1f && c != 0x7f)
+                {
                     printable += 1;
+                }
                 else
                 {
                     switch (c)
@@ -873,7 +934,9 @@ internal static partial class Utilities
                         case (byte)'\r':
                             cr += 1;
                             if ((uint)i + 1 < data.Length && data[i + 1] == (byte)'\n')
+                            {
                                 crlf += 1;
+                            }
 
                             break;
                         case (byte)'\t' or (byte)'\f' or (byte)'\v' or (byte)'\b' or 0x1b:
@@ -920,19 +983,21 @@ internal static partial class Utilities
                     c4 = Vector512.Create((byte)'\e'),
                     c5 = Vector512.Create((byte)9),
                     c6 = Vector512.Create((byte)(13 - 9));
-                
+
                 Vector512<byte> charVec, printableMask;
-                
+
                 while (Unsafe.IsAddressLessThan(ref reference, ref minusOneVec))
                 {
                     charVec = Vector512.LoadUnsafe(ref reference);
 
                     if (Vector512.Any(charVec, (byte)0))
+                    {
                         return true;
+                    }
 
                     printableMask = Vector512.GreaterThan(charVec, c0);
                     printableMask = Vector512.AndNot(printableMask, Vector512.Equals(charVec, c1));
-                    
+
                     printableMask |= Vector512.Equals(charVec, c2)
                         | Vector512.Equals(charVec, c3)
                         | Vector512.Equals(charVec, c4);
@@ -940,32 +1005,36 @@ internal static partial class Utilities
                     printable += Vector512.CountWhereAllBitsSet(printableMask);
 
                     printableMask |= Vector512.LessThanOrEqual(charVec - c5, c6);
-                    
+
                     nonprintable += Vector512.CountWhereAllBitsSet(~printableMask);
 
                     reference = ref Unsafe.Add(ref reference, Vector512<byte>.Count);
                 }
-                
+
                 int remaining = data.Length % Vector512<byte>.Count;
                 var resultMask = remaining == 0
                     ? Vector512<byte>.AllBitsSet
-                    : Vector512.GreaterThanOrEqual(Vector512<byte>.Indices, Vector512.Create((byte)(Vector512<byte>.Count - remaining)));
-                
+                    : Vector512.GreaterThanOrEqual(
+                        Vector512<byte>.Indices,
+                        Vector512.Create((byte)(Vector512<byte>.Count - remaining)));
+
                 charVec = Vector512.LoadUnsafe(ref minusOneVec);
 
                 if (Vector512.Any(charVec, (byte)0))
+                {
                     return true;
+                }
 
                 printableMask = Vector512.GreaterThan(charVec, c0);
                 printableMask = Vector512.AndNot(printableMask, Vector512.Equals(charVec, c1));
-                    
+
                 printableMask |= Vector512.Equals(charVec, c2)
                                | Vector512.Equals(charVec, c3)
                                | Vector512.Equals(charVec, c4);
                 printable += Vector512.CountWhereAllBitsSet(printableMask & resultMask);
 
                 printableMask |= Vector512.LessThanOrEqual(charVec - c5, c6);
-                    
+
                 nonprintable += Vector512.CountWhereAllBitsSet(~printableMask & resultMask);
             }
             else if (Vector256.IsHardwareAccelerated && data.Length >= Vector256<byte>.Count)
@@ -979,19 +1048,21 @@ internal static partial class Utilities
                     c4 = Vector256.Create((byte)'\e'),
                     c5 = Vector256.Create((byte)9),
                     c6 = Vector256.Create((byte)(13 - 9));
-                
+
                 Vector256<byte> charVec, printableMask;
-                
+
                 while (Unsafe.IsAddressLessThan(ref reference, ref minusOneVec))
                 {
                     charVec = Vector256.LoadUnsafe(ref reference);
 
                     if (Vector256.Any(charVec, (byte)0))
+                    {
                         return true;
+                    }
 
                     printableMask = Vector256.GreaterThan(charVec, c0);
                     printableMask = Vector256.AndNot(printableMask, Vector256.Equals(charVec, c1));
-                    
+
                     printableMask |= Vector256.Equals(charVec, c2)
                         | Vector256.Equals(charVec, c3)
                         | Vector256.Equals(charVec, c4);
@@ -999,32 +1070,36 @@ internal static partial class Utilities
                     printable += Vector256.CountWhereAllBitsSet(printableMask);
 
                     printableMask |= Vector256.LessThanOrEqual(charVec - c5, c6);
-                    
+
                     nonprintable += Vector256.CountWhereAllBitsSet(~printableMask);
 
                     reference = ref Unsafe.Add(ref reference, Vector256<byte>.Count);
                 }
-                
+
                 int remaining = data.Length % Vector256<byte>.Count;
                 var resultMask = remaining == 0
                     ? Vector256<byte>.AllBitsSet
-                    : Vector256.GreaterThanOrEqual(Vector256<byte>.Indices, Vector256.Create((byte)(Vector256<byte>.Count - remaining)));
-                
+                    : Vector256.GreaterThanOrEqual(
+                        Vector256<byte>.Indices,
+                        Vector256.Create((byte)(Vector256<byte>.Count - remaining)));
+
                 charVec = Vector256.LoadUnsafe(ref minusOneVec);
 
                 if (Vector256.Any(charVec, (byte)0))
+                {
                     return true;
+                }
 
                 printableMask = Vector256.GreaterThan(charVec, c0);
                 printableMask = Vector256.AndNot(printableMask, Vector256.Equals(charVec, c1));
-                    
+
                 printableMask |= Vector256.Equals(charVec, c2)
                                  | Vector256.Equals(charVec, c3)
                                  | Vector256.Equals(charVec, c4);
                 printable += Vector256.CountWhereAllBitsSet(printableMask & resultMask);
 
                 printableMask |= Vector256.LessThanOrEqual(charVec - c5, c6);
-                    
+
                 nonprintable += Vector256.CountWhereAllBitsSet(~printableMask & resultMask);
             }
             else
@@ -1038,19 +1113,21 @@ internal static partial class Utilities
                     c4 = Vector128.Create((byte)'\e'),
                     c5 = Vector128.Create((byte)9),
                     c6 = Vector128.Create((byte)(13 - 9));
-                
+
                 Vector128<byte> charVec, printableMask;
-                
+
                 while (Unsafe.IsAddressLessThan(ref reference, ref minusOneVec))
                 {
                     charVec = Vector128.LoadUnsafe(ref reference);
 
                     if (Vector128.Any(charVec, (byte)0))
+                    {
                         return true;
+                    }
 
                     printableMask = Vector128.GreaterThan(charVec, c0);
                     printableMask = Vector128.AndNot(printableMask, Vector128.Equals(charVec, c1));
-                    
+
                     printableMask |= Vector128.Equals(charVec, c2)
                         | Vector128.Equals(charVec, c3)
                         | Vector128.Equals(charVec, c4);
@@ -1058,25 +1135,29 @@ internal static partial class Utilities
                     printable += Vector128.CountWhereAllBitsSet(printableMask);
 
                     printableMask |= Vector128.LessThanOrEqual(charVec - c5, c6);
-                    
+
                     nonprintable += Vector128.CountWhereAllBitsSet(~printableMask);
 
                     reference = ref Unsafe.Add(ref reference, Vector128<byte>.Count);
                 }
-                
+
                 int remaining = data.Length % Vector128<byte>.Count;
                 var resultMask = remaining == 0
                     ? Vector128<byte>.AllBitsSet
-                    : Vector128.GreaterThanOrEqual(Vector128<byte>.Indices, Vector128.Create((byte)(Vector128<byte>.Count - remaining)));
-                
+                    : Vector128.GreaterThanOrEqual(
+                        Vector128<byte>.Indices,
+                        Vector128.Create((byte)(Vector128<byte>.Count - remaining)));
+
                 charVec = Vector128.LoadUnsafe(ref minusOneVec);
 
                 if (Vector128.Any(charVec, (byte)0))
+                {
                     return true;
+                }
 
                 printableMask = Vector128.GreaterThan(charVec, c0);
                 printableMask = Vector128.AndNot(printableMask, Vector128.Equals(charVec, c1));
-                    
+
                 printableMask |= Vector128.Equals(charVec, c2)
                                | Vector128.Equals(charVec, c3)
                                | Vector128.Equals(charVec, c4);
@@ -1084,23 +1165,30 @@ internal static partial class Utilities
                 printable += Vector128.CountWhereAllBitsSet(printableMask & resultMask);
 
                 printableMask |= Vector128.LessThanOrEqual(charVec - c5, c6);
-                    
+
                 nonprintable += Vector128.CountWhereAllBitsSet(~printableMask & resultMask);
             }
         }
         else
         {
-            for (int i = 0; i < data.Length; ++i)
+            for (var i = 0; i < data.Length; ++i)
             {
                 byte c = data[i];
 
                 if (c == 0)
+                {
                     return true;
+                }
 
                 if ((c > 0x1f && c != 0x7f) || c == '\b' || c == '\e' || c == '\f')
+                {
                     printable += 1;
-                else if (c is not (byte)'\t' and not (byte)'\n' and not (byte)'\f' and not (byte)'\r' and not (byte)'\v')
+                }
+                else if (c is not (byte)'\t' and not (byte)'\n' and not (byte)'\f' and not (byte)'\r'
+                         and not (byte)'\v')
+                {
                     nonprintable += 1;
+                }
             }
         }
 
@@ -1114,12 +1202,12 @@ internal static partial class Utilities
             written = 0;
             return false;
         }
-        
+
         // TODO: Combine the IndexOf and CopyTo operations in a manual vectorized loop.
         // As it stands, this will likely only be a little faster than the original
         // because it's able to skip over CR that isn't followed by LF
         int idx = input.IndexOf("\r\n"u8);
-        int written0 = 0;
+        var written0 = 0;
 
         while (idx >= 0)
         {
@@ -1130,8 +1218,10 @@ internal static partial class Utilities
             }
 
             if (idx > 0)
+            {
                 input.Slice(0, idx).CopyTo(output);
-            
+            }
+
             output[idx] = (byte)'\n';
 
             written0 += idx + 1;
@@ -1158,7 +1248,9 @@ internal static partial class Utilities
         while (idx >= 0)
         {
             if (idx > 0)
+            {
                 writer.Write(input[..idx]);
+            }
 
             var output = writer.GetSpan(2);
             output[0] = (byte)'\r';
@@ -1176,14 +1268,18 @@ internal static partial class Utilities
 
         writer.Write(input);
         return;
-        
+
         static int IndexOfLFWithoutCR(ReadOnlySpan<byte> input)
         {
             if (input.IsEmpty)
+            {
                 return -1;
-            
+            }
+
             if (input.StartsWith((byte)'\n'))
+            {
                 return 0;
+            }
 
             if (Vector128.IsHardwareAccelerated && input.Length >= Vector128<byte>.Count)
             {
@@ -1196,8 +1292,9 @@ internal static partial class Utilities
 
                     Vector512<byte> cr = Vector512.Create((byte)'\r'),
                         lf = Vector512.Create((byte)'\n'),
-                        v0, v1;
-                    
+                        v0,
+                        v1;
+
                     while (position < minusOneVec)
                     {
                         v0 = Vector512.Equals(cr, Vector512.LoadUnsafe(ref reference, position));
@@ -1212,7 +1309,7 @@ internal static partial class Utilities
 
                         position += (nuint)Vector512<byte>.Count;
                     }
-                    
+
                     v0 = Vector512.LoadUnsafe(ref reference, minusOneVec);
                     v1 = Vector512.Shuffle(v0,
                         Vector512.Create(1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16,
@@ -1236,8 +1333,9 @@ internal static partial class Utilities
 
                     Vector256<byte> cr = Vector256.Create((byte)'\r'),
                         lf = Vector256.Create((byte)'\n'),
-                        v0, v1;
-                    
+                        v0,
+                        v1;
+
                     while (position < minusOneVec)
                     {
                         v0 = Vector256.Equals(cr, Vector256.LoadUnsafe(ref reference, position));
@@ -1252,7 +1350,7 @@ internal static partial class Utilities
 
                         position += (nuint)Vector256<byte>.Count;
                     }
-                    
+
                     v0 = Vector256.LoadUnsafe(ref reference, minusOneVec);
                     v1 = Vector256.Shuffle(v0,
                         Vector256.Create(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
@@ -1274,8 +1372,9 @@ internal static partial class Utilities
 
                     Vector128<byte> cr = Vector128.Create((byte)'\r'),
                         lf = Vector128.Create((byte)'\n'),
-                        v0, v1;
-                    
+                        v0,
+                        v1;
+
                     while (position < minusOneVec)
                     {
                         v0 = Vector128.Equals(cr, Vector128.LoadUnsafe(ref reference, position));
@@ -1290,11 +1389,12 @@ internal static partial class Utilities
 
                         position += (nuint)Vector128<byte>.Count;
                     }
-                    
+
                     v0 = Vector128.LoadUnsafe(ref reference, minusOneVec);
-                    v1 = Vector128.Shuffle(v0,
+                    v1 = Vector128.Shuffle(
+                        v0,
                         Vector128.Create(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, byte.MaxValue));
-                    
+
                     v0 = Vector128.Equals(v0, cr);
                     v1 = Vector128.Equals(v1, lf);
 
@@ -1315,10 +1415,12 @@ internal static partial class Utilities
                     nextStart += idx;
 
                     if (input[nextStart - 1] != '\r')
+                    {
                         return nextStart;
+                    }
                 }
             }
-            
+
             return -1;
         }
     }
@@ -1327,11 +1429,13 @@ internal static partial class Utilities
     public static TTo[] SelectToArray<TFrom, TTo>(this ImmutableArray<TFrom> collection, Func<TFrom, TTo> func)
     {
         if (collection.IsDefaultOrEmpty)
+        {
             return [];
-        
+        }
+
         var resultArray = new TTo[collection.Length];
 
-        for (int i = 0; i < collection.Length; ++i)
+        for (var i = 0; i < collection.Length; ++i)
         {
             resultArray[i] = func(collection[i]);
         }
@@ -1340,17 +1444,17 @@ internal static partial class Utilities
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool IsSpace<TChar>(TChar c) where TChar: struct, INumberBase<TChar>
+    public static bool IsSpace<TChar>(TChar c) where TChar : struct, INumberBase<TChar>
     {
         return uint.CreateChecked(c) is ' ' or '\r' or '\n' or '\v' or '\t' or '\f';
     }
-    
+
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "array")]
     private static extern ref T[]? ArrayPoolBufferWriterArray<T>(ArrayPoolBufferWriter<T> writer);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "index")]
     private static extern ref int ArrayPoolBufferWriterIndex<T>(ArrayPoolBufferWriter<T> writer);
-    
+
     public static void FastClear<T>(this ArrayPoolBufferWriter<T> writer)
     {
         // The original Clear() method on this type doesn't
@@ -1361,13 +1465,15 @@ internal static partial class Utilities
             var array = ArrayPoolBufferWriterArray(writer);
 
             if (array == null)
+            {
                 return;
-            
+            }
+
             int count = ArrayPoolBufferWriterIndex(writer);
-            
+
             array.AsSpan(0, count).Clear();
         }
-        
+
         ArrayPoolBufferWriterIndex(writer) = 0;
     }
 
@@ -1377,7 +1483,7 @@ internal static partial class Utilities
 
         return ((Span<byte>)id.Id).Slice(0, byteSize);
     }
-    
+
     public static ReadOnlySpan<byte> GetReadOnlyHashSpan(this ref readonly GitObjectID id)
     {
         int byteSize = id.IdType.HashSize;
@@ -1386,16 +1492,52 @@ internal static partial class Utilities
     }
 
     public static int FindIndex<T, TState>(this List<T> collection, Func<T, TState, bool> predicate, TState state)
-        where TState: allows ref struct
+        where TState : allows ref struct
     {
         var span = CollectionsMarshal.AsSpan(collection);
 
         for (int i = 0; i < span.Length; ++i)
         {
             if (predicate(span[i], state))
+            {
                 return i;
+            }
         }
 
         return -1;
+    }
+
+    extension(FilePermissions mode)
+    {
+        public bool IsRegularFile => (mode & FilePermissions.S_IFMT) == FilePermissions.S_IFREG;
+
+        public bool IsSymbolicLink => (mode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK;
+
+        public bool IsDirectory => (mode & FilePermissions.S_IFMT) == FilePermissions.S_IFDIR;
+
+        public UnixFileMode Permissions => (UnixFileMode)(mode & FilePermissions.ACCESSPERMS);
+
+        public static FilePermissions SymbolicLink => FilePermissions.S_IFLNK;
+    }
+
+    extension(RandomAccess)
+    {
+        public static void ReadExactly(SafeFileHandle handle, Span<byte> buffer, long position)
+        {
+        loop:
+            int read = RandomAccess.Read(handle, buffer, position);
+
+            if (read <= 0)
+            {
+                throw new IOException("Failed to read the expected number of bytes");
+            }
+
+            if ((uint)read < (uint)buffer.Length)
+            {
+                buffer = buffer.Slice(read);
+                position += read;
+                goto loop;
+            }
+        }
     }
 }

@@ -1,8 +1,6 @@
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+
 using JetBrains.Annotations;
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed;
 
@@ -18,15 +16,15 @@ public enum GitBranchType
 public readonly struct GitBranch
 {
     private readonly GitReference? _reference;
-    
+
     internal GitBranch(GitReference? reference)
     {
-        _reference = reference;
+        this._reference = reference;
     }
-    
+
     [MemberNotNullWhen(false, nameof(_reference))]
-    public bool IsDefault => _reference == null;
-    
+    public bool IsDefault => this._reference == null;
+
     // The following methods and properties forward to internal methods to allow
     // inlining of these public methods and properties to allow for complete elimination
     // of the parent struct type in Tier 1 JIT optimized user code via "struct field promotion".
@@ -36,8 +34,8 @@ public readonly struct GitBranch
         get
         {
             this.ThrowIfDefault();
-            
-            return _reference.BranchGetName();
+
+            return this._reference.BranchGetName();
         }
     }
 
@@ -47,7 +45,7 @@ public readonly struct GitBranch
         {
             this.ThrowIfDefault();
 
-            return _reference.BranchGetNameSpan();
+            return this._reference.BranchGetNameSpan();
         }
     }
 
@@ -57,7 +55,7 @@ public readonly struct GitBranch
         {
             this.ThrowIfDefault();
 
-            return _reference.BranchIsHead();
+            return this._reference.BranchIsHead();
         }
     }
 
@@ -67,20 +65,20 @@ public readonly struct GitBranch
         {
             this.ThrowIfDefault();
 
-            return _reference.BranchIsCheckedOut();
+            return this._reference.BranchIsCheckedOut();
         }
     }
-    
+
     public bool TryGetUpstream(out GitBranch upstreamBranch)
     {
         this.ThrowIfDefault();
 
-        if (_reference.BranchTryGetUpstream(out GitReference? upstream))
+        if (this._reference.BranchTryGetUpstream(out var upstream))
         {
             upstreamBranch = new GitBranch(upstream);
             return true;
         }
-        
+
         upstreamBranch = default;
         return false;
     }
@@ -88,24 +86,24 @@ public readonly struct GitBranch
     public void SetUpstream(string? branchName)
     {
         this.ThrowIfDefault();
-        
-        _reference.BranchSetUpstream(branchName);
+
+        this._reference.BranchSetUpstream(branchName);
     }
 
     public GitBranch Move(string newName, bool force)
     {
         this.ThrowIfDefault();
 
-        return new GitBranch(_reference.BranchMove(newName, force));
+        return new GitBranch(this._reference.BranchMove(newName, force));
     }
 
     public void Delete()
     {
         this.ThrowIfDefault();
 
-        _reference.BranchDelete();
+        this._reference.BranchDelete();
     }
-    
+
     public static implicit operator GitReference?(GitBranch branch)
     {
         return branch._reference;
@@ -125,8 +123,11 @@ public readonly struct GitBranch
             throw new InvalidCastException("Given git reference is not a local or remote branch!");
         }
     }
-    
-    public static bool IsValidBranchName(string branchName) => GitReference.BranchNameIsValid(branchName);
+
+    public static bool IsValidBranchName(string branchName)
+    {
+        return GitReference.BranchNameIsValid(branchName);
+    }
 
     [MemberNotNull(nameof(_reference))]
     private void ThrowIfDefault()
@@ -137,6 +138,8 @@ public readonly struct GitBranch
         }
     }
 
-    private static void ThrowDefault() =>
+    private static void ThrowDefault()
+    {
         throw new InvalidOperationException("Tried to operate on a default GitBranch object.");
+    }
 }

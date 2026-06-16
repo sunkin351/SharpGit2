@@ -10,7 +10,7 @@ namespace SharpGit2.Managed.Filter;
 public sealed class GitIdentFilter : IGitFilter
 {
     public string? Attributes => "+ident";
-    
+
     public void Initialize()
     {
     }
@@ -19,7 +19,10 @@ public sealed class GitIdentFilter : IGitFilter
     {
     }
 
-    public bool ShouldFilter(GitFilterSource source, IReadOnlyDictionary<string, GitAttributeValue> attributes, ref object? context)
+    public bool ShouldFilter(
+        GitFilterSource source,
+        IReadOnlyDictionary<string, GitAttributeValue> attributes,
+        ref object? context)
     {
         return true;
     }
@@ -29,8 +32,10 @@ public sealed class GitIdentFilter : IGitFilter
         Debug.Assert(next.CanWrite);
 
         if (source is { Mode: GitFilterMode.ToWorktree, Oid.IsZero: true })
+        {
             return next; // pass through
-        
+        }
+
         return new GitFilterBufferedStream(source, next, (input, output) =>
         {
             if (Utilities.IsBinaryData(input))
@@ -49,26 +54,28 @@ public sealed class GitIdentFilter : IGitFilter
         var range = FindId(input);
 
         if (range is null)
+        {
             return false;
+        }
 
-        var (offset, length) = range.GetValueOrDefault().GetOffsetAndLength(input.Length);
+        (int offset, int length) = range.GetValueOrDefault().GetOffsetAndLength(input.Length);
 
         output.Write(input[..offset]);
-        
+
         ReadOnlySpan<byte> prefix = "$Id: "u8;
         ReadOnlySpan<byte> postfix = " $"u8;
 
-        Span<byte> valueBuffer = output.GetSpan(prefix.Length + postfix.Length + GitObjectID.MaxHexSize);
+        var valueBuffer = output.GetSpan(prefix.Length + postfix.Length + GitObjectID.MaxHexSize);
 
         prefix.CopyTo(valueBuffer);
-        
+
         bool success = source.Oid.TryFormat(valueBuffer[prefix.Length..], out int written);
         Debug.Assert(success);
-        
+
         postfix.CopyTo(valueBuffer[(prefix.Length + written)..]);
-        
-        output.Advance(prefix.Length + written + postfix.Length); 
-        
+
+        output.Advance(prefix.Length + written + postfix.Length);
+
         output.Write(input.Slice(offset + length));
         return true;
     }
@@ -78,25 +85,27 @@ public sealed class GitIdentFilter : IGitFilter
         var range = FindId(input);
 
         if (range is null)
+        {
             return false;
+        }
 
-        var (offset, length) = range.GetValueOrDefault().GetOffsetAndLength(input.Length);
+        (int offset, int length) = range.GetValueOrDefault().GetOffsetAndLength(input.Length);
 
         var replacement = "$Id$"u8;
-        
+
         if (output is ArrayPoolBufferWriter<byte> or ArrayBufferWriter<byte>)
         {
             // Special code path to avoid needing to do a bunch of needless copying under the hood,
             // if the underlying buffer writer hasn't allocated up to the necessary array size.
             int lengthToWrite = input.Length - length + replacement.Length;
             var span = output.GetSpan(lengthToWrite);
-            
+
             input[..offset].CopyTo(span);
             replacement.CopyTo(span[offset..]);
             input[(offset + length)..].CopyTo(span[(offset + replacement.Length)..]);
-            
+
             Debug.Assert(offset + replacement.Length + (input.Length - (offset + length)) == lengthToWrite);
-            
+
             output.Advance(lengthToWrite);
         }
         else
@@ -105,7 +114,7 @@ public sealed class GitIdentFilter : IGitFilter
             output.Write(replacement);
             output.Write(input[(offset + length)..]);
         }
-        
+
         return true;
     }
 
@@ -118,7 +127,9 @@ public sealed class GitIdentFilter : IGitFilter
 
             int end;
             if (tmp.StartsWith((byte)'$'))
+            {
                 end = idx + 4;
+            }
             else
             {
                 int idx2 = tmp.IndexOf((byte)'$');

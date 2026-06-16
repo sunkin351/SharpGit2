@@ -7,7 +7,9 @@ using System.Runtime.Intrinsics;
 using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
+
 using JetBrains.Annotations;
+
 using SharpGit2.Managed.Config;
 using SharpGit2.Managed.ReferenceDB;
 
@@ -26,7 +28,7 @@ public enum GitReferenceFormat
     Normal = 0,
     AllowOneLevel = 1,
     RefSpecPattern = 1 << 1,
-    RefSpecShorthand = 1 << 2,
+    RefSpecShorthand = 1 << 2
 }
 
 [PublicAPI]
@@ -41,13 +43,13 @@ public sealed partial class GitReference : IComparable<GitReference>
     public string ReferenceName { get; }
 
     public GitReferenceType ReferenceType { get; }
-    
+
     public string? SymbolicTarget { get; }
 
     private readonly GitObjectID _directTarget;
     internal readonly GitObjectID _peel;
-    
-    public ref readonly GitObjectID  DirectTarget => ref _directTarget;
+
+    public ref readonly GitObjectID DirectTarget => ref this._directTarget;
 
     public bool IsBranch => ReferenceNameIsBranch(this.ReferenceName);
 
@@ -61,14 +63,18 @@ public sealed partial class GitReference : IComparable<GitReference>
                                 && this.ReferenceName == Constants.GitHeadFile
                                 && this.Owner.References.LookupResolved(this.SymbolicTarget!) == null;
 
-    internal GitReference(string referenceName, GitObjectID target, GitObjectID? peel, GitReferenceDatabase? database = null)
+    internal GitReference(
+        string referenceName,
+        GitObjectID target,
+        GitObjectID? peel,
+        GitReferenceDatabase? database = null)
     {
         Debug.Assert(!string.IsNullOrWhiteSpace(referenceName));
-        
+
         this.ReferenceName = referenceName;
         this.ReferenceType = GitReferenceType.Direct;
-        _directTarget = target;
-        _peel = peel.GetValueOrDefault();
+        this._directTarget = target;
+        this._peel = peel.GetValueOrDefault();
         this.Database = database;
     }
 
@@ -76,13 +82,13 @@ public sealed partial class GitReference : IComparable<GitReference>
     {
         Debug.Assert(!string.IsNullOrWhiteSpace(referenceName));
         Debug.Assert(!string.IsNullOrWhiteSpace(symbolicTarget));
-        
+
         this.ReferenceName = referenceName;
         this.ReferenceType = GitReferenceType.Symbolic;
         this.SymbolicTarget = symbolicTarget;
         this.Database = database;
     }
-    
+
     public int CompareTo(GitReference? other)
     {
         ArgumentNullException.ThrowIfNull(other);
@@ -90,16 +96,21 @@ public sealed partial class GitReference : IComparable<GitReference>
         int cmp = this.ReferenceName.CompareTo(other.ReferenceName, StringComparison.InvariantCulture);
 
         if (cmp != 0)
+        {
             return cmp;
+        }
 
         var type1 = this.ReferenceType;
         var type2 = other.ReferenceType;
 
-        Debug.Assert(type1 is GitReferenceType.Symbolic or GitReferenceType.Direct
+        Debug.Assert(
+            type1 is GitReferenceType.Symbolic or GitReferenceType.Direct
             && type2 is GitReferenceType.Symbolic or GitReferenceType.Direct);
-        
+
         if (type1 != type2)
+        {
             return type1 == GitReferenceType.Symbolic ? -1 : 1;
+        }
 
         return type1 == GitReferenceType.Symbolic
             ? this.SymbolicTarget.CompareTo(other.SymbolicTarget, StringComparison.InvariantCulture)
@@ -110,7 +121,7 @@ public sealed partial class GitReference : IComparable<GitReference>
     {
         return this.ReferenceType switch
         {
-            GitReferenceType.Direct => new GitReference(referenceName, _directTarget, _peel, this.Database),
+            GitReferenceType.Direct => new GitReference(referenceName, this._directTarget, this._peel, this.Database),
             GitReferenceType.Symbolic => new GitReference(referenceName, this.SymbolicTarget!, this.Database),
             _ => throw new InvalidOperationException("Invalid reference type!")
         };
@@ -119,7 +130,9 @@ public sealed partial class GitReference : IComparable<GitReference>
     public void Delete()
     {
         if (this.ReferenceName == "HEAD")
+        {
             throw new InvalidOperationException("Cannot delete HEAD!");
+        }
 
         var database = this.Database
             ?? throw new InvalidOperationException("Reference was not initialized properly! (Not associated with a reference database)");
@@ -145,29 +158,33 @@ public sealed partial class GitReference : IComparable<GitReference>
     public GitReference SetTarget(in GitObjectID target, string? logMessage = null)
     {
         if (this.ReferenceType != GitReferenceType.Direct)
+        {
             throw new InvalidOperationException("Cannot set OID on a symbolic reference!");
+        }
 
         var database = this.Database ??
                        throw new InvalidOperationException(
                            "Reference was not initialized properly! (Not associated with a reference database)");
-        
+
         return database.Repository.References.CreateMatching(
             this.ReferenceName,
             in target,
             true,
-            in _directTarget,
+            in this._directTarget,
             logMessage);
     }
-    
+
     public GitReference SetTarget(string symbolicTarget, string? logMessage = null)
     {
         if (this.ReferenceType != GitReferenceType.Symbolic)
+        {
             throw new InvalidOperationException("Cannot set symbolic target on a direct reference!");
+        }
 
         var database = this.Database ??
                        throw new InvalidOperationException(
                            "Reference was not initialized properly! (Not associated with a reference database)");
-        
+
         return database.Repository.References.CreateMatching(
             this.ReferenceName,
             symbolicTarget,
@@ -194,7 +211,9 @@ public sealed partial class GitReference : IComparable<GitReference>
             var head = worktree.References.Lookup(Constants.GitHeadFile);
 
             if (head?.ReferenceType != GitReferenceType.Symbolic || head.SymbolicTarget != oldName)
+            {
                 continue;
+            }
 
             head.SetTarget(newName, null);
         }
@@ -214,20 +233,20 @@ public sealed partial class GitReference : IComparable<GitReference>
 
     public GitObject Peel(GitObjectType targetType = GitObjectType.Any)
     {
-        GitReference resolved = this.ReferenceType == GitReferenceType.Direct ? this : this.Resolve();
+        var resolved = this.ReferenceType == GitReferenceType.Direct ? this : this.Resolve();
 
         GitObject? target;
         // Peeling to a tag can't use the fully peeled object, since that always resolves to a commit.
         // So the peeled value is only used when it isn't zero and the target isn't a tag.
         try
         {
-            if (targetType != GitObjectType.Tag && !_peel.IsZero)
+            if (targetType != GitObjectType.Tag && !this._peel.IsZero)
             {
-                target = this.Owner.LookupObject(in _peel);
+                target = this.Owner.LookupObject(in this._peel);
             }
             else
             {
-                target = this.Owner.LookupObject(in _directTarget);
+                target = this.Owner.LookupObject(in this._directTarget);
             }
         }
         catch (Exception e)
@@ -258,14 +277,18 @@ public sealed partial class GitReference : IComparable<GitReference>
         return this.Database ?? throw new InvalidOperationException(
             "Reference was not initialized properly! (Not associated with a reference database, this is a bug inside SharpGit2)");
     }
-    
+
     internal static GitSignature LogSignature(GitRepository repo)
     {
         if (repo is { IdentityName: { Length: > 0 } name, IdentityEmail: { Length: > 0 } email })
+        {
             return GitSignature.Now(name, email);
+        }
 
         if (GitSignature.Default(repo) is GitSignature signature)
+        {
             return signature;
+        }
 
         return GitSignature.Now("unknown", "unknown");
     }
@@ -284,33 +307,40 @@ public sealed partial class GitReference : IComparable<GitReference>
     {
         return NormalizeReferenceName(null, referenceName, flags, false);
     }
-    
+
     public static string NormalizeReferenceName(string referenceName, GitReferenceFormat format)
     {
         ArgumentException.ThrowIfNullOrEmpty(referenceName);
 
         using var builder = new ArrayPoolBufferWriter<char>(Math.Max(256, referenceName.Length));
 
-        bool success = NormalizeReferenceName(builder, referenceName, format, throwIfInvalid: true);
+        bool success = NormalizeReferenceName(builder, referenceName, format, true);
         Debug.Assert(success);
 
         var written = builder.WrittenSpan;
-        
+
         return written.SequenceEqual(referenceName) ? referenceName : Utilities.GetPooledString(written);
     }
 
     private static readonly SearchValues<char> _invalidChars = SearchValues.Create(
         "\0\u0001\u0002\u0003\u0004\u0005\u0006\a\b\t\n\v\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\e\u001c\u001d\u001e\u001f ~^:\\?[");
+
     private static readonly SearchValues<string> _invalidSequences = SearchValues.Create(["..", "@{"], StringComparison.Ordinal);
 
-    internal static bool NormalizeReferenceName(IBufferWriter<char>? buffer, ReadOnlySpan<char> referenceName, GitReferenceFormat format, bool throwIfInvalid)
+    internal static bool NormalizeReferenceName(
+        IBufferWriter<char>? buffer,
+        ReadOnlySpan<char> referenceName,
+        GitReferenceFormat format,
+        bool throwIfInvalid)
     {
         const string GenericErrorMessage = "Provided reference name is invalid!";
 
         if (referenceName.IsEmpty)
         {
             if (throwIfInvalid)
+            {
                 ThrowInvalidSpec(GenericErrorMessage);
+            }
 
             return false;
         }
@@ -322,7 +352,7 @@ public sealed partial class GitReference : IComparable<GitReference>
             {
                 poolArray = ArrayPool<char>.Shared.Rent(Math.Max(64, referenceName.Length));
                 int written;
-                
+
                 // Loop until the buffer is big enough (only expect 0, 1, or maybe 2 iterations at most)
                 while (!referenceName.TryNormalize(poolArray, out written, NormalizationForm.FormC))
                 {
@@ -333,7 +363,7 @@ public sealed partial class GitReference : IComparable<GitReference>
 
                 referenceName = poolArray.AsSpan(0, written);
             }
-            
+
             if ((format & ValidationDisableFlag) != 0)
             {
                 buffer?.Write(referenceName);
@@ -345,22 +375,28 @@ public sealed partial class GitReference : IComparable<GitReference>
                 case ['/', ..]:
                 {
                     if (throwIfInvalid)
+                    {
                         ThrowInvalidSpec("Reference name cannot start with '/'");
+                    }
 
                     return false;
                 }
                 case [.., '/']:
                 {
                     if (throwIfInvalid)
-                        ThrowInvalidSpec("Reference name cannot end with '/'"); 
-                
+                    {
+                        ThrowInvalidSpec("Reference name cannot end with '/'");
+                    }
+
                     return false;
                 }
                 case [.., '.']:
                 {
                     if (throwIfInvalid)
-                        ThrowInvalidSpec("Reference name cannot end with '.'"); 
-                
+                    {
+                        ThrowInvalidSpec("Reference name cannot end with '.'");
+                    }
+
                     return false;
                 }
             }
@@ -369,16 +405,20 @@ public sealed partial class GitReference : IComparable<GitReference>
             if ((referenceName.StartsWith('^') ? referenceName[1..] : referenceName).ContainsAny(_invalidChars))
             {
                 if (throwIfInvalid)
+                {
                     ThrowInvalidSpec("Reference name has invalid characters!");
-                
+                }
+
                 return false;
             }
 
             if (referenceName.ContainsAny(_invalidSequences))
             {
                 if (throwIfInvalid)
+                {
                     ThrowInvalidSpec("Reference name cannot contain the sequences \"..\" or \"@{\"");
-                
+                }
+
                 return false;
             }
 
@@ -389,8 +429,10 @@ public sealed partial class GitReference : IComparable<GitReference>
                 if (globCount > 1)
                 {
                     if (throwIfInvalid)
-                        ThrowInvalidSpec("Reference name contains more than 1 glob! (A glob being '*')"); 
-                    
+                    {
+                        ThrowInvalidSpec("Reference name contains more than 1 glob! (A glob being '*')");
+                    }
+
                     return false;
                 }
             }
@@ -399,8 +441,11 @@ public sealed partial class GitReference : IComparable<GitReference>
                 if (globCount > 0)
                 {
                     if (throwIfInvalid)
-                        ThrowInvalidSpec("Reference name is not allowed to be a glob pattern! (Not allowed to contain '*')");
-                    
+                    {
+                        ThrowInvalidSpec(
+                            "Reference name is not allowed to be a glob pattern! (Not allowed to contain '*')");
+                    }
+
                     return false;
                 }
             }
@@ -416,20 +461,24 @@ public sealed partial class GitReference : IComparable<GitReference>
                 if ((format & GitReferenceFormat.AllowOneLevel) == 0)
                 {
                     if (throwIfInvalid)
+                    {
                         ThrowInvalidSpec("'One level' reference names are not allowed!");
-                    
+                    }
+
                     return false;
                 }
 
                 if ((format & GitReferenceFormat.RefSpecShorthand) == 0
-                    && !(IsAllCapsAndUnderscore(referenceName) || ((format & GitReferenceFormat.RefSpecPattern) != 0 && referenceName.SequenceEqual("*"))))
+                    && !(IsAllCapsAndUnderscore(referenceName) || ((format & GitReferenceFormat.RefSpecPattern) != 0
+                                                                   && referenceName.SequenceEqual("*"))))
                 {
                     if (throwIfInvalid)
-                    {
+
                         // TODO: Figure out what to say here
-                        ThrowInvalidSpec(GenericErrorMessage); 
+                    {
+                        ThrowInvalidSpec(GenericErrorMessage);
                     }
-                    
+
                     return false;
                 }
             }
@@ -441,11 +490,12 @@ public sealed partial class GitReference : IComparable<GitReference>
                 if (IsAllCapsAndUnderscore(referenceName[segments[0]]))
                 {
                     if (throwIfInvalid)
-                    {
+
                         // TODO: Figure out what to say here
-                        ThrowInvalidSpec(GenericErrorMessage); 
+                    {
+                        ThrowInvalidSpec(GenericErrorMessage);
                     }
-                    
+
                     return false;
                 }
             }
@@ -455,21 +505,25 @@ public sealed partial class GitReference : IComparable<GitReference>
 
             foreach (var range in segments)
             {
-                ReadOnlySpan<char> segment = referenceName[range];
+                var segment = referenceName[range];
 
                 if (segment.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
                 {
                     if (throwIfInvalid)
+                    {
                         ThrowInvalidSpec("Reference name segment cannot end with \".lock\"");
-                    
+                    }
+
                     return false;
                 }
 
                 if (segment[^1] == '.')
                 {
                     if (throwIfInvalid)
+                    {
                         ThrowInvalidSpec("Reference name segment cannot end with '.'");
-                    
+                    }
+
                     return false;
                 }
 
@@ -477,24 +531,24 @@ public sealed partial class GitReference : IComparable<GitReference>
                 {
                     Span<char> span;
                     int written;
-                    
+
                     if (writtenToBuilder)
                     {
                         span = buffer.GetSpan(1 + segment.Length);
 
                         span[0] = '/';
                         segment.CopyTo(span[1..]);
-                        
+
                         buffer.Advance(1 + segment.Length);
                     }
                     else
                     {
                         span = buffer.GetSpan(segment.Length);
-                        
+
                         segment.CopyTo(span);
-                        
+
                         buffer.Advance(segment.Length);
-                        
+
                         writtenToBuilder = true;
                     }
                 }
@@ -503,17 +557,21 @@ public sealed partial class GitReference : IComparable<GitReference>
         finally
         {
             if (poolArray != null)
+            {
                 ArrayPool<char>.Shared.Return(poolArray);
+            }
         }
-        
+
         return true;
 
         static bool IsAllCapsAndUnderscore(ReadOnlySpan<char> span)
         {
             Debug.Assert(span.Length > 0);
-            
+
             if (span[0] == '_' || span[^1] == '_')
+            {
                 return false;
+            }
 
             // Vectorized code
             if (Vector128.IsHardwareAccelerated && span.Length >= Vector128<ushort>.Count)
@@ -530,12 +588,14 @@ public sealed partial class GitReference : IComparable<GitReference>
                 while (i < lenMinusOneVec)
                 {
                     value = Vector128.LoadUnsafe(in data, (nuint)i);
-                    
+
                     cmp = Vector128.LessThanOrEqual(value - min, max);
                     cmp |= Vector128.Equals(value, underscore);
 
                     if (Vector128.EqualsAny(cmp, Vector128<ushort>.Zero))
+                    {
                         return false;
+                    }
 
                     i += Vector128<ushort>.Count;
                 }
@@ -546,7 +606,9 @@ public sealed partial class GitReference : IComparable<GitReference>
                 cmp |= Vector128.Equals(value, underscore);
 
                 if (Vector128.EqualsAny(cmp, Vector128<ushort>.Zero))
+                {
                     return false;
+                }
 
                 return true;
             }
@@ -575,7 +637,7 @@ public sealed partial class GitReference : IComparable<GitReference>
 
     internal static void ThrowIfInvalidReferenceName(ReadOnlySpan<char> referenceName, GitReferenceFormat format)
     {
-        bool success = NormalizeReferenceName(null, referenceName, format, throwIfInvalid: true);
+        bool success = NormalizeReferenceName(null, referenceName, format, true);
         Debug.Assert(success);
     }
 
@@ -598,24 +660,27 @@ public sealed partial class GitReference : IComparable<GitReference>
     {
         return referenceName.StartsWith(Constants.RefsTagsDir);
     }
-    
+
     internal static bool ReferenceNameIsNote(string referenceName)
     {
         return referenceName.StartsWith(Constants.RefsNotesDir);
     }
-    
-            
+
+
     internal static string ReferenceNormalizeForRepo(GitRepository repo, string name, bool validate)
     {
-        GitReferenceFormat flags = GitReferenceFormat.AllowOneLevel;
+        var flags = GitReferenceFormat.AllowOneLevel;
 
         if (repo.ConfigMapLookup(GitConfigMapItem.Precompose) != 0)
-            flags |= GitReference.PrecomposeUnicodeFlag;
+        {
+            flags |= PrecomposeUnicodeFlag;
+        }
 
         if (!validate)
-            flags |= GitReference.ValidationDisableFlag;
+        {
+            flags |= ValidationDisableFlag;
+        }
 
         return NormalizeReferenceName(name, flags);
     }
-
 }

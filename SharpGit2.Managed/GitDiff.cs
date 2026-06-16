@@ -2,6 +2,7 @@
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+
 using JetBrains.Annotations;
 
 namespace SharpGit2.Managed;
@@ -25,10 +26,12 @@ public enum GitDiffBinaryType
     /// There is no binary delta
     /// </summary>
     None,
+
     /// <summary>
     /// The binary data is the full contents of the file.
     /// </summary>
     Literal,
+
     /// <summary>
     /// The binary data is a delta that turns one side into the other.
     /// </summary>
@@ -54,7 +57,7 @@ public enum GitDiffFindFlags
     DontIgnoreWhitespace = 1 << 13,
     ExactMatchOnly = 1 << 14,
     BreakRewritesForRenamesOnly = 1 << 15,
-    RemoveUnmodified = 1 << 16,
+    RemoveUnmodified = 1 << 16
 }
 
 /// <summary>
@@ -90,14 +93,14 @@ public enum GitDiffFlags : uint
     /// <summary>
     /// file size value is known correct
     /// </summary>
-    ValidSize = 1 << 4,
+    ValidSize = 1 << 4
 }
 
 [Flags, PublicAPI]
 public enum GitDiffFormatEmailFlags
 {
     None = 0,
-    ExcludeSubjectPatchMarker = 1,
+    ExcludeSubjectPatchMarker = 1
 }
 
 [PublicAPI]
@@ -135,71 +138,86 @@ public enum GitDiffOptionFlags : uint
     /// Normal diff, the default
     /// </summary>
     Normal = 0,
+
     /// <summary>
     /// Reverse the sides of the diff
     /// </summary>
     Reverse = 1 << 0,
+
     /// <summary>
     /// Include ignored files in the diff
     /// </summary>
     IncludeIgnored = 1 << 1,
+
     /// <summary>
     /// Even with <see cref="IncludeIgnored"/>, an ignored directory is marked with a single entry in the diff.
     /// This flag adds every file under the directory as an IGNORED entry instead.
     /// </summary>
     RecurseIgnoredDirectories = 1 << 2,
+
     /// <summary>
     /// Include untracked files in the diff
     /// </summary>
     IncludeUntracked = 1 << 3,
+
     /// <summary>
-    /// With <see cref="IncludeUntracked"/> set, an untracked directory normally appears as one entry, the way
-    /// <c>git status</c> reports it. This flag lists every file inside untracked directories as UNTRACKED.
+    /// Even with <see cref="IncludeUntracked"/>, an untracked directory gets a single entry in the diff, as it does
+    /// in <c>git status</c>. This flag adds every file under untracked directories as an UNTRACKED entry instead.
     /// </summary>
     RecurseUntrackedDirectories = 1 << 4,
+
     /// <summary>
     /// Include unmodified files in the diff
     /// </summary>
     IncludeUnmodified = 1 << 5,
+
     /// <summary>
     /// Normally, a change of type between files is reported as a DELETED record for the old side and an ADDED
     /// record for the new side. This option makes it report a TYPECHANGE record instead.
     /// </summary>
     IncludeTypeChange = 1 << 6,
+
     /// <summary>
     /// Even with <see cref="IncludeTypeChange"/>, a change from a blob to a tree usually shows as a DELETED blob.
     /// This flag reports those as TYPECHANGE records, with the new file's mode set to a tree. The id of the tree
     /// isn't available.
     /// </summary>
     IncludeTypeChangeTrees = 1 << 7,
+
     /// <summary>
     /// Ignore file mode changes
     /// </summary>
     IgnoreFileMode = 1 << 8,
+
     /// <summary>
     /// Treat all submodules as unmodified
     /// </summary>
     IgnoreSubmodules = 1 << 9,
+
     /// <summary>
     /// Use case insensitive filename comparisons
     /// </summary>
     IgnoreCase = 1 << 10,
+
     /// <summary>
     /// Can be combined with <see cref="IgnoreCase"/>, so that a file whose case changed is reported as an add
     /// and a delete pair.
     /// </summary>
     IncludeCaseChange = 1 << 11,
+
     /// <summary>
     /// If the diff options have a pathspec, its paths are matched literally instead of as glob patterns. Each path
     /// must be the full path of a file or a directory; a trailing slash means that the path only matches a
     /// directory. A directory includes all of its children.
     /// </summary>
     DisablePathSpecMatch = 1 << 12,
+
     /// <summary>
     /// Skips updating the binary flag of delta records. Useful when iterating over a diff without the hunk and data
     /// callbacks, since no file needs to be loaded in full.
     /// </summary>
     SkipBinaryCheck = 1 << 13,
+
     /// <summary>
     /// When a diff meets an untracked directory, its contents are scanned for IGNORED and UNTRACKED entries, as
     /// <c>git status</c> does. A directory whose contents are all IGNORED is IGNORED; otherwise it is UNTRACKED.
@@ -207,72 +225,87 @@ public enum GitDiffOptionFlags : uint
     /// immediately, which differs from git.
     /// </summary>
     EnableFastUntrackedDirectories = 1 << 14,
+
     /// <summary>
     /// When a diff finds a file in the working directory whose stat information differs from the index, but whose id
     /// is the same, it writes the correct stat information into the index. Without this flag, a diff never changes
     /// the index.
     /// </summary>
     UpdateIndex = 1 << 15,
+
     /// <summary>
     /// Include unreadable files in the diff
     /// </summary>
     IncludeUnreadable = 1 << 16,
+
     /// <summary>
     /// Include unreadable files in the diff
     /// </summary>
     IncludeUnreadableAsUntracked = 1 << 17,
+
     /// <summary>
     /// Enables a heuristic that weighs indentation and whitespace. It often gives better output for ambiguous hunks.
     /// </summary>
     IndentHeuristic = 1 << 18,
+
     /// <summary>
     /// Ignore blank lines
     /// </summary>
     IgnoreBlankLines = 1 << 19,
+
     /// <summary>
     /// Treat all files as text: binary attributes and detection are disabled.
     /// </summary>
     ForceText = 1 << 20,
+
     /// <summary>
     /// Treat all files as binary, so no text diffs are made.
     /// </summary>
     ForceBinary = 1 << 21,
+
     /// <summary>
     /// Ignore all whitespace
     /// </summary>
     IgnoreWhitespace = 1 << 22,
+
     /// <summary>
     /// Ignore changes in amount of whitespace
     /// </summary>
     IgnoreWhitespaceChange = 1 << 23,
+
     /// <summary>
     /// Ignore whitespace at end of line
     /// </summary>
     IgnoreWhitespaceEOL = 1 << 24,
+
     /// <summary>
     /// When generating patch text, the content of untracked files is included. This turns on
     /// <see cref="IncludeUntracked"/> automatically, but not <see cref="RecurseUntrackedDirectories"/>; set that
     /// flag too to get the content of every untracked file.
     /// </summary>
     ShowUntrackedContent = 1 << 25,
+
     /// <summary>
     /// When generating output, include the names of unmodified files that are in the diff. Normally they are
     /// skipped by the formats that list files (such as name-only, name-status and raw). Even with this flag, they
     /// aren't included in the patch format.
     /// </summary>
     ShowUnmodified = 1 << 26,
+
     /// <summary>
     /// Use the "patience diff" algorithm
     /// </summary>
     Patience = 1 << 28,
+
     /// <summary>
     /// Take extra time to find minimal diff
     /// </summary>
     Minimal = 1 << 29,
+
     /// <summary>
     /// Include the deflate and delta information that <c>git apply</c> needs to apply the diff to binary files.
     /// </summary>
-    ShowBinary = 1 << 30,
+    ShowBinary = 1 << 30
 }
 
 [PublicAPI]
@@ -282,7 +315,7 @@ public enum GitDiffStatsFormat
     Full = 1 << 0,
     Short = 1 << 1,
     Number = 1 << 2,
-    IncludeSummary = 1 << 3,
+    IncludeSummary = 1 << 3
 }
 
 /// <summary>
@@ -380,11 +413,11 @@ public sealed class GitDiffDelta
 
     private string? GetPath()
     {
-        string? path = OldFile.Path;
+        string? path = this.OldFile.Path;
 
         if (path is null || this.Status is GitDeltaType.Added or GitDeltaType.Renamed or GitDeltaType.Copied)
         {
-            path = NewFile.Path;
+            path = this.NewFile.Path;
         }
 
         return path;
@@ -399,6 +432,7 @@ public sealed class GitDiffDelta
 
         private Comparer(StringComparison comparison)
         {
+            this.comparison = comparison;
         }
 
         public int Compare(GitDiffDelta? x, GitDiffDelta? y)
@@ -412,7 +446,7 @@ public sealed class GitDiffDelta
                 return -1;
             }
 
-            int cmp = string.Compare(x.GetPath(), y.GetPath(), comparison);
+            int cmp = string.Compare(x.GetPath(), y.GetPath(), this.comparison);
 
             return cmp != 0 ? cmp : (int)x.Status - (int)y.Status;
         }
@@ -427,10 +461,12 @@ public sealed class GitDiff : IEnumerable<GitDiffDelta>
 
     public IEnumerator<GitDiffDelta> GetEnumerator()
     {
-        if (_deltas.IsDefault || _deltas.Length == 0)
+        if (this._deltas.IsDefault || this._deltas.Length == 0)
+        {
             return Enumerable.Empty<GitDiffDelta>().GetEnumerator();
+        }
 
-        return ((IEnumerable<GitDiffDelta>)ImmutableCollectionsMarshal.AsArray(_deltas)!).GetEnumerator();
+        return ((IEnumerable<GitDiffDelta>)ImmutableCollectionsMarshal.AsArray(this._deltas)!).GetEnumerator();
     }
 
     IEnumerator IEnumerable.GetEnumerator()

@@ -6,9 +6,11 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+
 using CommunityToolkit.HighPerformance.Buffers;
 
 using SharpGit2.Managed.Internal;
+// ReSharper disable InconsistentlySynchronizedField
 
 namespace SharpGit2.Managed.Config.Backend;
 
@@ -38,40 +40,44 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
     public GitConfigFileBackend(string path)
     {
-        _file = new(path);
+        this._file = new ConfigFile(path);
     }
 
     public void Dispose()
     {
         // If the original value was already true, return.
         // Dispose() is allowed to be called multiple times without error.
-        if (Interlocked.Exchange(ref _disposed, true))
-            return;
-
-        lock (_valuesLock) // synchronize with any threads still using this object
+        if (Interlocked.Exchange(ref this._disposed, true))
         {
-            _nameLookup.Clear();
-            _entries.Clear();
-            _repository = null;
-            _file = default;
+            return;
+        }
+
+        lock (this._valuesLock) // synchronize with any threads still using this object
+        {
+            this._nameLookup.Clear();
+            this._entries.Clear();
+            this._repository = null;
+            this._file = default;
         }
     }
 
     public bool Delete(string name)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
         string key = GitConfig.NormalizeName(name);
 
-        lock (_valuesLock)
+        lock (this._valuesLock)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ObjectDisposedException.ThrowIf(this._disposed, this);
 
             var entry = this.GetUnique(key);
 
             if (entry == null)
+            {
                 return false;
+            }
 
             this.ConfigFileWrite(name, key, null, null);
             return true;
@@ -80,15 +86,15 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
     public bool DeleteMultiVar(string key, Regex regex)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         throw new NotImplementedException();
     }
 
     public GitConfigEntry? Get(string name)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var key = GitConfig.NormalizeName(name);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+        string key = GitConfig.NormalizeName(name);
 
         return this.GetInternal(key);
     }
@@ -97,18 +103,18 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
     {
         if (!this.IsReadOnly)
         {
-            lock (_valuesLock)
+            lock (this._valuesLock)
             {
                 this.RefreshNoLock();
 
-                _ = _nameLookup.TryGetValue(key, out var value);
+                _ = this._nameLookup.TryGetValue(key, out var value);
 
                 return value.Entry; // may be null if not found
             }
         }
         else
         {
-            _ = _nameLookup.TryGetValue(key, out var value);
+            _ = this._nameLookup.TryGetValue(key, out var value);
 
             return value.Entry;
         }
@@ -116,17 +122,19 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
     public void Lock()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
-        if (_locked)
+        if (this._locked)
+        {
             throw new InvalidOperationException();
+        }
 
-        _lockedBuffer = new GitFileBuffer(_file.Path, default, GitConfig.FileMode);
+        this._lockedBuffer = new GitFileBuffer(this._file.Path, default, GitConfig.FileMode);
 
         char[]? content = null;
         try
         {
-            using var stream = File.OpenRead(_file.Path); // open/readonly
+            using var stream = File.OpenRead(this._file.Path); // open/readonly
 
             int length = Encoding.UTF8.GetMaxCharCount(checked((int)stream.Length));
 
@@ -134,73 +142,76 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
             content = ArrayPool<char>.Shared.Rent(length);
 
-            _lockedContentLength = reader.Read(content, 0, length);
+            this._lockedContentLength = reader.Read(content, 0, length);
             Debug.Assert(reader.EndOfStream);
 
-            _lockedContent = content;
+            this._lockedContent = content;
         }
         catch
         {
             // Ensure a consistent state
-            _lockedBuffer.Dispose();
-            _lockedBuffer = null;
+            this._lockedBuffer.Dispose();
+            this._lockedBuffer = null;
 
             if (content != null)
+            {
                 ArrayPool<char>.Shared.Return(content);
+            }
 
-            _lockedContent = null;
-            _locked = false;
+            this._lockedContent = null;
+            this._locked = false;
 
             throw;
         }
 
-        _locked = true;
+        this._locked = true;
     }
 
     public void Unlock(bool success)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!_locked)
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+        if (!this._locked)
+        {
             throw new InvalidOperationException();
+        }
 
-        Debug.Assert(_lockedBuffer != null && _lockedContent != null);
+        Debug.Assert(this._lockedBuffer != null && this._lockedContent != null);
 
         if (success)
         {
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(
-                Encoding.UTF8.GetMaxByteCount(_lockedContentLength));
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetMaxByteCount(this._lockedContentLength));
 
             try
             {
-                int written = Encoding.UTF8.GetBytes(_lockedContent.AsSpan(0, _lockedContentLength), buffer);
+                int written = Encoding.UTF8.GetBytes(this._lockedContent.AsSpan(0, this._lockedContentLength), buffer);
 
-                _lockedBuffer.Write(buffer.AsSpan(0, written));
+                this._lockedBuffer.Write(buffer.AsSpan(0, written));
             }
             finally
             {
                 ArrayPool<byte>.Shared.Return(buffer);
             }
 
-            _lockedBuffer.Commit();
+            this._lockedBuffer.Commit();
         }
 
-        _lockedBuffer.Dispose();
-        _lockedBuffer = null;
+        this._lockedBuffer.Dispose();
+        this._lockedBuffer = null;
 
-        var tmp = _lockedContent;
-        _lockedContent = null;
+        char[]? tmp = this._lockedContent;
+        this._lockedContent = null;
         ArrayPool<char>.Shared.Return(tmp);
-        _lockedContentLength = 0;
+        this._lockedContentLength = 0;
 
-        _locked = false;
+        this._locked = false;
     }
 
     public void Open(GitConfigLevel level, GitRepository? repo)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
-        _level = level;
-        _repository = repo;
+        this._level = level;
+        this._repository = repo;
 
         // Like git, a config file that can't be read is ignored rather than failing. This matters for sandboxed apps on
         // macOS, where the config files may not be readable.
@@ -214,32 +225,32 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         {
             // This object is not expected to be accessed from multiple threads during this phase.
             // Forego the lock.
-            ConfigFileRead(repo, ref this._file, level, 0);
+            this.ConfigFileRead(repo, ref this._file, level, 0);
         }
         catch
         {
             // Ensure consistent state if an exception is thrown
-            _nameLookup.Clear();
-            _entries.Clear();
-            _file.Clear();
+            this._nameLookup.Clear();
+            this._entries.Clear();
+            this._file.Clear();
             throw;
         }
     }
 
     public void Set(string name, string? value)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         this.ThrowIfReadOnly();
 
-        var key = GitConfig.NormalizeName(name);
+        string key = GitConfig.NormalizeName(name);
 
         if (value != null)
         {
             value = EscapeValue(value);
         }
 
-        lock (_valuesLock)
+        lock (this._valuesLock)
         {
             var existing = this.GetUnique(key);
 
@@ -254,75 +265,80 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
     public void SetMultiVar(string key, Regex regex, string? value)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentNullException.ThrowIfNull(regex);
 
-        lock (_valuesLock)
+        lock (this._valuesLock)
         {
-            ConfigFileWrite(key, GitConfig.NormalizeName(key), regex, value);
+            this.ConfigFileWrite(key, GitConfig.NormalizeName(key), regex, value);
         }
     }
 
     public IGitConfigBackend Snapshot()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         return new GitConfigSnapshotBackend(this);
     }
 
     public IEnumerator<GitConfigEntry> GetEnumerator()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
 
         List<ConfigListEntry> entries;
 
-        lock (_valuesLock)
+        lock (this._valuesLock)
         {
             this.RefreshNoLock();
 
-            entries = [.. _entries]; // make a copy of all current entries
+            entries = [.. this._entries]; // make a copy of all current entries
         }
 
         return entries.GetEnumerator();
     }
 
-    IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator()
+    {
+        return this.GetEnumerator();
+    }
 
     private void RefreshFromReader(TextReader reader)
     {
         this.ThrowIfReadOnly();
 
-        lock (_valuesLock)
+        lock (this._valuesLock)
         {
-            _nameLookup.Clear();
-            _entries.Clear();
+            this._nameLookup.Clear();
+            this._entries.Clear();
 
-            ConfigFileRead(_repository, ref _file, _level, 0, reader);
+            this.ConfigFileRead(this._repository, ref this._file, this._level, 0, reader);
         }
     }
 
     private void RefreshNoLock()
     {
         if (this.IsReadOnly)
-            return;
-
-        if (!_file.IsModified())
         {
             return;
         }
 
-        _file.ClearIncludes();
+        if (!this._file.IsModified())
+        {
+            return;
+        }
 
-        _nameLookup.Clear();
-        _entries.Clear();
+        this._file.ClearIncludes();
 
-        ConfigFileRead(_repository, ref _file, _level, 0);
+        this._nameLookup.Clear();
+        this._entries.Clear();
+
+        this.ConfigFileRead(this._repository, ref this._file, this._level, 0);
     }
 
     private void Refresh()
     {
-        lock (_valuesLock)
+        lock (this._valuesLock)
         {
             this.RefreshNoLock();
         }
@@ -340,10 +356,15 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
         using var reader = new StreamReader(stream);
 
-        ConfigFileRead(repo, ref file, level, depth, reader);
+        this.ConfigFileRead(repo, ref file, level, depth, reader);
     }
 
-    private void ConfigFileRead(GitRepository? repo, ref ConfigFile file, GitConfigLevel level, int depth, TextReader reader)
+    private void ConfigFileRead(
+        GitRepository? repo,
+        ref ConfigFile file,
+        GitConfigLevel level,
+        int depth,
+        TextReader reader)
     {
         Debug.Assert(depth >= 0);
 
@@ -375,7 +396,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
         try
         {
-            if (_locked)
+            if (this._locked)
             {
                 if (this._lockedContent != null)
                 {
@@ -384,9 +405,9 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             }
             else
             {
-                file = new GitFileBuffer(_file.Path, GitFileBuffer.Flags.HashSHA256, GitConfig.FileMode);
+                file = new GitFileBuffer(this._file.Path, GitFileBuffer.Flags.HashSHA256, GitConfig.FileMode);
 
-                using var stream = new StreamReader(_file.Path);
+                using var stream = new StreamReader(this._file.Path);
 
                 int read;
                 while ((read = stream.Read(content.GetSpan())) > 0)
@@ -395,7 +416,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
                 }
             }
 
-            var parser = new GitConfigParser(new MemoryTextReader(content.WrittenMemory), _file.Path);
+            var parser = new GitConfigParser(new MemoryTextReader(content.WrittenMemory), this._file.Path);
 
             int dot = key.LastIndexOf('.');
             Debug.Assert(dot >= 0);
@@ -419,33 +440,38 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
             parser.Parse(callbacks);
 
-            if (_locked)
+            if (this._locked)
             {
                 var builder = callbacks.TextBuilder;
                 int length = builder.Length;
 
-                if (length > _lockedContent!.Length)
+                if (length > this._lockedContent!.Length)
                 {
-                    ArrayPool<char>.Shared.Return(_lockedContent);
-                    _lockedContent = ArrayPool<char>.Shared.Rent(length);
+                    ArrayPool<char>.Shared.Return(this._lockedContent);
+                    this._lockedContent = ArrayPool<char>.Shared.Rent(length);
                 }
 
-                Debug.Assert((uint)_lockedContent.Length <= (uint)length);
+                Debug.Assert((uint)this._lockedContent.Length <= (uint)length);
 
-                builder.CopyTo(0, _lockedContent, 0, length);
-                _lockedContentLength = length;
+                builder.CopyTo(0, this._lockedContent, 0, length);
+                this._lockedContentLength = length;
             }
             else
             {
                 using (var writer = new StreamWriter(file!.GetWriteStream(), leaveOpen: true))
+                {
                     writer.Write(callbacks.TextBuilder);
+                }
 
-                file.Commit(_file.Checksum);
-                _file.TimeStamp = DateTime.UtcNow;
+                file.Commit(this._file.Checksum);
+                this._file.TimeStamp = DateTime.UtcNow;
 
                 // Refresh from written data
                 this.ConfigFileRead(
-                    _repository, ref _file, _level, 0,
+                    this._repository,
+                    ref this._file,
+                    this._level,
+                    0,
                     new SequenceTextReader(callbacks.TextBuilder.ToReadOnlySequence()));
             }
         }
@@ -457,13 +483,17 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
     private ConfigListEntry? GetUnique(string key)
     {
-        if (_nameLookup.TryGetValue(key, out var value))
+        if (this._nameLookup.TryGetValue(key, out var value))
         {
             if (value.Multivar)
+            {
                 throw new Git2Exception("Entry is not unique due to being a multivar!");
+            }
 
             if (value.Entry.IncludeDepth > 0)
+            {
                 throw new Git2Exception("Entry is not unique due to being included!");
+            }
 
             return value.Entry;
         }
@@ -523,14 +553,18 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
     internal static string EscapeValue(string value)
     {
         if (string.IsNullOrEmpty(value))
+        {
             return "";
+        }
 
         ReadOnlySpan<char> input = value;
 
         int idx = input.IndexOfAny(_escapeSearch);
 
         if (idx < 0)
+        {
             return value;
+        }
 
         var builder = new StringBuilder();
         int position = 0;
@@ -561,7 +595,9 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
     private void ThrowIfReadOnly()
     {
         if (this.IsReadOnly)
+        {
             Throw();
+        }
 
         static void Throw()
         {
@@ -576,7 +612,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         map_head.Entry = entry;
         map_head.Multivar = exists;
 
-        _entries.AddLast(entry);
+        this._entries.AddLast(entry);
     }
 
     private struct ConfigFile
@@ -587,12 +623,12 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         private ConfigFile[] IncludesArray;
         private int IncludeCount;
 
-        public readonly Span<ConfigFile> Includes => IncludesArray.AsSpan(0, IncludeCount);
+        public readonly Span<ConfigFile> Includes => this.IncludesArray.AsSpan(0, this.IncludeCount);
 
         public ConfigFile(string path)
         {
-            Path = path;
-            IncludesArray = [];
+            this.Path = path;
+            this.IncludesArray = [];
         }
 
         public void Clear()
@@ -606,8 +642,8 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
         public void ClearIncludes()
         {
-            Array.Clear(IncludesArray, 0, IncludeCount);
-            IncludeCount = 0;
+            Array.Clear(this.IncludesArray, 0, this.IncludeCount);
+            this.IncludeCount = 0;
         }
 
         public bool IsModified()
@@ -635,7 +671,9 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             for (int i = 0; i < len; ++i)
             {
                 if (array[i].IsModified())
+                {
                     return true;
+                }
             }
 
             return false;
@@ -667,7 +705,12 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         {
         }
 
-        public void OnVariable(GitConfigParser parser, string? currentSection, string variableName, string? variableValue, ReadOnlySpan<char> line)
+        public void OnVariable(
+            GitConfigParser parser,
+            string? currentSection,
+            string variableName,
+            string? variableValue,
+            ReadOnlySpan<char> line)
         {
             string name = currentSection == null ? variableName : string.Create(currentSection.Length + 1 + variableName.Length, (currentSection, variableName), (output, args) =>
             {
@@ -693,14 +736,14 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
                 && name.StartsWith(includeIfText)
                 && name.EndsWith(DotPathText))
             {
-                ParseConditionalInclude(name, variableValue);
+                this.ParseConditionalInclude(name, variableValue);
             }
         }
 
         private void ParseInclude(string file)
         {
-            var directory = Path.GetDirectoryName(this.ConfigFile.Path)!;
-            var path = IncludedPath(directory, file);
+            string directory = Path.GetDirectoryName(this.ConfigFile.Path)!;
+            string path = IncludedPath(directory, file);
 
             ref var include = ref this.ConfigFile.AllocateFile();
 
@@ -723,7 +766,11 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             }
         }
 
-        internal static bool DoMatchGitdir(GitRepository repo, string configFile, string condition, bool caseInsensitive)
+        internal static bool DoMatchGitdir(
+            GitRepository repo,
+            string configFile,
+            string condition,
+            bool caseInsensitive)
         {
             string pattern;
 
@@ -769,7 +816,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         {
             // Don't use GitRepository.GetHead() here: looking up HEAD creates the ODB, which reads the repo's config (for keys
             // like core.precomposeUnicode). Parsing the config right now would then recurse endlessly.
-            var headPath = Path.Join(repo.RepositoryPath, Constants.GitHeadFile);
+            string headPath = Path.Join(repo.RepositoryPath, Constants.GitHeadFile);
             var reference = File.ReadAllText(headPath).AsSpan().TrimEnd();
 
             const string expectedPrefix = Constants.GitSymRef + Constants.RefsHeadsDir;
@@ -801,15 +848,18 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         private void ParseConditionalInclude(string section, string? file)
         {
             if (this.Repo == null || file == null)
+            {
                 return;
+            }
 
-            Debug.Assert(section.Length > includeIfText.Length + DotPathText.Length
+            Debug.Assert(
+                section.Length > includeIfText.Length + DotPathText.Length
                 && section.StartsWith(includeIfText)
                 && section.EndsWith(DotPathText));
 
-            ReadOnlySpan<char> condition = section.AsSpan()[includeIfText.Length..^DotPathText.Length];
+            var condition = section.AsSpan()[includeIfText.Length..^DotPathText.Length];
 
-            foreach (var (prefix, match) in Conditions)
+            foreach ((string prefix, var match) in Conditions)
             {
                 if (condition.StartsWith(prefix))
                 {
@@ -839,22 +889,24 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
         public ConfigFileModifyParseCallbacks(int builderCapacity = 1024)
         {
-            TextBuilder = new StringBuilder(builderCapacity);
-            _bufferedComments = new();
+            this.TextBuilder = new StringBuilder(builderCapacity);
+            this._bufferedComments = new StringBuilder();
         }
 
         public void OnComment(GitConfigParser parser, ReadOnlySpan<char> line)
         {
-            _bufferedComments.Append(line);
+            this._bufferedComments.Append(line);
             if (!line.EndsWith('\n'))
-                _bufferedComments.Append('\n');
+            {
+                this._bufferedComments.Append('\n');
+            }
         }
 
         public void OnEndOfFile(GitConfigParser parser, string? currentSection)
         {
             this.AppendAndClearComments();
 
-            if ((this.PreparedRegex == null || !_preparedRegexReplaced) && this.Value != null)
+            if ((this.PreparedRegex == null || !this._preparedRegexReplaced) && this.Value != null)
             {
                 if (currentSection == null || currentSection != this.Section)
                 {
@@ -867,25 +919,32 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
         public void OnSection(GitConfigParser parser, string currentSection, ReadOnlySpan<char> line)
         {
-            if (_inSection && this.PreparedRegex == null && this.Value != null)
+            if (this._inSection && this.PreparedRegex == null && this.Value != null)
             {
                 this.WriteValue();
             }
 
-            _inSection = this.Section == currentSection;
+            this._inSection = this.Section == currentSection;
 
             this.AppendAndClearComments();
 
             this.TextBuilder.Append(line);
             if (!line.EndsWith('\n'))
+            {
                 this.TextBuilder.Append('\n');
+            }
         }
 
-        public void OnVariable(GitConfigParser parser, string? currentSection, string variableName, string? variableValue, ReadOnlySpan<char> line)
+        public void OnVariable(
+            GitConfigParser parser,
+            string? currentSection,
+            string variableName,
+            string? variableValue,
+            ReadOnlySpan<char> line)
         {
             this.AppendAndClearComments();
 
-            bool has_matched = _inSection && this.Name == variableName;
+            bool has_matched = this._inSection && this.Name == variableName;
 
             if (has_matched && this.PreparedRegex != null)
             {
@@ -897,15 +956,19 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
                 this.TextBuilder.Append(line);
 
                 if (!line.EndsWith('\n'))
+                {
                     this.TextBuilder.Append('\n');
+                }
 
                 return;
             }
 
-            _preparedRegexReplaced = true;
+            this._preparedRegexReplaced = true;
 
             if (this.Value == null)
+            {
                 return;
+            }
 
             this.WriteValue();
         }
@@ -936,7 +999,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
         private void WriteValue()
         {
-            var value = this.Value;
+            string? value = this.Value;
             bool shouldQuote = ShouldQuoteValue(value);
 
             var builder = this.TextBuilder;
@@ -959,14 +1022,16 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             if (string.IsNullOrEmpty(value)
                 || char.IsWhiteSpace(value[0])
                 || char.IsWhiteSpace(value[^1]))
+            {
                 return true;
+            }
 
             return value.ContainsAny(';', '#');
         }
 
         private void AppendAndClearComments()
         {
-            var comments = _bufferedComments;
+            var comments = this._bufferedComments;
 
             this.TextBuilder.Append(comments);
             comments.Clear();

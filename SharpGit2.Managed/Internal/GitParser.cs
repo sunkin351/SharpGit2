@@ -9,24 +9,28 @@ internal class GitParser : IDisposable
 
     private char[] _buffer = new char[1024]; // Buffer containing buffered text from the stream
 
-    protected ReadOnlySpan<char> RawBuffer => _buffer;
+    protected ReadOnlySpan<char> RawBuffer => this._buffer;
 
     /// <summary>
     /// Beginning index of the current line into the buffer, also the start of the presently buffered data
     /// </summary>
     protected int LineStart { get; private set; }
+
     /// <summary>
     /// Length of the current line
     /// </summary>
     protected int LineLength { get; private set; }
+
     /// <summary>
     /// Length of the buffered data, starting from <see cref="LineStart"/>
     /// </summary>
     protected int DataLength { get; private set; }
+
     /// <summary>
     /// 1-based index of the current line (0 means no data has been read yet)
     /// </summary>
     protected int LineNumber { get; private set; }
+
     /// <summary>
     /// We've reached the end of the stream, but there may still be buffered data
     /// </summary>
@@ -41,43 +45,51 @@ internal class GitParser : IDisposable
 
     protected void Reset(TextReader reader, bool ownsReader)
     {
-        if (_ownsReader && _contentReader is { } lastReader)
+        if (this._ownsReader && this._contentReader is { } lastReader)
+        {
             lastReader.Dispose();
+        }
 
-        _contentReader = reader;
-        _ownsReader = ownsReader;
-        LineStart = 0;
-        LineLength = 0;
-        DataLength = 0;
-        LineNumber = 0;
-        FinalLine = false;
-        LinePosition = 0;
+        this._contentReader = reader;
+        this._ownsReader = ownsReader;
+        this.LineStart = 0;
+        this.LineLength = 0;
+        this.DataLength = 0;
+        this.LineNumber = 0;
+        this.FinalLine = false;
+        this.LinePosition = 0;
     }
 
     public void Dispose()
     {
-        if (_ownsReader)
-            _contentReader?.Dispose();
+        if (this._ownsReader)
+        {
+            this._contentReader?.Dispose();
+        }
 
-        _contentReader = null;
-        _ownsReader = false;
+        this._contentReader = null;
+        this._ownsReader = false;
     }
 
     protected ReadOnlySpan<char> GetCurrentLine()
     {
-        if (LineLength == 0)
+        if (this.LineLength == 0)
         {
             if (!this.AdvanceToNextLine())
+            {
                 return default;
+            }
         }
 
-        return _buffer.AsSpan(LineStart, LineLength);
+        return this._buffer.AsSpan(this.LineStart, this.LineLength);
     }
 
     public bool AdvanceToNextLine()
     {
         if (this.FinalLine)
+        {
             return false;
+        }
 
         int currentLineLen = this.LineLength;
 
@@ -86,7 +98,7 @@ internal class GitParser : IDisposable
 
         while (true)
         {
-            int newLength = _buffer.AsSpan(this.LineStart, this.DataLength).IndexOf('\n');
+            int newLength = this._buffer.AsSpan(this.LineStart, this.DataLength).IndexOf('\n');
 
             if (newLength >= 0)
             {
@@ -99,11 +111,11 @@ internal class GitParser : IDisposable
 
             if (this.FinalLine)
             {
-                this.LineLength = DataLength;
+                this.LineLength = this.DataLength;
                 this.LineNumber += 1;
                 this.LinePosition = 0;
 
-                return DataLength != 0;
+                return this.DataLength != 0;
             }
 
             if (!this.ReadMore())
@@ -115,29 +127,30 @@ internal class GitParser : IDisposable
 
     private bool ReadMore()
     {
-        var reader = _contentReader ?? throw new InvalidOperationException();
-        int dataLen = DataLength;
+        var reader = this._contentReader ?? throw new InvalidOperationException();
+        int dataLen = this.DataLength;
 
         if (dataLen > 0)
         {
-            if (LineStart > 0)
+            if (this.LineStart > 0)
             {
                 // Shift the remaining data to the beginning of the buffer
-                Array.Copy(_buffer, LineStart, _buffer, 0, dataLen);
-                LineStart = 0;
+                Array.Copy(this._buffer, this.LineStart, this._buffer, 0, dataLen);
+                this.LineStart = 0;
             }
-            else if (dataLen == _buffer.Length)
+            else if (dataLen == this._buffer.Length)
             {
                 // Resize the buffer if there's no more room for new data
                 var newBuffer = new char[checked(dataLen * 2)];
 
-                Array.Copy(_buffer, newBuffer, dataLen); // Assume the remaining data has already been shifted to the beginning of the buffer
+                // Assume the remaining data has already been shifted to the beginning of the buffer
+                Array.Copy(_buffer, newBuffer, dataLen);
 
-                _buffer = newBuffer;
+                this._buffer = newBuffer;
             }
         }
 
-        Span<char> buffer = _buffer.AsSpan(dataLen);
+        var buffer = this._buffer.AsSpan(dataLen);
 
         int readChars = reader.Read(buffer);
 
@@ -146,10 +159,10 @@ internal class GitParser : IDisposable
             return false;
         }
 
-        DataLength += readChars;
+        this.DataLength += readChars;
         return true;
     }
-    
+
     public ReadOnlySpan<char> GetRemainingLine()
     {
         return this.GetCurrentLine().Slice(this.LinePosition);
@@ -222,7 +235,9 @@ internal class GitParser : IDisposable
 
         var remaining = this.GetRemainingLine();
 
-        if (remaining.Length >= hexSize && GitObjectID.TryParsePrefix(remaining, out result, out ushort nibbleLen) && nibbleLen == hexSize)
+        if (remaining.Length >= hexSize
+            && GitObjectID.TryParsePrefix(remaining, out result, out ushort nibbleLen)
+            && nibbleLen == hexSize)
         {
             bool success = this.AdvanceCount(hexSize);
             Debug.Assert(success);
@@ -259,7 +274,9 @@ internal class GitParser : IDisposable
                 while (position < remainingLine.Length)
                 {
                     if (!char.IsWhiteSpace(remainingLine[position]))
+                    {
                         break;
+                    }
 
                     position += 1;
                 }

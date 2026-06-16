@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
+
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.Config.Backend;
@@ -17,7 +18,8 @@ internal sealed class GitConfigParser : GitParser
     {
         void OnSection(GitConfigParser parser, string currentSection, ReadOnlySpan<char> line);
 
-        void OnVariable(GitConfigParser parser,
+        void OnVariable(
+            GitConfigParser parser,
             string? currentSection,
             string variableName,
             string? variableValue,
@@ -42,7 +44,7 @@ internal sealed class GitConfigParser : GitParser
         while (this.AdvanceToNextLine())
         {
         restart:
-            ReadOnlySpan<char> currentLine = this.GetRemainingLine();
+            var currentLine = this.GetRemainingLine();
             int line_len = currentLine.Length;
 
             if (!this.TryPeek(true, out char c)
@@ -63,7 +65,9 @@ internal sealed class GitConfigParser : GitParser
                     callbacks.OnSection(this, currentSection, currentLine);
 
                     if (this.TryPeek(true, out c))
+                    {
                         goto restart;
+                    }
 
                     break;
 
@@ -77,7 +81,7 @@ internal sealed class GitConfigParser : GitParser
                     break;
                 default: // assume variable declaration
                 {
-                    var (name, value) = this.ParseVariable(ref line_len);
+                    (string name, string? value) = this.ParseVariable(ref line_len);
 
                     callbacks.OnVariable(this, currentSection, name, value, currentLine);
 
@@ -91,15 +95,15 @@ internal sealed class GitConfigParser : GitParser
 
     private static bool IsKeyCharacter(char c)
     {
-        return char.IsAsciiLetterOrDigit(c) | c == '-';
+        return char.IsAsciiLetterOrDigit(c) | (c == '-');
     }
 
     private static int StripComments(ref ReadOnlySpan<char> line, int in_quotes)
     {
         int quote_count = in_quotes, backslash_count = 0;
 
-        ReadOnlySpan<char> ptr = line;
-        int i = 0;
+        var ptr = line;
+        var i = 0;
 
         while (i < ptr.Length)
         {
@@ -111,7 +115,7 @@ internal sealed class GitConfigParser : GitParser
                 }
             }
 
-            if (ptr[i] is ';' or '#' && (quote_count % 2) == 0 && (backslash_count % 2) == 0)
+            if (ptr[i] is ';' or '#' && quote_count % 2 == 0 && backslash_count % 2 == 0)
             {
                 ptr = ptr[..i];
                 break;
@@ -129,16 +133,22 @@ internal sealed class GitConfigParser : GitParser
     private int ParseSubsectionHeader(ReadOnlySpan<char> line, int pos, StringBuilder name)
     {
         while ((uint)pos < (uint)line.Length && char.IsWhiteSpace(line[pos]))
+        {
             pos += 1;
+        }
 
         if ((uint)pos >= (uint)line.Length || line[pos] != '\"')
+        {
             this.ThrowError(0, "Missing quotation marks in section header");
+        }
 
         int firstQuote = pos;
         int lastQuote = line.LastIndexOf('\"');
 
         if (firstQuote == lastQuote)
+        {
             this.ThrowError(0, "Missing closing quotation mark in section header");
+        }
 
         int quoteLen = lastQuote - (firstQuote + 1);
 
@@ -158,7 +168,9 @@ internal sealed class GitConfigParser : GitParser
             {
                 pos += 1;
                 if ((uint)pos >= (uint)line.Length)
+                {
                     this.ThrowError(pos, "Unexpected end-of-file in section header");
+                }
 
                 c = line[pos];
             }
@@ -199,7 +211,7 @@ internal sealed class GitConfigParser : GitParser
             char c = name[i];
             if (char.IsWhiteSpace(c))
             {
-                int result = ParseSubsectionHeader(name, i, builder);
+                int result = this.ParseSubsectionHeader(name, i, builder);
                 sectionName = builder.ToString();
                 return result;
             }
@@ -219,11 +231,15 @@ internal sealed class GitConfigParser : GitParser
         return i + 1;
     }
 
-    private void UnescapeLine(ReadOnlySpan<char> source, ref int quote_count, IBufferWriter<char> bufferWriter, out bool is_multi)
+    private void UnescapeLine(
+        ReadOnlySpan<char> source,
+        ref int quote_count,
+        IBufferWriter<char> bufferWriter,
+        out bool is_multi)
     {
         is_multi = false;
 
-        Span<char> buffer = bufferWriter.GetSpan(source.Length);
+        var buffer = bufferWriter.GetSpan(source.Length);
 
         Debug.Assert(buffer.Length >= source.Length);
 
@@ -274,7 +290,9 @@ internal sealed class GitConfigParser : GitParser
         while (multline)
         {
             if (!this.AdvanceToNextLine())
+            {
                 break; // EOF
+            }
 
             var line = this.GetCurrentLine();
 
@@ -282,9 +300,11 @@ internal sealed class GitConfigParser : GitParser
 
             int quoteCount = StripComments(ref line, in_quotes);
             if (line.IsEmpty)
+            {
                 continue;
+            }
 
-            UnescapeLine(line, ref quoteCount, bufferWriter, out multline);
+            this.UnescapeLine(line, ref quoteCount, bufferWriter, out multline);
 
             in_quotes = quoteCount;
         }
@@ -307,7 +327,9 @@ internal sealed class GitConfigParser : GitParser
         }
 
         if (name_end == 0)
+        {
             this.ThrowError(0, "Invalid configuration key");
+        }
 
         int value_start = name_end;
 
@@ -355,7 +377,7 @@ internal sealed class GitConfigParser : GitParser
 
             if (multiline)
             {
-                ParseMultilineVariable(valueTextBuffer, quote_count % 2, ref line_len);
+                this.ParseMultilineVariable(valueTextBuffer, quote_count % 2, ref line_len);
             }
 
             value = valueTextBuffer.WrittenSpan.ToString();

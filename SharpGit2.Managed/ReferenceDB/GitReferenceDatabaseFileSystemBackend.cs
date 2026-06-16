@@ -25,7 +25,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         CannotPeel = 1 << 2,
         Shadowed = 1 << 3
     }
-    
+
     private enum Peeling
     {
         None,
@@ -40,14 +40,14 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         public GitObjectID Peel;
         public PackRefFlags Flags;
         public string Name;
-        
+
         public void Write(StreamWriter writer)
         {
             Span<char> buffer = stackalloc char[GitObjectID.MaxHexSize];
 
             bool success = this.Oid.TryFormat(buffer, out int written);
             Debug.Assert(success);
-            
+
             writer.Write(buffer.Slice(0, written));
             writer.Write(' ');
             writer.Write(this.Name);
@@ -57,7 +57,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             {
                 success = this.Peel.TryFormat(buffer, out written);
                 Debug.Assert(success);
-                
+
                 writer.Write('^');
                 writer.Write(buffer.Slice(0, written));
                 writer.Write('\n');
@@ -78,11 +78,11 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     private readonly Lock _lock = new();
     private DateTime _packedRefsStamp;
     private SortedCache _referenceCache;
-    
+
     public GitReferenceDatabaseFileSystemBackend(GitRepository repo)
     {
-        _repository = repo;
-        _objectIdType = repo.ObjectIdType;
+        this._repository = repo;
+        this._objectIdType = repo.ObjectIdType;
 
         if (repo.RepositoryPath != null)
         {
@@ -94,28 +94,31 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             this._commonPath = SetupNamespace(repo, repo.CommonDirectory);
         }
 
-        _referenceCache = new SortedCache(Path.Combine(_commonPath, PackedRefsFile));
+        this._referenceCache = new SortedCache(Path.Combine(this._commonPath, PackedRefsFile));
 
         if (repo.ConfigMapLookup(GitConfigMapItem.IgnoreCase) != 0)
         {
-            _iteratorFlags |= GitIteratorFlags.IgnoreCase;
+            this._iteratorFlags |= GitIteratorFlags.IgnoreCase;
         }
 
         if (repo.ConfigMapLookup(GitConfigMapItem.Precompose) != 0)
         {
-            _iteratorFlags |= GitIteratorFlags.PrecomposeUnicode;
+            this._iteratorFlags |= GitIteratorFlags.PrecomposeUnicode;
         }
 
-        _fsync = GitRepository.FSyncGitDir || repo.ConfigMapLookup(GitConfigMapItem.FSyncObjectFiles) != 0;
+        this._fsync = GitRepository.FSyncGitDir || repo.ConfigMapLookup(GitConfigMapItem.FSyncObjectFiles) != 0;
 
-        _iteratorFlags |= GitIteratorFlags.DescendSymlinks;
+        this._iteratorFlags |= GitIteratorFlags.DescendSymlinks;
     }
 
     private bool _disposed = false;
+
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, true))
+        if (Interlocked.Exchange(ref this._disposed, true))
+        {
             return;
+        }
     }
 
     public void Initialize(string? headTarget, UnixFileMode mode, ReferenceDatabaseBackendInitFlags flags)
@@ -130,14 +133,14 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                 _ => mode
             };
 
-            FileSystemHelpers.CreateDirectory(Path.Combine(_gitPath, Constants.RefsHeadsDir), dmode);
-            FileSystemHelpers.CreateDirectory(Path.Combine(_gitPath, Constants.RefsTagsDir), dmode);
+            FileSystemHelpers.CreateDirectory(Path.Combine(this._gitPath, Constants.RefsHeadsDir), dmode);
+            FileSystemHelpers.CreateDirectory(Path.Combine(this._gitPath, Constants.RefsTagsDir), dmode);
         }
 
         if (headTarget != null)
         {
-            string headFilePath = Path.Combine(_gitPath, Constants.GitHeadFile);
-            
+            string headFilePath = Path.Combine(this._gitPath, Constants.GitHeadFile);
+
             if ((flags & ReferenceDatabaseBackendInitFlags.ForceHead) != 0 || !File.Exists(headFilePath))
             {
                 File.WriteAllText(headFilePath, $"{Constants.GitSymRef}{headTarget}\n");
@@ -147,25 +150,27 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public bool Exists(string referenceName)
     {
-        var refPath = LoosePath(_gitPath, referenceName);
+        string refPath = LoosePath(this._gitPath, referenceName);
 
         if (File.Exists(refPath))
+        {
             return true;
-        
+        }
+
         this.PackedReload();
 
-        return _referenceCache.Contains(referenceName);
+        return this._referenceCache.Contains(referenceName);
     }
 
     public GitReference? Lookup(string referenceName)
     {
-        GitReference? reference = this.LooseLookup(referenceName);
-        
+        var reference = this.LooseLookup(referenceName);
+
         if (reference == null)
         {
             this.PackedReload();
-            
-            if (_referenceCache.TryLookup(referenceName, out var entry))
+
+            if (this._referenceCache.TryLookup(referenceName, out var entry))
             {
                 reference = new GitReference(referenceName, entry.Oid, entry.Peel);
             }
@@ -184,20 +189,20 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         public EnumerableCommon(GitReferenceDatabaseFileSystemBackend backend, string? glob)
         {
-            Backend = backend;
-            Glob = glob;
-            
+            this.Backend = backend;
+            this.Glob = glob;
+
             string? pathPrefix = OptimizePrefix(glob);
-            
+
             this.LoadPaths(backend._commonPath, false, pathPrefix);
 
             if (backend._repository.IsWorktree)
             {
                 this.LoadPaths(backend._gitPath!, true, pathPrefix);
             }
-            
+
             backend.PackedReload();
-            Cache = backend._referenceCache.Copy(true);
+            this.Cache = backend._referenceCache.Copy(true);
         }
 
         private void LoadPaths(string rootPath, bool worktree, string? pathPrefix)
@@ -207,17 +212,23 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             foreach (string path in Directory.EnumerateFiles(searchRootPath, "*", SearchOption.AllDirectories))
             {
                 if (path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+                {
                     continue;
+                }
 
                 string referenceName = Path.GetRelativePath(rootPath, path);
 
                 if (OperatingSystem.IsWindows())
+                {
                     referenceName = referenceName.Replace('\\', '/');
+                }
 
                 if (worktree)
                 {
                     if (!IsPerWorktreeRef(referenceName))
+                    {
                         continue;
+                    }
                 }
                 else if (this.Backend._repository.IsWorktree && IsPerWorktreeRef(referenceName))
                 {
@@ -225,10 +236,12 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                 }
 
                 if (this.Glob != null && WildMatch.Match(this.Glob, referenceName, 0) != WildMatch.Result.Match)
+                {
                     continue;
-                
+                }
+
                 referenceName = Utilities.GetPooledString(referenceName); // deduplicate if possible
-                
+
                 this.Loose.Add(referenceName);
             }
         }
@@ -239,30 +252,33 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         return new ReferenceEnumerable(this, glob);
     }
 
-    private sealed class ReferenceEnumerable(GitReferenceDatabaseFileSystemBackend backend, string? glob) : IEnumerable<GitReference>
+    private sealed class ReferenceEnumerable(GitReferenceDatabaseFileSystemBackend backend, string? glob)
+        : IEnumerable<GitReference>
     {
         private EnumerableCommon _common = new(backend, glob);
 
         public IEnumerator<GitReference> GetEnumerator()
         {
-            var seenNames = new HashSet<string>(_common.Loose.Count);
-            
-            foreach (var name in _common.Loose)
+            var seenNames = new HashSet<string>(this._common.Loose.Count);
+
+            foreach (string name in this._common.Loose)
             {
-                if (_common.Backend.LooseLookup(name) is {} reference)
+                if (this._common.Backend.LooseLookup(name) is { } reference)
                 {
                     seenNames.Add(name);
-                
+
                     yield return reference;
                 }
             }
 
-            foreach (var (name, entry) in _common.Cache.Map)
+            foreach ((string name, var entry) in this._common.Cache.Map)
             {
                 if (seenNames.Contains(name))
+                {
                     continue;
-                
-                if (_common.Glob != null && WildMatch.Match(_common.Glob, name, 0) != WildMatch.Result.Match)
+                }
+
+                if (this._common.Glob != null && WildMatch.Match(this._common.Glob, name, 0) != WildMatch.Result.Match)
                 {
                     continue;
                 }
@@ -271,7 +287,10 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             }
         }
 
-        IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator()
+        {
+            return this.GetEnumerator();
+        }
     }
 
     public IEnumerable<string> EnumerateReferenceNames(string? glob)
@@ -285,29 +304,31 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         public ReferenceNameEnumerable(GitReferenceDatabaseFileSystemBackend backend, string? glob)
         {
-            _common = new EnumerableCommon(backend, glob);
+            this._common = new EnumerableCommon(backend, glob);
         }
-        
+
         public IEnumerator<string> GetEnumerator()
         {
-            var seenNames = new HashSet<string>(_common.Loose.Count);
-            
-            foreach (var name in _common.Loose)
+            var seenNames = new HashSet<string>(this._common.Loose.Count);
+
+            foreach (string name in this._common.Loose)
             {
-                if (_common.Backend.LooseLookup_Exists(name))
+                if (this._common.Backend.LooseLookup_Exists(name))
                 {
                     seenNames.Add(name);
-                
+
                     yield return name;
                 }
             }
 
-            foreach (var name in _common.Cache.Map.Keys)
+            foreach (string name in this._common.Cache.Map.Keys)
             {
                 if (seenNames.Contains(name))
+                {
                     continue;
-                
-                if (_common.Glob != null && WildMatch.Match(_common.Glob, name, 0) != WildMatch.Result.Match)
+                }
+
+                if (this._common.Glob != null && WildMatch.Match(this._common.Glob, name, 0) != WildMatch.Result.Match)
                 {
                     continue;
                 }
@@ -316,7 +337,10 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             }
         }
 
-        IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator()
+        {
+            return this.GetEnumerator();
+        }
     }
 
     private static readonly SearchValues<char> _optimizePrefix_SearchCharacters = SearchValues.Create("?*[\\");
@@ -324,19 +348,23 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     private static string OptimizePrefix(string? glob)
     {
         if (string.IsNullOrEmpty(glob))
+        {
             return "refs/";
+        }
 
         ReadOnlySpan<char> span = glob;
 
-        var idx = span.IndexOfAny(_optimizePrefix_SearchCharacters);
+        int idx = span.IndexOfAny(_optimizePrefix_SearchCharacters);
 
         int lastSep = (idx < 0 ? span : span.Slice(0, idx)).LastIndexOf('/');
 
         if (lastSep < 0)
+        {
             return "refs/";
+        }
 
-        ReadOnlySpan<char> prefix = span.Slice(0, lastSep + 1);
-        
+        var prefix = span.Slice(0, lastSep + 1);
+
         return prefix.StartsWith("refs/") ? prefix.ToString() : $"refs/{prefix}";
     }
 
@@ -345,7 +373,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         this.ThrowIfReferencePathNotAvailable(reference.ReferenceName, null, force);
 
         using var @lock = this.LooseLock(reference.ReferenceName);
-        
+
         this.WriteTail(reference, @lock, true, who, message);
     }
 
@@ -354,7 +382,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         this.ThrowIfReferencePathNotAvailable(reference.ReferenceName, null, force);
 
         using var @lock = this.LooseLock(reference.ReferenceName);
-        
+
         this.WriteTail(reference, @lock, true, who, message, old_target);
     }
 
@@ -363,7 +391,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         this.ThrowIfReferencePathNotAvailable(reference.ReferenceName, null, force);
 
         using var @lock = this.LooseLock(reference.ReferenceName);
-        
+
         this.WriteTail(reference, @lock, true, who, message, in old_target);
     }
 
@@ -373,14 +401,14 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         var oldReference = this.Lookup(old_name) ?? throw new GitReferenceException($"Original reference '{old_name}' does not exist!");
         GitReference newReference;
-        
+
         using (var @lock = this.LooseLock(oldReference.ReferenceName))
         {
             newReference = oldReference.WithReferenceName(new_name);
-        
+
             this.DeleteTail(@lock, old_name);
         }
-        
+
         using var lock2 = this.LooseLock(newReference.ReferenceName);
 
         this.ReflogRename(old_name, new_name);
@@ -395,27 +423,27 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     public void Delete(string referenceName)
     {
         using var _lock = this.LooseLock(referenceName);
-        
+
         this.ReflogDelete(referenceName);
-        
+
         this.DeleteTail(_lock, referenceName);
     }
 
     public void Delete(string referenceName, string old_target)
     {
         using var @lock = this.LooseLock(referenceName);
-        
+
         this.ReflogDelete(referenceName);
-        
+
         this.DeleteTail(@lock, referenceName, old_target);
     }
 
     public void Delete(string referenceName, in GitObjectID old_target)
     {
         using var @lock = this.LooseLock(referenceName);
-        
+
         this.ReflogDelete(referenceName);
-        
+
         this.DeleteTail(@lock, referenceName, in old_target);
     }
 
@@ -454,20 +482,27 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         }
     }
 
-    private void WriteTail(GitReference reference, GitFileBuffer file, bool updateReflog, GitSignature signature, string? message)
+    private void WriteTail(
+        GitReference reference,
+        GitFileBuffer file,
+        bool updateReflog,
+        GitSignature signature,
+        string? message)
     {
         bool shouldNotUpdate = reference.ReferenceType switch
         {
-            GitReferenceType.Direct => DoesOldValueMatch(reference.ReferenceName, in reference.DirectTarget),
-            GitReferenceType.Symbolic => DoesOldValueMatch(reference.ReferenceName, reference.SymbolicTarget!)
+            GitReferenceType.Direct => this.DoesOldValueMatch(reference.ReferenceName, in reference.DirectTarget),
+            GitReferenceType.Symbolic => this.DoesOldValueMatch(reference.ReferenceName, reference.SymbolicTarget!)
         };
 
         if (shouldNotUpdate) // Do not update when old and new value match
+        {
             return;
+        }
 
         if (updateReflog)
         {
-            if (_repository.ReferenceDatabase.ShouldWriteReferenceLog(reference))
+            if (this._repository.ReferenceDatabase.ShouldWriteReferenceLog(reference))
             {
                 this.ReflogAppend(reference, null, null, signature, message);
                 MaybeAppendHead(reference, signature, message);
@@ -478,55 +513,79 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         void MaybeAppendHead(GitReference reference, GitSignature who, string? message)
         {
-            if (!_repository.ReferenceDatabase.ShouldWriteHeadReferenceLog(reference))
+            if (!this._repository.ReferenceDatabase.ShouldWriteHeadReferenceLog(reference))
+            {
                 return;
+            }
 
-            if (!_repository.References.TryNameToId(reference.ReferenceName, out GitObjectID oldId))
+            if (!this._repository.References.TryNameToId(reference.ReferenceName, out var oldId))
+            {
                 oldId = default;
+            }
 
-            var head = _repository.References.Lookup(Constants.GitHeadFile);
-        
+            var head = this._repository.References.Lookup(Constants.GitHeadFile);
+
             this.ReflogAppend(head, oldId, reference.DirectTarget, who, message);
         }
     }
-    
-    private void WriteTail(GitReference reference, GitFileBuffer file, bool updateReflog, GitSignature signature, string? message, string oldSymbolicTarget)
+
+    private void WriteTail(
+        GitReference reference,
+        GitFileBuffer file,
+        bool updateReflog,
+        GitSignature signature,
+        string? message,
+        string oldSymbolicTarget)
     {
-        if (!DoesOldValueMatch(reference.ReferenceName, oldSymbolicTarget))
+        if (!this.DoesOldValueMatch(reference.ReferenceName, oldSymbolicTarget))
+        {
             throw new GitReferenceException("Old reference value does not match!");
-        
+        }
+
         this.WriteTail(reference, file, updateReflog, signature, message);
     }
-    
-    private void WriteTail(GitReference reference, GitFileBuffer file, bool updateReflog, GitSignature signature, string? message, in GitObjectID oldDirectTarget)
+
+    private void WriteTail(
+        GitReference reference,
+        GitFileBuffer file,
+        bool updateReflog,
+        GitSignature signature,
+        string? message,
+        in GitObjectID oldDirectTarget)
     {
-        if (!DoesOldValueMatch(reference.ReferenceName, in oldDirectTarget))
+        if (!this.DoesOldValueMatch(reference.ReferenceName, in oldDirectTarget))
+        {
             throw new GitReferenceException("Old reference value does not match!");
-        
+        }
+
         this.WriteTail(reference, file, updateReflog, signature, message);
     }
-    
+
     private void DeleteTail(GitFileBuffer file, string referenceName)
     {
         this.PackedDelete(referenceName);
         this.LooseDelete(referenceName);
-        
+
         this.PruneRefs(referenceName, null);
     }
 
     private void DeleteTail(GitFileBuffer file, string referenceName, string oldSymbolicTarget)
     {
         if (!this.DoesOldValueMatch(referenceName, oldSymbolicTarget))
+        {
             throw new GitReferenceException("Old reference value does not match!");
-        
+        }
+
         this.DeleteTail(file, referenceName);
     }
-    
+
     private void DeleteTail(GitFileBuffer file, string referenceName, in GitObjectID oldDirectTarget)
     {
         if (!this.DoesOldValueMatch(referenceName, in oldDirectTarget))
+        {
             throw new GitReferenceException("Old reference value does not match!");
-        
+        }
+
         this.DeleteTail(file, referenceName);
     }
 
@@ -535,10 +594,14 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         var reference = this.Lookup(referenceName);
 
         if (reference == null)
+        {
             return oldTarget.IsZero;
+        }
 
         if (reference.ReferenceType != GitReferenceType.Direct)
+        {
             return false;
+        }
 
         return GitObjectID.Equals(in reference.DirectTarget, in oldTarget);
     }
@@ -548,10 +611,14 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         var reference = this.Lookup(referenceName);
 
         if (reference == null)
+        {
             return false;
+        }
 
         if (reference.ReferenceType != GitReferenceType.Direct)
+        {
             return false;
+        }
 
         return reference.SymbolicTarget == oldTarget;
     }
@@ -565,13 +632,13 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             throw new GitReferenceException(
                 $"Failed to write reference '{newName}': a reference with that name already exists.");
         }
-        
-        _referenceCache.Lock.EnterReadLock();
+
+        this._referenceCache.Lock.EnterReadLock();
         try
         {
-            foreach (var refName in _referenceCache.Keys)
+            foreach (string refName in this._referenceCache.Keys)
             {
-                if (!IsReferenceAvailable(oldName, newName, refName))
+                if (!this.IsReferenceAvailable(oldName, newName, refName))
                 {
                     throw new GitReferenceException($"Path to reference '{newName}' collides with an existing path");
                 }
@@ -579,7 +646,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         }
         finally
         {
-            _referenceCache.Lock.ExitReadLock();
+            this._referenceCache.Lock.ExitReadLock();
         }
     }
 
@@ -587,7 +654,9 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     {
         if (oldName == null || oldName != thisRef)
         {
-            var (compareLength, lead) = thisRef.Length < newName.Length ? (thisRef.Length, newName) : (newName.Length, thisRef);
+            (int compareLength, string lead) = thisRef.Length < newName.Length
+                ? (thisRef.Length, newName)
+                : (newName.Length, thisRef);
 
             if (newName.AsSpan(0, compareLength).SequenceEqual(thisRef.AsSpan(0, compareLength))
                 && (uint)compareLength < (uint)lead.Length
@@ -601,7 +670,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     }
 
     #region Reference Logs
-    
+
     public bool HasLog(string refname)
     {
         return File.Exists(this.ReflogPath(refname));
@@ -614,16 +683,18 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         Share = FileShare.ReadWrite,
         UnixCreateMode = OperatingSystem.IsWindows() ? null : Constants.ReflogMode
     };
-        
+
     public void EnsureLog(string refname)
     {
-        var path = this.ReflogPath(refname);
+        string path = this.ReflogPath(refname);
 
         if (File.Exists(path))
+        {
             return;
-        
+        }
+
         FileSystemHelpers.CreateDirectory(Path.GetDirectoryName(path)!, Constants.ReflogDirMode);
-        
+
         try
         {
             File.Open(path, _ensureLog_Options).Dispose();
@@ -636,9 +707,9 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public GitReferenceLog ReflogRead(string referenceName)
     {
-        var log = new GitReferenceLog(referenceName, _objectIdType);
+        var log = new GitReferenceLog(referenceName, this._objectIdType);
 
-        var logPath = this.ReflogPath(referenceName);
+        string logPath = this.ReflogPath(referenceName);
 
         StreamReader reader;
         try
@@ -657,18 +728,24 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         {
             GitReferenceLogEntry entry = default;
 
-            if (!parser.AdvanceObjectId(_objectIdType, out entry.ObjectID_Old)
+            if (!parser.AdvanceObjectId(this._objectIdType, out entry.ObjectID_Old)
                 || !parser.AdvanceExpected(" ")
-                || !parser.AdvanceObjectId(_objectIdType, out entry.ObjectID_Current))
+                || !parser.AdvanceObjectId(this._objectIdType, out entry.ObjectID_Current))
+            {
                 continue;
+            }
 
             var remaining = parser.GetRemainingLine();
             int end = remaining.IndexOfAny('\t', '\n');
             if (end < 0)
+            {
                 end = remaining.Length;
+            }
 
             if (!GitSignature.TryParse(remaining.Slice(0, end), out entry.Committer))
+            {
                 continue;
+            }
 
             parser.AdvanceCount(end);
 
@@ -680,25 +757,30 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
                 entry.Message = remaining.ToString();
             }
-            
+
             log.Entries.Add(entry);
         }
-        
+
         return log;
     }
 
     public void ReflogWrite(GitReferenceLog reflog)
     {
-        using GitFileBuffer _lock = this.LockReflog(reflog.ReferenceName);
+        using var _lock = this.LockReflog(reflog.ReferenceName);
 
-        using (var writer = new StreamWriter(_lock.GetWriteStream(), leaveOpen: true))
+        using (var writer = new StreamWriter(_lock.GetWriteStream()))
         {
             foreach (var entry in reflog.Entries)
             {
-                SerializeReflogEntry(writer, in entry.ObjectID_Old, in entry.ObjectID_Current, entry.Committer, entry.Message);
+                SerializeReflogEntry(
+                    writer,
+                    in entry.ObjectID_Old,
+                    in entry.ObjectID_Current,
+                    entry.Committer,
+                    entry.Message);
             }
         }
-        
+
         _lock.Commit();
     }
 
@@ -706,16 +788,18 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     {
         string normalized = GitReference.NormalizeReferenceName(new_name, GitReferenceFormat.AllowOneLevel);
 
-        string repoPath = _repository.RepositoryPath;
-        
+        string repoPath = this._repository.RepositoryPath;
+
         string oldPath = Path.Combine(repoPath, Constants.ReflogDir, old_name);
 
         if (!Path.Exists(oldPath))
+        {
             return;
-        
+        }
+
         string newPath = Path.Combine(repoPath, Constants.ReflogDir, normalized);
-        
-        string tempPath = LoosePath(Path.Combine(repoPath,  Constants.ReflogDir), "temp_reflog");
+
+        string tempPath = LoosePath(Path.Combine(repoPath, Constants.ReflogDir), "temp_reflog");
 
         FileSystemHelpers.MakeTemporary(ref tempPath, Constants.ReflogMode);
 
@@ -725,11 +809,13 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             if (Directory.Exists(newPath))
             {
                 if (!FileSystemHelpers.DeleteDirectoryRecursive(newPath))
+                {
                     throw new Git2Exception("Cannot replace directory that contains existing reference logs");
+                }
             }
             else
             {
-                var parent = Path.GetDirectoryName(newPath);
+                string? parent = Path.GetDirectoryName(newPath);
                 if (!Directory.Exists(parent))
                 {
                     FileSystemHelpers.CreateDirectory(parent, Constants.ReflogDirMode);
@@ -763,13 +849,13 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         {
             File.Delete(path);
         }
-        
+
         this.PruneRefs(name, Constants.ReflogDir);
     }
-    
+
     private string ReflogPath(string referenceName)
     {
-        return ReflogPath(_repository, referenceName);
+        return ReflogPath(this._repository, referenceName);
     }
 
     private static string ReflogPath(GitRepository repo, string referenceName)
@@ -785,12 +871,12 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     private GitFileBuffer LockReflog(string referenceName)
     {
-        if (!GitPath.PathStringIsValid(_repository, referenceName, 0, GitPath.DefaultValidation))
+        if (!GitPath.PathStringIsValid(this._repository, referenceName, 0, GitPath.DefaultValidation))
         {
             throw new Git2Exception($"Invalid reference name '{referenceName}'");
         }
-        
-        string logPath = ReflogPath(_repository, referenceName);
+
+        string logPath = ReflogPath(this._repository, referenceName);
 
         if (!File.Exists(logPath))
         {
@@ -807,14 +893,16 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         GitSignature who,
         string? message)
     {
-        var repo = _repository;
+        var repo = this._repository;
 
         bool isSymbolic = reference.ReferenceType == GitReferenceType.Symbolic;
 
         if (isSymbolic
             && reference.ReferenceName != Constants.GitHeadFile
             && !(oldId.HasValue && newId.HasValue))
+        {
             return;
+        }
 
         GitObjectID old_id = oldId ?? repo.References.NameToId(reference.ReferenceName),
             new_id = default;
@@ -854,16 +942,18 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         }
 
         using var appendStream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.None);
-        
+
         using (var writer = new StreamWriter(appendStream, leaveOpen: true))
         {
             SerializeReflogEntry(writer, in old_id, in new_id, who, message);
         }
 
-        if (_fsync)
+        if (this._fsync)
+        {
             appendStream.Flush(true);
+        }
     }
-    
+
     internal static void SerializeReflogEntry(
         TextWriter writer,
         in GitObjectID oid_old,
@@ -878,13 +968,13 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         writer.Write(span.Slice(0, written));
         writer.Write(' ');
-        
+
         success = oid_new.TryFormat(span, out written);
         Debug.Assert(success);
-        
+
         writer.Write(span.Slice(0, written));
         writer.Write(' ');
-        
+
         if (committer.TryFormat(span, out written, "tc"))
         {
             writer.Write(span.Slice(0, written));
@@ -897,7 +987,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         if (message != null)
         {
             writer.Write('\t');
-            
+
             var messageSpan = message.AsSpan().TrimEnd();
 
             if (!messageSpan.Contains('\n'))
@@ -908,7 +998,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             else if (messageSpan.Length <= span.Length)
             {
                 messageSpan.Replace(span, '\n', ' ');
-                
+
                 writer.Write(span.Slice(0, messageSpan.Length));
             }
             else
@@ -926,10 +1016,10 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                 }
             }
         }
-        
+
         writer.Write('\n');
     }
-    
+
     // This is marked `internal` to allow unit testing
     internal static void SerializeReflogEntry(
         IBufferWriter<char> buffer,
@@ -938,7 +1028,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         GitSignature committer,
         string? message)
     {
-        Span<char> span = buffer.GetSpan(GitObjectID.MaxHexSize * 2 + 2);
+        var span = buffer.GetSpan(GitObjectID.MaxHexSize * 2 + 2);
 
         bool success = oid_old.TryFormat(span, out int written);
         Debug.Assert(success);
@@ -949,10 +1039,10 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         success = oid_new.TryFormat(span.Slice(toAdvance), out written);
         Debug.Assert(success);
-            
+
         toAdvance += written;
         span[toAdvance] = ' ';
-            
+
         buffer.Advance(toAdvance + 1);
 
         if (committer.TryFormat(buffer.GetSpan(64), out written, "tc"))
@@ -973,7 +1063,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             destination[0] = '\t';
             messageSpan.Replace(destination[1..], '\n', ' ');
             destination[messageSpan.Length + 1] = '\n';
-                
+
             buffer.Advance(messageSpan.Length + 2);
         }
         else
@@ -988,25 +1078,31 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     private static string SetupNamespace(GitRepository repo, string @in)
     {
         if (repo.Namespace == null)
+        {
             return @in;
+        }
 
         StringBuilder path = new(@in);
         if (!Path.EndsInDirectorySeparator(@in))
+        {
             path.Append('/');
-        
+        }
+
         ReadOnlySpan<char> namespaceStr = repo.Namespace;
         foreach (var range in namespaceStr.Split('/'))
         {
             (int start, int length) = range.GetOffsetAndLength(namespaceStr.Length);
 
             if (length == 0)
+            {
                 continue;
-            
+            }
+
             path.Append("refs/namespaces/").Append(namespaceStr.Slice(start, length)).Append('/');
         }
 
-        string pathStr = path.ToString();
-        
+        var pathStr = path.ToString();
+
         // Creates the entire path leading up to the directory, as well as the directory itself
         FileSystemHelpers.CreateDirectory(pathStr + "refs", Constants.FileModeAllPermissions);
 
@@ -1027,19 +1123,23 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     private void PackedReload()
     {
-        int oidHexSize = _objectIdType.HexSize;
+        int oidHexSize = this._objectIdType.HexSize;
 
-        if (_gitPath == null)
+        if (this._gitPath == null)
+        {
             return;
+        }
 
-        var cache = _referenceCache;
+        var cache = this._referenceCache;
         cache.Lock.EnterWriteLock();
         try
         {
             // TODO: potentially move this outside of the write lock (Needs more research)
             var currentWriteTime = File.GetLastWriteTimeUtc(cache.Path);
             if (currentWriteTime == cache.FileTimeStamp)
+            {
                 return;
+            }
 
             string text;
             using (var stream = new FileStream(cache.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -1048,17 +1148,19 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                 currentWriteTime = File.GetLastWriteTimeUtc(stream.SafeFileHandle); // Possible to have changed in between now and the previous call
                 text = reader.ReadToEnd();
             }
-            
+
             cache.Clear(false);
 
             int scan = 0;
             while ((uint)scan < (uint)text.Length && text[scan] == '#')
             {
                 scan = text.IndexOf('\n', scan);
-                
+
                 if (scan < 0)
+                {
                     goto parseFailed;
-                
+                }
+
                 scan += 1;
             }
 
@@ -1067,17 +1169,21 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                 while (scan < text.Length)
                 {
                     PackRef packRef = default;
-                    
+
                     packRef.Oid = GitObjectID.Parse(text.AsSpan(scan, oidHexSize));
                     scan += oidHexSize;
-                
+
                     if (text[scan++] != ' ')
+                    {
                         goto parseFailed;
+                    }
 
                     int eol = text.IndexOf('\n', scan);
 
                     if (eol < 0)
+                    {
                         goto parseFailed;
+                    }
 
                     int endOfReferenceName = text[eol - 1] == '\r' ? eol - 1 : eol;
 
@@ -1096,7 +1202,10 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                         {
                             scan = text.IndexOf('\n', scan);
                             if (scan < 0)
+                            {
                                 goto parseFailed;
+                            }
+
                             scan += 1;
                         }
 
@@ -1106,21 +1215,23 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                     {
                         packRef.Flags |= PackRefFlags.CannotPeel;
                     }
-                    
+
                     cache.InsertOrUpdate(packRef);
                 }
             }
             catch (Exception e)
             {
                 if (e is NullReferenceException or IndexOutOfRangeException)
+                {
                     throw; // Bug in the code, let that pass as itself
-                
+                }
+
                 goto parseFailed;
             }
 
             cache.FileTimeStamp = currentWriteTime;
             return;
-        
+
         parseFailed:
             cache.Clear(false);
             throw new Git2Exception("Corrupted packed references file!");
@@ -1133,7 +1244,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     private void PackedWrite()
     {
-        var cache = _referenceCache;
+        var cache = this._referenceCache;
 
         cache.Lock.EnterWriteLock();
         try
@@ -1147,13 +1258,15 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                 // packed refs header
                 // Is not in fact required, but may as well include it.
                 writer.Write("# pack-refs with: peeled fully-peeled sorted \n");
-                
-                foreach (var key in cache.Keys)
+
+                foreach (string key in cache.Keys)
                 {
                     ref var packref = ref CollectionsMarshal.GetValueRefOrNullRef(cache.Map, key);
 
                     if (Unsafe.IsNullRef(ref packref)) // catch a bug and report it as what it truly is. A missing 
+                    {
                         throw new KeyNotFoundException();
+                    }
 
                     this.PackedFindPeel(ref packref);
 
@@ -1162,9 +1275,9 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             }
 
             file.Commit();
-            
+
             this.PackedRemoveLoose();
-            
+
             cache.Updated();
         }
         finally
@@ -1178,8 +1291,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         this.PackedReload();
 
         bool found = false;
-        
-        var cache = _referenceCache;
+
+        var cache = this._referenceCache;
         cache.Lock.EnterWriteLock();
         try
         {
@@ -1193,17 +1306,21 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         {
             cache.Lock.ExitWriteLock();
         }
-        
+
         if (found)
+        {
             this.PackedWrite();
+        }
     }
 
     private void PackedFindPeel(ref PackRef packref)
     {
         if ((packref.Flags & PackRefFlags.HasPeel) != 0 || (packref.Flags & PackRefFlags.CannotPeel) != 0)
+        {
             return;
-        
-        var obj = _repository.Objects.Lookup(in packref.Oid);
+        }
+
+        var obj = this._repository.Objects.Lookup(in packref.Oid);
 
         if (obj.ObjectType == GitObjectType.Tag)
         {
@@ -1216,15 +1333,17 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     private void PackedRemoveLoose()
     {
-        Debug.Assert(_referenceCache.Lock.IsWriteLockHeld);
+        Debug.Assert(this._referenceCache.Lock.IsWriteLockHeld);
 
-        foreach (string referenceName in _referenceCache.Map.Keys)
+        foreach (string referenceName in this._referenceCache.Map.Keys)
         {
-            ref var packref = ref CollectionsMarshal.GetValueRefOrNullRef(_referenceCache.Map, referenceName);
+            ref var packref = ref CollectionsMarshal.GetValueRefOrNullRef(this._referenceCache.Map, referenceName);
             Debug.Assert(!Unsafe.IsNullRef(ref packref));
-            
+
             if ((packref.Flags & PackRefFlags.WasLoose) == 0)
+            {
                 continue;
+            }
 
             GitFileBuffer @lock;
             try
@@ -1256,10 +1375,12 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                     continue;
                 }
 
-                var oid = LooseParseObjectID(@lock.PathOriginal!, fileData.WrittenSpan, _objectIdType);
+                var oid = LooseParseObjectID(@lock.PathOriginal!, fileData.WrittenSpan, this._objectIdType);
 
                 if (!GitObjectID.Equals(in oid, in packref.Oid))
+                {
                     continue; // The reference moved since it was packed, so it must not be deleted.
+                }
 
                 try
                 {
@@ -1277,28 +1398,32 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             }
         }
     }
-    
+
     private GitFileBuffer LooseLock(string referenceName)
     {
-        if (!_repository.IsPathStringValid(referenceName, 0, GitPath.DefaultValidation))
+        if (!this._repository.IsPathStringValid(referenceName, 0, GitPath.DefaultValidation))
         {
             throw new Git2Exception($"Invalid reference name '{referenceName}'");
         }
 
-        string baseDir = IsPerWorktreeRef(referenceName) ? _gitPath! : _commonPath;
+        string baseDir = IsPerWorktreeRef(referenceName) ? this._gitPath! : this._commonPath;
 
-        var refPath = LoosePath(baseDir, referenceName);
+        string refPath = LoosePath(baseDir, referenceName);
 
         if (Directory.Exists(refPath))
         {
             if (!FileSystemHelpers.DeleteDirectoryRecursive(refPath))
+            {
                 throw new GitReferenceException(
                     $"Cannot lock ref '{referenceName}', there are refs beneath that folder");
+            }
         }
 
         var flags = GitFileBuffer.Flags.CreateLeadingDirectories;
-        if (_fsync)
+        if (this._fsync)
+        {
             flags |= GitFileBuffer.Flags.FSync;
+        }
 
         return new GitFileBuffer(refPath, flags, Constants.RefsFileMode);
     }
@@ -1307,7 +1432,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     {
         try
         {
-            File.Delete(LoosePath(_commonPath, referenceName));
+            File.Delete(LoosePath(this._commonPath, referenceName));
             return true;
         }
         catch (FileNotFoundException)
@@ -1327,7 +1452,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
                     bool success = reference.DirectTarget.TryFormat(oid, out int written);
                     Debug.Assert(success);
-                    
+
                     writer.Write(oid.Slice(0, written));
                     break;
                 case GitReferenceType.Symbolic:
@@ -1340,7 +1465,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
             writer.Write('\n');
         }
-        
+
         file.Commit();
     }
 
@@ -1349,7 +1474,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         const string traits_header = "# pack-refs with:";
 
         var peelingMode = Peeling.None;
-        
+
         if (data.StartsWith(traits_header))
         {
             const string sorted = " sorted ", peeled = " peeled ", fully_peeled = " fully-peeled ";
@@ -1358,10 +1483,12 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
             int eol = data.IndexOf('\n');
             if (eol < 0)
+            {
                 return null;
+            }
 
             var dataTmp = data[..eol];
-            
+
             if (dataTmp.Contains(fully_peeled, StringComparison.Ordinal))
             {
                 peelingMode = Peeling.Full;
@@ -1370,20 +1497,23 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             {
                 peelingMode = Peeling.Standard;
             }
-            
-            _sorted = dataTmp.Contains(sorted, StringComparison.Ordinal);
+
+            this._sorted = dataTmp.Contains(sorted, StringComparison.Ordinal);
             data = data[(eol + 1)..];
         }
 
-        _peelingMode = peelingMode;
+        this._peelingMode = peelingMode;
         return data;
     }
 
-    private static GitObjectID LooseParseObjectID(string filename, ReadOnlySpan<char> fileContent, GitObjectIDType oidType)
+    private static GitObjectID LooseParseObjectID(
+        string filename,
+        ReadOnlySpan<char> fileContent,
+        GitObjectIDType oidType)
     {
         GitObjectID result = default;
         int hexSize = oidType.HexSize;
-        
+
         if (fileContent.Length < hexSize
             || !GitObjectID.TryParse(fileContent.Slice(0, hexSize), out result, oidType)
             || (fileContent.Length > hexSize && !char.IsWhiteSpace(fileContent[hexSize])))
@@ -1407,10 +1537,10 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         {
             ThrowCorruptedLooseReference(filename);
         }
-        
+
         return referenceName;
     }
-    
+
     private static void LooseReadBuffer(IBufferWriter<char> buffer, string @base, string path)
     {
         File.ReadAllText(LoosePath(@base, path), buffer);
@@ -1422,29 +1552,31 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         try
         {
-            LooseReadBuffer(buffer, _gitPath, name);
+            LooseReadBuffer(buffer, this._gitPath, name);
         }
         catch
         {
-             // If a loose reference can't be loaded, assume the filesystem changed under us and skip it...
-             return;
+            // If a loose reference can't be loaded, assume the filesystem changed under us and skip it...
+            return;
         }
 
         var fileData = buffer.WrittenSpan;
 
         // skip symbolic links
         if (fileData.StartsWith(Constants.GitSymRef))
+        {
             return;
+        }
 
         var packref = new PackRef()
         {
             Name = name,
             Flags = PackRefFlags.WasLoose,
-            Oid = LooseParseObjectID(name, fileData, _objectIdType)
+            Oid = LooseParseObjectID(name, fileData, this._objectIdType)
         };
 
-        var cache = _referenceCache;
-        
+        var cache = this._referenceCache;
+
         cache.Lock.EnterWriteLock();
         try
         {
@@ -1466,12 +1598,16 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             }*/)
         {
             if (path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+            {
                 continue;
+            }
 
-            string referenceName = Path.GetRelativePath(_gitPath, path);
+            string referenceName = Path.GetRelativePath(this._gitPath, path);
 
             if (OperatingSystem.IsWindows())
+            {
                 referenceName = referenceName.Replace('\\', '/');
+            }
 
             this.LooseLookupToPackFile(Utilities.GetPooledString(referenceName));
         }
@@ -1489,7 +1625,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     {
         // The original implementation validated the file if it existed,
         // whether it returned a git reference object or not.
-        string referenceDir = IsPerWorktreeRef(referenceName) ? _gitPath! : _commonPath;
+        string referenceDir = IsPerWorktreeRef(referenceName) ? this._gitPath! : this._commonPath;
 
         using var fileContentBuffer = new ArrayPoolBufferWriter<char>();
 
@@ -1503,7 +1639,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         }
 
         var fileContent = fileContentBuffer.WrittenSpan;
-        
+
         // Validate file content
         if (fileContent.StartsWith(Constants.GitSymRef))
         {
@@ -1511,15 +1647,15 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         }
         else
         {
-            LooseParseObjectID(referenceName, fileContent, _objectIdType);
+            LooseParseObjectID(referenceName, fileContent, this._objectIdType);
         }
 
         return true;
     }
-    
+
     private GitReference? LooseLookup(string referenceName)
     {
-        string referenceDir = IsPerWorktreeRef(referenceName) ? _gitPath! : _commonPath;
+        string referenceDir = IsPerWorktreeRef(referenceName) ? this._gitPath! : this._commonPath;
 
         using var fileContentBuffer = new ArrayPoolBufferWriter<char>();
 
@@ -1533,7 +1669,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         }
 
         var fileContent = fileContentBuffer.WrittenSpan;
-        
+
         if (fileContent.StartsWith(Constants.GitSymRef))
         {
             string target = Utilities.GetPooledString(LooseParseSymbolic(fileContent.TrimEnd(), referenceName));
@@ -1542,8 +1678,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         }
         else
         {
-            var oid = LooseParseObjectID(referenceName, fileContent, _objectIdType);
-            
+            var oid = LooseParseObjectID(referenceName, fileContent, this._objectIdType);
+
             return new GitReference(referenceName, oid, null);
         }
     }
@@ -1551,7 +1687,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     private void PruneRefs(string referenceName, string? prefix)
     {
         referenceName = GitPath.SquashSlashes(referenceName);
-        
+
         string relativePath;
 
         if (referenceName.StartsWith(Constants.RefsHeadsDir))
@@ -1570,9 +1706,11 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         {
             return;
         }
-        
-        string basePath = prefix != null ? Path.Combine(_commonPath, prefix, relativePath) : Path.Combine(_commonPath, relativePath);
-        
+
+        string basePath = prefix != null
+            ? Path.Combine(this._commonPath, prefix, relativePath)
+            : Path.Combine(this._commonPath, relativePath);
+
         GitPath.ValidatePathLength(null, basePath);
 
         try
@@ -1590,21 +1728,24 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         public readonly Dictionary<string, PackRef> Map = [];
         public readonly SortedSet<string> Keys = [];
-        
+
         public string Path { get; } = path;
         public DateTime FileTimeStamp;
 
-        public int Count => Map.Count;
-        
+        public int Count => this.Map.Count;
+
         public SortedCache Copy(bool @lock)
         {
-            var newCache =  new SortedCache(this.Path);
-            
+            var newCache = new SortedCache(this.Path);
+
             if (@lock)
+            {
                 this.Lock.EnterReadLock();
+            }
+
             try
             {
-                foreach (var item in Map.Values)
+                foreach (var item in this.Map.Values)
                 {
                     newCache.InsertOrUpdate(item);
                 }
@@ -1614,28 +1755,35 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             finally
             {
                 if (@lock)
+                {
                     this.Lock.ExitReadLock();
+                }
             }
         }
 
         public void Updated()
         {
-            FileTimeStamp = File.GetLastWriteTimeUtc(this.Path);
+            this.FileTimeStamp = File.GetLastWriteTimeUtc(this.Path);
         }
 
         public void Clear(bool wlock)
         {
             if (wlock)
+            {
                 this.Lock.EnterWriteLock();
+            }
+
             try
             {
-                Map.Clear();
-                Keys.Clear();
+                this.Map.Clear();
+                this.Keys.Clear();
             }
             finally
             {
                 if (wlock)
+                {
                     this.Lock.ExitWriteLock();
+                }
             }
         }
 
@@ -1643,8 +1791,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         {
             Debug.Assert(this.Lock.IsWriteLockHeld);
 
-            Keys.Add(value.Name);
-            Map[value.Name] = value;
+            this.Keys.Add(value.Name);
+            this.Map[value.Name] = value;
         }
 
         public bool Contains(string key)
@@ -1652,7 +1800,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             this.Lock.EnterReadLock();
             try
             {
-                return Map.ContainsKey(key);
+                return this.Map.ContainsKey(key);
             }
             finally
             {
@@ -1665,23 +1813,25 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             this.Lock.EnterReadLock();
             try
             {
-                return Map.TryGetValue(key, out value);
+                return this.Map.TryGetValue(key, out value);
             }
             finally
             {
                 this.Lock.ExitReadLock();
             }
         }
-        
+
         [Conditional("DEBUG")]
         public void ValidateStructure()
         {
-            var keys = new HashSet<string>(Keys);
-            
-            keys.SymmetricExceptWith(Map.Keys);
+            var keys = new HashSet<string>(this.Keys);
+
+            keys.SymmetricExceptWith(this.Map.Keys);
 
             if (keys.Count > 0)
+            {
                 throw new Exception("An internal bug has been found.");
+            }
         }
     }
 

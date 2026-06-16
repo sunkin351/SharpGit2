@@ -13,7 +13,7 @@ file static class MWindowStatics
     public static long MappedLimit = DefaultMappedLimit;
     public static long FileLimit = DefaultFileLimit;
     public static readonly Lock Lock = new();
-    
+
     public static readonly GitMWindowCtl MemCtl = new();
 
     public static readonly Dictionary<string, GitPackFile> PackCache = new();
@@ -23,7 +23,7 @@ internal sealed class GitMWindow : IDisposable
 {
     internal const int LRU = -1;
     internal const int MRU = 1;
-    
+
     public GitMWindow? Next;
     public MemoryMappedViewAccessor WindowMap;
     public long Offset;
@@ -33,14 +33,14 @@ internal sealed class GitMWindow : IDisposable
     public bool Contains(long offset, long extra)
     {
         long windowOffset = this.Offset;
-        return windowOffset <= offset && (offset + extra) <= (windowOffset + this.WindowMap.Capacity);
+        return windowOffset <= offset && offset + extra <= windowOffset + this.WindowMap.Capacity;
     }
 
     public void Dispose()
     {
-        WindowMap.Dispose();
+        this.WindowMap.Dispose();
     }
-    
+
     public static GitPackFile? GetPack(string path, GitObjectIDType oidType)
     {
         string packName = GitPackFile.Name(path);
@@ -57,7 +57,7 @@ internal sealed class GitMWindow : IDisposable
             {
                 RefCount = 1
             };
-            
+
             MWindowStatics.PackCache.Add(packName, pack);
             return pack;
         }
@@ -68,7 +68,7 @@ internal sealed class GitMWindow : IDisposable
         GitMWindow? lruWindow = null, lruLast = null;
         GitMWindowFile? file = null;
         var ctl = MWindowStatics.MemCtl;
-        
+
         foreach (var currentFile in ctl.WindowFiles)
         {
             if (currentFile.ScanRecentlyUsed(ref lruWindow, out lruLast, false, LRU))
@@ -131,7 +131,7 @@ internal sealed class GitMWindow : IDisposable
     {
         var ctl = MWindowStatics.MemCtl;
         long align = MWindowStatics.WindowSize / 2;
-        
+
         var window = new GitMWindow();
 
         long len = Math.Min(size - (window.Offset = offset / align * align), MWindowStatics.WindowSize);
@@ -151,25 +151,38 @@ internal sealed class GitMWindow : IDisposable
         // to fail on 64-bit platforms because of this particular reason. 32-bit platforms are out of support,
         // so I will not be supporting 32-bit systems here either.
         window.WindowMap = file.CreateViewAccessor(window.Offset, len, MemoryMappedFileAccess.Read);
-        
+
         ctl.MMapCalls += 1;
         ctl.OpenWindows += 1;
 
         if (ctl.Mapped > ctl.PeakMapped)
+        {
             ctl.PeakMapped = ctl.Mapped;
+        }
 
         if (ctl.OpenWindows > ctl.PeakOpenWindows)
+        {
             ctl.PeakOpenWindows = ctl.OpenWindows;
+        }
 
         return window;
+    }
+
+    public static void Close(ref GitMWindow? currentWindow)
+    {
+        if (currentWindow is { } window)
+        {
+            Interlocked.Decrement(ref window.InUseCount);
+            currentWindow = null;
+        }
     }
 }
 
 internal sealed class GitMWindowFile
 {
-    internal readonly Lock Lock = new Lock();
+    internal readonly Lock Lock = new();
     internal GitMWindow? Windows;
-    internal MemoryMappedFile File;
+    internal MemoryMappedFile? File;
     internal long Size;
 
     public void FreeAll()
@@ -191,13 +204,15 @@ internal sealed class GitMWindowFile
             {
                 if (w != null)
                 {
-                    w.InUseCount -= 1;
+                    Interlocked.Decrement(ref w.InUseCount);
                 }
 
                 for (w = this.Windows; w != null; w = w.Next)
                 {
                     if (w.Contains(offset, extra))
+                    {
                         break;
+                    }
                 }
 
                 if (w == null)
@@ -211,7 +226,7 @@ internal sealed class GitMWindowFile
             if (w != cursor)
             {
                 w.LastUsed = ctl.UsedCtr++;
-                w.InUseCount += 1;
+                Interlocked.Increment(ref w.InUseCount);
                 cursor = w;
             }
 
@@ -239,7 +254,7 @@ internal sealed class GitMWindowFile
 
         var window = this.Windows;
         this.Windows = null;
-        
+
         while (window != null)
         {
             Debug.Assert(window.InUseCount == 0);
@@ -263,12 +278,14 @@ internal sealed class GitMWindowFile
             if (w.InUseCount != 0)
             {
                 if (onlyUnused)
+                {
                     return false;
+                }
 
                 continue;
             }
 
-            if (lruWindow == null || (comparisonSign * w.LastUsed) > lruWindow.LastUsed)
+            if (lruWindow == null || comparisonSign * w.LastUsed > lruWindow.LastUsed)
             {
                 lruWindow = w;
                 lruLast = wlast;
@@ -277,7 +294,9 @@ internal sealed class GitMWindowFile
         }
 
         if (!found)
+        {
             return false;
+        }
 
         window = lruWindow;
         last = lruLast;
@@ -311,7 +330,7 @@ internal sealed partial class GitPackFile
                 packToDelete = this;
             }
         }
-        
+
         packToDelete?.Free(false);
     }
 }

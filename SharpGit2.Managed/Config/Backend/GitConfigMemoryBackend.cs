@@ -23,17 +23,20 @@ internal sealed class GitConfigMemoryBackend : IGitConfigBackend
         this.BackendType = backendType;
         this.OriginPath = originPath;
 
-        _configData = configData;
+        this._configData = configData;
     }
 
-    public GitConfigMemoryBackend(IEnumerable<KeyValuePair<string, string>> keyValuePairs, string? backendType, string? originPath)
+    public GitConfigMemoryBackend(
+        IEnumerable<KeyValuePair<string, string>> keyValuePairs,
+        string? backendType,
+        string? originPath)
     {
         ArgumentNullException.ThrowIfNull(keyValuePairs);
 
         this.BackendType = backendType;
         this.OriginPath = originPath;
 
-        _keyValuePairs = keyValuePairs;
+        this._keyValuePairs = keyValuePairs;
     }
 
     public bool IsReadOnly => true;
@@ -42,12 +45,12 @@ internal sealed class GitConfigMemoryBackend : IGitConfigBackend
 
     public void Open(GitConfigLevel level, GitRepository? repo)
     {
-        _nameLookup.Clear();
-        _entries.Clear();
+        this._nameLookup.Clear();
+        this._entries.Clear();
 
-        if (_configData != null)
+        if (this._configData != null)
         {
-            var parser = new GitConfigParser(new StringReader(_configData), "in-memory");
+            var parser = new GitConfigParser(new StringReader(this._configData), "in-memory");
 
             var callbacks = new GitConfigMemoryParseCallbacks(this.BackendType, this.OriginPath, this, level);
 
@@ -55,12 +58,14 @@ internal sealed class GitConfigMemoryBackend : IGitConfigBackend
         }
         else
         {
-            Debug.Assert(_keyValuePairs != null);
+            Debug.Assert(this._keyValuePairs != null);
 
-            foreach (var (key, value) in _keyValuePairs)
+            foreach ((string key, string value) in this._keyValuePairs)
             {
                 if (string.IsNullOrEmpty(key))
+                {
                     throw new InvalidDataException("Empty config key");
+                }
 
                 var entry = new ConfigListEntry(key, value, this.BackendType, this.OriginPath, 0, level)
                 {
@@ -74,11 +79,11 @@ internal sealed class GitConfigMemoryBackend : IGitConfigBackend
 
     private void Append(ConfigListEntry entry)
     {
-        ref var t = ref CollectionsMarshal.GetValueRefOrAddDefault(_nameLookup, entry.Name, out bool exists);
+        ref var t = ref CollectionsMarshal.GetValueRefOrAddDefault(this._nameLookup, entry.Name, out bool exists);
         t.Entry = entry;
         t.Multivar = exists;
 
-        _entries.AddLast(entry);
+        this._entries.AddLast(entry);
     }
 
     public bool Delete(string key)
@@ -97,7 +102,7 @@ internal sealed class GitConfigMemoryBackend : IGitConfigBackend
 
     public GitConfigEntry? Get(string key)
     {
-        _ = _nameLookup.TryGetValue(key, out var tmp);
+        _ = this._nameLookup.TryGetValue(key, out var tmp);
 
         return tmp.Entry!;
     }
@@ -129,7 +134,7 @@ internal sealed class GitConfigMemoryBackend : IGitConfigBackend
 
     public IEnumerator<GitConfigEntry> GetEnumerator()
     {
-        return _entries.GetEnumerator();
+        return this._entries.GetEnumerator();
     }
 
     IEnumerator IEnumerable.GetEnumerator()
@@ -147,12 +152,16 @@ internal sealed class GitConfigMemoryBackend : IGitConfigBackend
 
         public GitConfigLevel Level;
 
-        public GitConfigMemoryParseCallbacks(string backendType, string originPath, GitConfigMemoryBackend backend, GitConfigLevel level)
+        public GitConfigMemoryParseCallbacks(
+            string backendType,
+            string originPath,
+            GitConfigMemoryBackend backend,
+            GitConfigLevel level)
         {
-            BackendType = backendType;
-            OriginPath = originPath;
-            Backend = backend;
-            Level = level;
+            this.BackendType = backendType;
+            this.OriginPath = originPath;
+            this.Backend = backend;
+            this.Level = level;
         }
 
         public void OnComment(GitConfigParser parser, ReadOnlySpan<char> line)

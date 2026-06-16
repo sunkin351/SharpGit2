@@ -10,22 +10,22 @@ public readonly record struct GitAttributeValue
 
     internal GitAttributeValue(ValueType type, string? value = null)
     {
-        Type = type;
-        String = value;
+        this.Type = type;
+        this.String = value;
     }
-    
-    public bool IsUnspecified => Type == ValueType.Unspecified;
 
-    public bool IsTrue => Type == ValueType.True;
+    public bool IsUnspecified => this.Type == ValueType.Unspecified;
 
-    public bool IsFalse => Type == ValueType.False;
+    public bool IsTrue => this.Type == ValueType.True;
 
-    public bool IsString => Type == ValueType.String;
+    public bool IsFalse => this.Type == ValueType.False;
+
+    public bool IsString => this.Type == ValueType.String;
 
     public static GitAttributeValue Unspecified => new(ValueType.Unspecified, null);
     public static GitAttributeValue True => new(ValueType.True, null);
     public static GitAttributeValue False => new(ValueType.False, null);
-    
+
     public static implicit operator GitAttributeValue(string? value)
     {
         return new GitAttributeValue(value == null ? ValueType.Unspecified : ValueType.String, value);

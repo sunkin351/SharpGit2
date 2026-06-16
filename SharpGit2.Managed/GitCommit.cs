@@ -1,6 +1,8 @@
 ﻿using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+
 using JetBrains.Annotations;
+
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Tree;
 
@@ -12,11 +14,11 @@ public sealed class GitCommit : GitObject
     internal override GitObjectType ObjectType => GitObjectType.Commit;
 
     internal override int ObjectSize => throw new NotImplementedException();
-    
+
     public ImmutableArray<GitObjectID> Parents { get; private set; }
-    
+
     public string Summary { get; private set; }
-    
+
     public GitSignature Committer { get; private set; }
 
     internal GitCommit(in GitObjectID oid, GitRepository repository) : base(in oid, repository)

@@ -1,4 +1,5 @@
 using System.Buffers;
+
 using JetBrains.Annotations;
 
 namespace SharpGit2.Managed.ObjectDB;
@@ -12,46 +13,56 @@ public enum GitOdbBackendSupportedOperations
     /// Associated with <see cref="IGitObjectDatabaseBackend.Refresh()"/>
     /// </summary>
     Refresh = 1,
+
     /// <summary>
     /// Associated with <see cref="IGitObjectDatabaseBackend.Freshen"/>
     /// </summary>
     Freshen = 1 << 1,
+
     /// <summary>
     /// Associated with <see cref="IGitObjectDatabaseBackend.Exists"/>
     /// </summary>
     Exists = 1 << 2,
+
     /// <summary>
     /// Associated with <see cref="IGitObjectDatabaseBackend.ExistsPrefix"/>
     /// </summary>
     ExistsPrefix = 1 << 3,
+
     /// <summary>
     /// Associated with <see cref="IGitObjectDatabaseBackend.TryReadPrefix"/>
     /// </summary>
     ReadPrefix = 1 << 4,
+
     /// <summary>
     /// Associated with <see cref="IGitObjectDatabaseBackend.TryReadStream"/>
     /// </summary>
     ReadStream = 1 << 5,
+
     /// <summary>
     /// Associated with <see cref="IGitObjectDatabaseBackend.Write"/>
     /// </summary>
     Write = 1 << 6,
+
     /// <summary>
     /// Associated with <see cref="IGitObjectDatabaseBackend.WriteStream"/>
     /// </summary>
     WriteStream = 1 << 7,
+
     /// <summary>
     /// Associated with <see cref="IGitObjectDatabaseBackend.WritePack"/>
     /// </summary>
     WritePack = 1 << 8,
+
     /// <summary>
     /// Associated with <see cref="IGitObjectDatabaseBackend.WriteMultiPackIndex"/>
     /// </summary>
     WriteMultiPackIndex = 1 << 9,
+
     /// <summary>
     /// 
     /// </summary>
-    ReadHeader = 1 << 10,
+    ReadHeader = 1 << 10
 }
 
 public enum GitOdbPrefixResult
@@ -68,12 +79,12 @@ public enum GitOdbPrefixResult
 public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposable
 {
     public GitObjectDatabase Database { get; set; }
-    
+
     /// <summary>
     /// Backends must declare through this property what operations are supported by this database backend.
     /// </summary>
     public GitOdbBackendSupportedOperations SupportedOperations { get; }
-    
+
     /// <summary>
     /// Attempt to read an object with the given ID.
     ///
@@ -93,7 +104,7 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
         out GitObjectType type);
 
     bool TryReadHeader(in GitObjectID id, out long size, out GitObjectType type);
-    
+
     GitOdbPrefixResult TryReadHeaderPrefix(
         in GitObjectID id,
         ushort prefixLength,
@@ -110,11 +121,11 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     /// <param name="objectData">The object data</param>
     /// <param name="type">The object type</param>
     void Write(in GitObjectID id, ReadOnlySpan<byte> objectData, GitObjectType type);
-    
+
     GitOdbStream WriteStream(long sizeHint, GitObjectType type);
 
     bool Exists(in GitObjectID id);
-    
+
     GitOdbPrefixResult ExistsPrefix(in GitObjectID prefix, ushort prefixLen, out GitObjectID id);
 
     /// <summary>

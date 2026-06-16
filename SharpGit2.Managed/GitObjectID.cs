@@ -26,12 +26,12 @@ public enum GitObjectIDType : byte
 public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
 {
     internal const int MaxByteSizeConst = SHA1.HashSizeInBytes;
-    
+
     public static int MaxHexSize => MaxByteSizeConst * 2;
     public static int MaxByteSize => MaxByteSizeConst;
 
     public static GitObjectID Zero => default;
-    
+
     public IdByteArray Id;
 
     public GitObjectID(GitObjectIDType type, ReadOnlySpan<byte> idBytes)
@@ -49,23 +49,23 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
     {
         return Equals(in this, in other);
     }
-    
+
     public static bool Equals(ref readonly GitObjectID first, ref readonly GitObjectID second)
     {
         if (Vector128.IsHardwareAccelerated)
         {
             ref byte firstRef = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in first.Id));
             ref byte secondRef = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in second.Id));
-        
+
             var cmp = Vector128.LoadUnsafe(ref firstRef, 0) ^ Vector128.LoadUnsafe(ref secondRef, 0);
             cmp |= Vector128.LoadUnsafe(ref firstRef, 4u) ^ Vector128.LoadUnsafe(ref secondRef, 4u);
             return Vector128.EqualsAll(cmp, Vector128<byte>.Zero);
         }
-        
+
         // Intrinsic, will result in the optimal codegen for any given hardware
         return ((ReadOnlySpan<byte>)first.Id).SequenceEqual(second.Id);
     }
-    
+
     public readonly override int GetHashCode()
     {
         return CommunityToolkit.HighPerformance.Helpers.HashCode<byte>.Combine(this.Id);
@@ -121,7 +121,7 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
                 // if all 20 bytes are zero. (sub-nanosecond time, on my AMD Ryzen 2700)
                 var value = Vector128.LoadUnsafe(ref reference, 0);
                 value |= Vector128.LoadUnsafe(ref reference, 4u);
-            
+
                 return Vector128.EqualsAll(value, Vector128<byte>.Zero);
             }
 
@@ -135,15 +135,17 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
     public static GitObjectID Parse(ReadOnlySpan<char> hexString, GitObjectIDType type = GitObjectIDType.Default)
     {
         if (!Enum.IsDefined(type))
+        {
             throw new ArgumentOutOfRangeException(nameof(type));
-        
+        }
+
         if (hexString.Length != MaxHexSize)
         {
             throw new ArgumentException($"Invalid Hex String Length! (Must be {MaxHexSize} characters)");
         }
 
         GitObjectID result = default;
-        var status = Convert.FromHexString(hexString, result.Id, out var consumed, out var written);
+        var status = Convert.FromHexString(hexString, result.Id, out int consumed, out int written);
 
         if (status == OperationStatus.InvalidData)
         {
@@ -155,19 +157,24 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
         return result;
     }
 
-    public static bool TryParse(ReadOnlySpan<char> hexString, out GitObjectID id, GitObjectIDType type = GitObjectIDType.Default)
+    public static bool TryParse(
+        ReadOnlySpan<char> hexString,
+        out GitObjectID id,
+        GitObjectIDType type = GitObjectIDType.Default)
     {
         id = default;
-        
+
         if (!Enum.IsDefined(type))
+        {
             throw new ArgumentOutOfRangeException(nameof(type));
-        
+        }
+
         if (hexString.Length != MaxHexSize)
         {
             return false;
         }
 
-        var status = Convert.FromHexString(hexString, id.Id, out var consumed, out var written);
+        var status = Convert.FromHexString(hexString, id.Id, out int consumed, out int written);
 
         if (status == OperationStatus.InvalidData)
         {
@@ -175,9 +182,10 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
             return false;
         }
 
-        Debug.Assert(status == OperationStatus.Done
-                     && consumed == hexString.Length
-                     && written == SHA1.HashSizeInBytes);
+        Debug.Assert(
+            status == OperationStatus.Done
+            && consumed == hexString.Length
+            && written == SHA1.HashSizeInBytes);
         return true;
     }
 
@@ -187,16 +195,18 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
         GitObjectIDType type = GitObjectIDType.Default)
     {
         id = default;
-        
+
         if (!Enum.IsDefined(type))
+        {
             throw new ArgumentOutOfRangeException(nameof(type));
-        
+        }
+
         if (utf8HexString.Length != MaxHexSize)
         {
             return false;
         }
 
-        var status = Convert.FromHexString(utf8HexString, id.Id, out var consumed, out var written);
+        var status = Convert.FromHexString(utf8HexString, id.Id, out int consumed, out int written);
 
         if (status == OperationStatus.InvalidData)
         {
@@ -204,11 +214,11 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
             return false;
         }
 
-        Debug.Assert(status == OperationStatus.Done
-                     && consumed == utf8HexString.Length
-                     && written == SHA1.HashSizeInBytes);
+        Debug.Assert(
+            status == OperationStatus.Done
+            && consumed == utf8HexString.Length
+            && written == SHA1.HashSizeInBytes);
         return true;
-        
     }
 
     public static bool TryParsePrefix(ReadOnlySpan<char> hexString, out GitObjectID id, out ushort nibblePrefixLength)
@@ -252,10 +262,10 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
     internal static GitObjectID CopyPrefix(in GitObjectID id, ushort prefixLength)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, MaxByteSize);
-        
+
         GitObjectID result = default;
-        
-        var bytes = prefixLength / 2;
+
+        int bytes = prefixLength / 2;
         ((ReadOnlySpan<byte>)id.Id).Slice(0, bytes).CopyTo(result.Id);
 
         if (bytes < MaxByteSize && (prefixLength & 1) != 0)
@@ -286,7 +296,7 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
 
         return true;
     }
-    
+
     [InlineArray(MaxByteSizeConst)]
     public struct IdByteArray
     {
@@ -295,7 +305,6 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
 }
 
 #else
-
 [PublicAPI]
 [StructLayout(LayoutKind.Sequential)]
 public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable

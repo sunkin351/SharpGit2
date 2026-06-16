@@ -1,8 +1,9 @@
 using System.Buffers;
-using System.Collections.Immutable;
+
 using CommunityToolkit.HighPerformance;
+
 using JetBrains.Annotations;
-using SharpGit2.Managed.Attributes;
+
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.Filter;
@@ -22,17 +23,19 @@ public enum GitFilterFlags
     AllowUnsafe = 1,
     NoSystemAttributes = 1 << 1,
     AttributesFromHead = 1 << 2,
-    AttributesFromCommit = 1 << 3,
+    AttributesFromCommit = 1 << 3
 }
 
 public sealed class GitFilterSource
 {
     internal GitRepository Repository;
     internal string? Path;
+
     /// <summary>
     /// Zero if unknown (which is likely).
     /// </summary>
     internal GitObjectID Oid;
+
     /// <summary>
     /// Zero if unknown
     /// </summary>
@@ -54,12 +57,12 @@ public sealed class GitFilterList
     {
         var session = new GitFilterSession()
         {
-            Options = options,
+            Options = options
         };
 
         return GitFilterRegistry.LoadFilterList(repo, blob, path, mode, session);
     }
-    
+
     public static GitFilterList? Load(
         GitRepository repo,
         GitBlob? blob,
@@ -82,7 +85,7 @@ public sealed class GitFilterList
     {
         return GitFilterRegistry.LoadFilterList(repo, blob, path, mode, session);
     }
-    
+
     private ValueList<GitFilterEntry> Filters = new();
     private GitFilterSource Source;
     private string? Path;
@@ -99,8 +102,8 @@ public sealed class GitFilterList
 
     internal GitFilterList(GitFilterSource source)
     {
-        Source = source;
-        Path = source.Path;
+        this.Source = source;
+        this.Path = source.Path;
     }
 
     public bool Contains(string name)
@@ -110,7 +113,9 @@ public sealed class GitFilterList
         for (int i = 0; i < this.Filters.Count; ++i)
         {
             if (this.Filters[i].FilterName == name)
+            {
                 return true;
+            }
         }
 
         return false;
@@ -119,7 +124,7 @@ public sealed class GitFilterList
     public void ApplyToBuffer(ReadOnlySpan<byte> input, IBufferWriter<byte> output)
     {
         using var destination = this.InitStream(output.AsStream());
-        
+
         destination.Write(input);
     }
 
@@ -128,11 +133,11 @@ public sealed class GitFilterList
         using var destination = this.InitStream(output.AsStream());
 
         string absPath = PathUtilities.JoinUnrooted(path, repo?.WorkingDirectory, out _);
-        
+
         GitPath.ValidatePathLength(repo, absPath);
-        
+
         using var source = new FileStream(absPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        
+
         source.CopyTo(destination);
     }
 
@@ -141,36 +146,36 @@ public sealed class GitFilterList
         using var destination = this.InitStream(output.AsStream());
 
         using var sourceStream = blob.GetContentStream();
-        
+
         sourceStream.CopyTo(destination);
     }
 
     public void StreamFromBuffer(ReadOnlySpan<byte> input, Stream target)
     {
         using var destination = this.InitStream(target);
-        
+
         destination.Write(input);
     }
-    
+
     public void StreamFromFile(GitRepository? repo, string file, Stream target)
     {
         using var destination = this.InitStream(target);
 
         string absPath = PathUtilities.JoinUnrooted(file, repo?.WorkingDirectory, out _);
-        
+
         GitPath.ValidatePathLength(repo, absPath);
-        
+
         using var source = new FileStream(absPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        
+
         source.CopyTo(destination);
     }
-    
+
     public void StreamFromBlob(GitBlob blob, Stream target)
     {
         using var destination = this.InitStream(target);
 
         using var sourceStream = blob.GetContentStream();
-        
+
         sourceStream.CopyTo(destination);
     }
 
@@ -183,15 +188,17 @@ public sealed class GitFilterList
 
     internal void Add(string name, IGitFilter filter, object? context)
     {
-        Filters.Add(new GitFilterEntry() { FilterName = name, Filter = filter, Context = context });
+        this.Filters.Add(new GitFilterEntry { FilterName = name, Filter = filter, Context = context });
     }
 
     private Stream InitStream(Stream destination)
     {
         if (!destination.CanWrite)
+        {
             throw new ArgumentException("Destination stream given to GitFilterList was not writable!");
-        
-        Stream resultStream = destination;
+        }
+
+        var resultStream = destination;
 
         if (this.Filters.Count > 0)
         {

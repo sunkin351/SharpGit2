@@ -17,7 +17,7 @@ public sealed class GitReferenceLog
     internal const UnixFileMode FileMode = (UnixFileMode)0x1B6; /*0666*/
 
     internal GitReferenceDatabase DB;
-    
+
     public required string ReferenceName
     {
         get;
@@ -39,7 +39,7 @@ public sealed class GitReferenceLog
     internal GitReferenceLog(string referenceName, GitObjectIDType objectIdType)
     {
         this.ReferenceName = referenceName;
-        ObjectIdType = objectIdType;
+        this.ObjectIdType = objectIdType;
     }
 
     internal GitReferenceLog Duplicate()

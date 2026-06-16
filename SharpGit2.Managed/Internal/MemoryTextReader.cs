@@ -15,17 +15,19 @@ internal sealed class MemoryTextReader(ReadOnlyMemory<char> buffer) : TextReader
 
     public override int Read(Span<char> buffer)
     {
-        int position = _position;
-        int internalBufferLen = _buffer.Length;
+        int position = this._position;
+        int internalBufferLen = this._buffer.Length;
 
         if ((uint)position >= (uint)internalBufferLen)
+        {
             return 0;
+        }
 
         int count = Math.Min(internalBufferLen - position, buffer.Length);
 
-        _buffer.Span.Slice(position, count).CopyTo(buffer);
+        this._buffer.Span.Slice(position, count).CopyTo(buffer);
 
-        _position = position + count;
+        this._position = position + count;
 
         return count;
     }
@@ -43,26 +45,28 @@ internal sealed class SequenceTextReader(ReadOnlySequence<char> backingSequence)
 
     public override int Read(Span<char> buffer)
     {
-        if (_position.Equals(_sequence.End))
+        if (this._position.Equals(this._sequence.End))
         {
             return 0;
         }
 
         int copied = 0;
-        while (_sequence.TryGet(ref _position, out var memory, false))
+        while (this._sequence.TryGet(ref this._position, out var memory, false))
         {
             Debug.Assert(memory.Length > 0);
 
-            var toCopy = Math.Min(buffer.Length, memory.Length);
+            int toCopy = Math.Min(buffer.Length, memory.Length);
 
             memory.Span.Slice(0, toCopy).CopyTo(buffer);
 
             buffer = buffer.Slice(toCopy);
-            _position = _sequence.GetPosition(toCopy, _position);
+            this._position = this._sequence.GetPosition(toCopy, this._position);
             copied += toCopy;
 
-            if (buffer.IsEmpty || _position.Equals(_sequence.End))
+            if (buffer.IsEmpty || this._position.Equals(this._sequence.End))
+            {
                 break;
+            }
         }
 
         return copied;

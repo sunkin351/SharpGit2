@@ -9,7 +9,7 @@ public enum GitIndexCapabilities
 
     IgnoreCase = 1,
     NoFileMode = 2,
-    NoSymlinks = 4,
+    NoSymlinks = 4
 }
 
 [PublicAPI]
@@ -18,15 +18,15 @@ public sealed class GitIndex : IDisposable
     internal string IndexFilePath;
     internal DateTime Timestamp;
     internal GitObjectID.IdByteArray Checksum;
-    
+
     internal List<GitIndexEntry> Entries;
     internal Dictionary<GitIndexEntry, GitIndexEntry> EntriesMap;
-    
+
     internal List<GitIndexEntry> Deleted;
     internal volatile int Readers;
 
     internal GitObjectIDType OidType;
-    
+
     internal bool OnDisk;
     internal bool IgnoreCase;
     internal bool DistrustFilemode;
@@ -44,7 +44,7 @@ public sealed class GitIndex : IDisposable
     internal Func<object, object, int> ReucSearch;
 
     internal uint Version;
-    
+
     internal GitIndex(string path, GitObjectIDType type)
     {
         throw new NotImplementedException();
@@ -57,13 +57,7 @@ public sealed class GitIndex : IDisposable
         throw new NotImplementedException();
     }
 
-    public ref readonly GitIndexEntry this[int index]
-    {
-        get
-        {
-            throw new NotImplementedException();
-        }
-    }
+    public ref readonly GitIndexEntry this[int index] => throw new NotImplementedException();
 
     internal int FindPosition(string path, int stage)
     {
@@ -104,7 +98,7 @@ public sealed class GitIndexEntry
     public uint Uid;
     public uint Gid;
     public uint FileSize;
-    
+
     public GitObjectID Id;
 
     public ushort Flags;

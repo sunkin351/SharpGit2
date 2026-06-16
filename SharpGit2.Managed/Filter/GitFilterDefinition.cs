@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+
 using SharpGit2.Managed.Attributes;
 
 namespace SharpGit2.Managed.Filter;
@@ -11,26 +12,29 @@ internal sealed class GitFilterDefinition(
     ImmutableArray<(string name, GitAttributeValue value)> attributes) : IComparable<GitFilterDefinition>
 {
     public string FilterName { get; } = filterName;
-        
+
     public IGitFilter Filter { get; } = filter;
-        
+
     public int Priority { get; } = priority;
-        
+
     public ImmutableArray<(string name, GitAttributeValue value)> Attributes { get; } = attributes;
 
     /// <summary>
     /// The flag that declares whether the filter's Initialize() method has been called yet.
     /// </summary>
     private volatile bool _initialized;
+
     private SpinLock _initLock = new();
 
-    public bool Initialized => _initialized;
+    public bool Initialized => this._initialized;
 
     public void EnsureInitialized()
     {
-        if (_initialized)
+        if (this._initialized)
+        {
             return;
-            
+        }
+
         this.Initialize();
     }
 
@@ -42,28 +46,38 @@ internal sealed class GitFilterDefinition(
         {
             // Ensure IGitFilter.Initialize() is called only once,
             // regardless of how many threads may be moving to call it.
-            _initLock.Enter(ref taken);
+            this._initLock.Enter(ref taken);
 
             // If another thread got here first, it will have been initialized already.
-            if (_initialized)
+            if (this._initialized)
+            {
                 return;
-                
+            }
+
             this.Filter.Initialize();
-            _initialized = true;
+            this._initialized = true;
         }
         finally
         {
             if (taken)
-                _initLock.Exit(true);
+            {
+                this._initLock.Exit(true);
+            }
         }
     }
 
     public int CompareTo(GitFilterDefinition? other)
     {
         if (ReferenceEquals(this, other))
+        {
             return 0;
+        }
+
         if (other is null)
+        {
             return 1;
+        }
+
         return this.Priority.CompareTo(other.Priority);
     }
 }

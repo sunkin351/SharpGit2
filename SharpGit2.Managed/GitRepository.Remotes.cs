@@ -11,7 +11,7 @@ public partial class GitRepository
     {
         throw new NotImplementedException();
     }
-    
+
     internal IEnumerable<string> RemoteEnumerateNames()
     {
         throw new NotImplementedException();

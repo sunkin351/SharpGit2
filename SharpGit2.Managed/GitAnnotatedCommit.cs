@@ -20,15 +20,15 @@ internal enum GitAnnotatedCommitType
 public sealed class GitAnnotatedCommit
 {
     internal GitAnnotatedCommitType Type;
-    
+
     // real commit
     internal GitCommit? Commit;
     internal GitTree? Tree;
-    
+
     // virtual commit
     internal GitIndex? Index;
     internal GitObjectID[] Parents;
-    
+
     // How this commit was looked up
     internal string Description, ReferenceName, RemoteUrl;
 

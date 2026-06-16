@@ -9,7 +9,7 @@ public partial class GitRepository
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
 
-        var path = Path.Combine(this.CommonDirectory!, Constants.WorktreesDir, name);
+        string path = Path.Combine(this.CommonDirectory!, Constants.WorktreesDir, name);
 
         if (!Directory.Exists(path))
         {
@@ -18,12 +18,12 @@ public partial class GitRepository
 
         return new GitWorktree(this.WorkingDirectory!, path, name);
     }
-    
+
     internal GitWorktree WorktreeAdd(string name, string path, in GitWorktreeAddOptions options)
     {
         var worktreeOptions = options;
 
-        GitReference? reference = options.Reference;
+        var reference = options.Reference;
         if (reference != null)
         {
             if (!reference.IsBranch)
@@ -44,10 +44,10 @@ public partial class GitRepository
         {
             throw new GitWorktreeException($"Reference '{reference.ReferenceName}' is already checked out!");
         }
-        
+
         const UnixFileMode _755 = (UnixFileMode)0x1ED;
 
-        var gitdir = Path.Combine(this.CommonDirectory, Constants.WorktreesDir);
+        string gitdir = Path.Combine(this.CommonDirectory, Constants.WorktreesDir);
         if (!Path.Exists(gitdir))
         {
             FileSystemHelpers.CreateDirectory(gitdir, _755, DirectoryCreateOptions.None);
@@ -57,27 +57,27 @@ public partial class GitRepository
         FileSystemHelpers.CreateDirectory(gitdir, _755, DirectoryCreateOptions.Exclusive);
 
         gitdir = PrettifyPath_Directory(gitdir, null);
-        
+
         FileSystemHelpers.CreateDirectory(path, _755, DirectoryCreateOptions.Exclusive);
 
-        var worktreeDirectory = PrettifyPath_Directory(path, null);
+        string worktreeDirectory = PrettifyPath_Directory(path, null);
 
         if (options.Lock)
         {
             const UnixFileMode _644 = UnixFileMode.OtherRead | UnixFileMode.GroupRead | UnixFileMode.UserWrite | UnixFileMode.UserRead;
-            
+
             FileSystemHelpers.CreateEmptyFile(Path.Combine(gitdir, Constants.WorktreeLockFile), _644);
         }
-        
+
         File.WriteAllText(Path.Combine(worktreeDirectory, ".git"), $"gitdir: {gitdir}\n");
-        
+
         File.WriteAllText(Path.Combine(gitdir, "commondir"), PrettifyPath_Directory(this.CommonDirectory, null) + "\n");
-        
+
         File.WriteAllText(Path.Combine(gitdir, "gitdir"), GitPath.PosixJoin(worktreeDirectory, ".git") + "\n");
-        
+
         CreateHEAD(gitdir, reference.ReferenceName);
 
-        GitRepository wt = GitRepository.Open(worktreeDirectory);
+        var wt = Open(worktreeDirectory);
 
         wt.CheckoutHead(in options.CheckoutOptions);
 
@@ -88,13 +88,17 @@ public partial class GitRepository
     {
         string? worktreesDir = this.CommonDirectory;
         if (worktreesDir == null)
+        {
             return [];
-            
+        }
+
         worktreesDir = Path.Combine(worktreesDir, "worktrees");
 
         if (!Directory.Exists(worktreesDir))
+        {
             return [];
-            
+        }
+
         return Directory.EnumerateDirectories(worktreesDir).Select(path => Path.GetFileName(path));
     }
 }

@@ -3,7 +3,7 @@ namespace SharpGit2.Managed.ObjectDB;
 [Flags]
 public enum GitObjectDatabaseLooseBackendFlags
 {
-    FSync = 1 << 0,
+    FSync = 1 << 0
 }
 
 public struct GitObjectDatabaseLooseBackendOptions

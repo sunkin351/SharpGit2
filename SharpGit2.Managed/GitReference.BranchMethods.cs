@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+
 using SharpGit2.Managed.Config;
 using SharpGit2.Managed.Internal;
 
@@ -11,12 +12,12 @@ public sealed partial class GitReference
     {
         return Utilities.GetPooledString(this.BranchGetNameSpan());
     }
-    
+
     internal ReadOnlySpan<char> BranchGetNameSpan()
     {
         return GetBranchName(this.ReferenceName);
     }
-    
+
     internal static ReadOnlySpan<char> GetBranchName(string referenceName)
     {
         ArgumentException.ThrowIfNullOrEmpty(referenceName);
@@ -38,7 +39,9 @@ public sealed partial class GitReference
     internal bool BranchIsHead()
     {
         if (!this.IsBranch)
+        {
             return false;
+        }
 
         var head = this.Owner.GetHead();
 
@@ -57,17 +60,21 @@ public sealed partial class GitReference
             return false;
         }
 
-        var branchReferenceName = this.ReferenceName;
+        string branchReferenceName = this.ReferenceName;
 
         foreach (var worktree in this.Owner.EnumerateWorktreesInternal())
         {
             var head = worktree.References.Lookup(Constants.GitHeadFile);
 
             if (head is not { ReferenceType: GitReferenceType.Symbolic })
+            {
                 continue;
+            }
 
             if (head.SymbolicTarget == branchReferenceName)
+            {
                 return true;
+            }
         }
 
         return false;
@@ -76,18 +83,22 @@ public sealed partial class GitReference
     internal bool BranchTryGetUpstream([NotNullWhen(true)] out GitReference? upstream)
     {
         upstream = null;
-        
+
         var owner = this.Owner;
 
-        var upstreamName = owner.BranchUpstreamName(this.ReferenceName);
+        string? upstreamName = owner.BranchUpstreamName(this.ReferenceName);
 
         if (upstreamName == null)
+        {
             return false;
+        }
 
         var reference = owner.ReferenceLookup(upstreamName);
 
         if (reference == null)
+        {
             return false;
+        }
 
         upstream = reference;
         return true;
@@ -95,10 +106,12 @@ public sealed partial class GitReference
 
     internal void BranchSetUpstream(string? branchName)
     {
-        var referenceName = this.ReferenceName;
-        
+        string referenceName = this.ReferenceName;
+
         if (!ReferenceNameIsBranch(referenceName))
+        {
             ThrowNotLocalBranch(referenceName);
+        }
 
         var owner = this.Owner;
         var config = owner.Config;
@@ -157,11 +170,14 @@ public sealed partial class GitReference
 
         string newReferenceName = GitPath.PosixJoin(Constants.RefsHeadsDir, newName);
 
-        var newReference = this.Rename(newReferenceName, force, $"branch: renamed {this.ReferenceName} to {newReferenceName}");
+        var newReference = this.Rename(
+            newReferenceName,
+            force,
+            $"branch: renamed {this.ReferenceName} to {newReferenceName}");
 
         string oldConfigSection = $"branch.{this.BranchGetNameSpan()}";
         string newConfigSection = $"branch.{newName}";
-        
+
         GitConfig.RenameSection(this.Owner, oldConfigSection, newConfigSection);
 
         return newReference;
@@ -184,10 +200,10 @@ public sealed partial class GitReference
         string configSection = $"branch.{this.BranchGetNameSpan()}";
 
         GitConfig.RenameSection(this.Owner, configSection, null);
-        
+
         this.Delete();
     }
-    
+
     internal static void ThrowNotLocalBranch(string referenceName)
     {
         throw new GitReferenceException($"Reference '{referenceName}' is not a local branch!");
@@ -196,7 +212,9 @@ public sealed partial class GitReference
     internal static bool BranchNameIsValid(string name)
     {
         if (string.IsNullOrEmpty(name) || name.StartsWith('-') || name == Constants.GitHeadFile)
+        {
             return false;
+        }
 
         return IsReferenceNameValid($"{Constants.RefsHeadsDir}{name}");
     }

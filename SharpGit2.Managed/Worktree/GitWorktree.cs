@@ -1,6 +1,9 @@
 ﻿using System.Diagnostics.CodeAnalysis;
+
 using CommunityToolkit.HighPerformance.Buffers;
+
 using JetBrains.Annotations;
+
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.Worktree;
@@ -10,16 +13,16 @@ public enum GitWorktreePruneFlags
 {
     Valid = 1,
     Locked = 2,
-    WorkingTree = 4,
+    WorkingTree = 4
 }
 
 [PublicAPI]
 public sealed class GitWorktree
 {
     public string Name { get; }
-    
+
     public string WorktreePath { get; }
-    
+
     internal string GitLinkPath { get; }
     internal string GitDirectoryPath { get; }
     internal string CommonDirectoryPath { get; }
@@ -32,12 +35,14 @@ public sealed class GitWorktree
     internal GitWorktree(string? parent, string directory, string name)
     {
         if (!IsWorktreeDirectory(directory))
+        {
             throw new ArgumentException($"Given directory '{directory}' was not a worktree directory!");
-        
+        }
+
         GitPath.ValidatePathLength(null, directory);
 
-        var common = ReadLink(directory, Constants.CommonDirFile) ?? throw new FileNotFoundException();
-        var linkPath = ReadLink(directory, Constants.GitDirFile) ?? throw new FileNotFoundException();
+        string common = ReadLink(directory, Constants.CommonDirFile) ?? throw new FileNotFoundException();
+        string linkPath = ReadLink(directory, Constants.GitDirFile) ?? throw new FileNotFoundException();
 
         this.Name = name;
         this.CommonDirectoryPath = common;
@@ -64,20 +69,20 @@ public sealed class GitWorktree
         {
             throw new Git2Exception($"Worktree common directory '{this.CommonDirectoryPath}' does not exist!");
         }
-        
+
         if (!Directory.Exists(this.WorktreePath))
         {
             throw new Git2Exception($"Worktree directory '{this.WorktreePath}' does not exist!");
         }
     }
 
-    private static FileStreamOptions _lockStreamOptions = new FileStreamOptions()
+    private static FileStreamOptions _lockStreamOptions = new()
     {
         Mode = FileMode.CreateNew,
         Access = FileAccess.Write,
         Share = FileShare.None
     };
-    
+
     /// <summary>
     /// Attempt to lock this worktree.
     /// </summary>
@@ -139,7 +144,7 @@ public sealed class GitWorktree
     {
         reason = null;
 
-        var path = Path.Combine(this.GitDirectoryPath, "locked");
+        string path = Path.Combine(this.GitDirectoryPath, "locked");
 
         bool locked = Path.Exists(path);
 
@@ -153,7 +158,7 @@ public sealed class GitWorktree
 
     public bool IsLocked()
     {
-        var path = Path.Combine(this.GitDirectoryPath, "locked");
+        string path = Path.Combine(this.GitDirectoryPath, "locked");
 
         return Path.Exists(path);
     }
@@ -175,7 +180,9 @@ public sealed class GitWorktree
             else
             {
                 if (this.IsLocked())
+                {
                     return false;
+                }
             }
         }
 
@@ -202,13 +209,15 @@ public sealed class GitWorktree
             }
         }
 
-        var path = Path.Combine(this.CommonDirectoryPath, "worktrees", this.Name);
+        string path = Path.Combine(this.CommonDirectoryPath, "worktrees", this.Name);
 
         if (!Path.Exists(path))
         {
             if (throwIfNotPrunable)
+            {
                 throw new DirectoryNotFoundException($"Worktree git directory '{path}' does not exist!");
-            
+            }
+
             return false;
         }
 
@@ -217,13 +226,13 @@ public sealed class GitWorktree
 
     public bool IsPrunable(GitWorktreePruneFlags flags)
     {
-        return EnsurePrunable(flags, false);
+        return this.EnsurePrunable(flags, false);
     }
 
     public void Prune(GitWorktreePruneFlags flags)
     {
-        EnsurePrunable(flags, true);
-        
+        this.EnsurePrunable(flags, true);
+
         Directory.Delete(Path.Combine(this.CommonDirectoryPath, "worktrees", this.Name), true);
 
         if ((flags & GitWorktreePruneFlags.WorkingTree) == 0 || !Path.Exists(this.GitLinkPath))
@@ -231,7 +240,7 @@ public sealed class GitWorktree
             return;
         }
 
-        var wtPath = Path.GetDirectoryName(this.GitLinkPath);
+        string? wtPath = Path.GetDirectoryName(this.GitLinkPath);
 
         Directory.Delete(wtPath!, true);
     }
@@ -243,16 +252,16 @@ public sealed class GitWorktree
             throw new ArgumentException("Cannot open worktree of a non-worktree repository!");
         }
 
-        var gitdir = repository.RepositoryPath;
-        var commondir = repository.CommonDirectory;
+        string gitdir = repository.RepositoryPath;
+        string? commondir = repository.CommonDirectory;
 
-        var parent = GitRepository.PrettifyPath_Directory(Path.GetDirectoryName(commondir)!, null);
-        
-        var name = Path.GetFileName(gitdir);
+        string parent = GitRepository.PrettifyPath_Directory(Path.GetDirectoryName(commondir)!, null);
+
+        string name = Path.GetFileName(gitdir);
 
         return new GitWorktree(parent, gitdir, name);
     }
-    
+
     internal static string? ReadLink(string @base, string file)
     {
         string result;
@@ -294,6 +303,4 @@ public sealed class GitWorktree
     {
         File.WriteAllBytes(Path.Combine(baseDir, file), buffer);
     }
-
-    
 }

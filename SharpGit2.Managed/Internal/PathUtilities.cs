@@ -1,6 +1,7 @@
 ﻿using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+
 using CommunityToolkit.HighPerformance.Buffers;
 
 namespace SharpGit2.Managed.Internal;
@@ -12,9 +13,15 @@ internal static class PathUtilities
 
     private static readonly SearchValues<char> Win32PathSeparators = SearchValues.Create('/', '\\');
 
-    public static ReadOnlySpan<char> GetDirectoryName(ReadOnlySpan<char> path) => Path.GetDirectoryName(path);
+    public static ReadOnlySpan<char> GetDirectoryName(ReadOnlySpan<char> path)
+    {
+        return Path.GetDirectoryName(path);
+    }
 
-    public static ReadOnlySpan<char> GetBaseName(ReadOnlySpan<char> path) => Path.GetFileName(path);
+    public static ReadOnlySpan<char> GetBaseName(ReadOnlySpan<char> path)
+    {
+        return Path.GetFileName(path);
+    }
 
     public static int GetBaseNameOffset(ReadOnlySpan<char> path)
     {
@@ -23,7 +30,10 @@ internal static class PathUtilities
         return path.Length - GetBaseName(path).Length; // basename is always at the end of the path
     }
 
-    public static int GetRootLength(ReadOnlySpan<char> path) => Path.GetPathRoot(path).Length;
+    public static int GetRootLength(ReadOnlySpan<char> path)
+    {
+        return Path.GetPathRoot(path).Length;
+    }
 
     public static bool IsPathRoot(ReadOnlySpan<char> path)
     {
@@ -35,7 +45,10 @@ internal static class PathUtilities
         return path.SequenceEqual("/");
     }
 
-    public static bool IsPathDotOrDotDot(ReadOnlySpan<char> name) => name is "." or "..";
+    public static bool IsPathDotOrDotDot(ReadOnlySpan<char> name)
+    {
+        return name is "." or "..";
+    }
 
     public static bool IsPathAbsolute(ReadOnlySpan<char> path)
     {
@@ -97,7 +110,9 @@ internal static class PathUtilities
             result = path;
 
             if (@base is not null)
+            {
                 PathEqualOrPrefix(@base, path, out root);
+            }
         }
 
         root_at = root;
@@ -121,7 +136,9 @@ internal static class PathUtilities
             lastSlash = parent[p] == '/';
 
             if (parent[p++] != child[c++])
+            {
                 goto not_equal;
+            }
         }
 
         if (p >= parent.Length)
@@ -182,42 +199,42 @@ internal static class PathUtilities
 
         public ValueStringBuilder(Span<char> initialBuffer)
         {
-            _span = initialBuffer;
+            this._span = initialBuffer;
         }
 
         public ValueStringBuilder(int initialCapacity)
         {
-            _array = ArrayPool<char>.Shared.Rent(initialCapacity);
-            _span = _array;
+            this._array = ArrayPool<char>.Shared.Rent(initialCapacity);
+            this._span = this._array;
         }
 
         public void Append(char value)
         {
-            EnsureCapacity(_pos + 1);
+            this.EnsureCapacity(this._pos + 1);
 
-            _span[_pos++] = value;
+            this._span[this._pos++] = value;
         }
 
         public void Append(ReadOnlySpan<char> span)
         {
-            int pos = _pos;
+            int pos = this._pos;
 
-            EnsureCapacity(pos + span.Length);
+            this.EnsureCapacity(pos + span.Length);
 
-            span.CopyTo(_span.Slice(pos));
+            span.CopyTo(this._span.Slice(pos));
 
-            _pos = pos + span.Length;
+            this._pos = pos + span.Length;
         }
 
         public void AppendWithReplace(ReadOnlySpan<char> span, char oldChar, char newChar)
         {
-            int pos = _pos;
+            int pos = this._pos;
 
-            EnsureCapacity(pos + span.Length);
+            this.EnsureCapacity(pos + span.Length);
 
-            span.Replace(_span.Slice(pos), oldChar, newChar);
+            span.Replace(this._span.Slice(pos), oldChar, newChar);
 
-            _pos = pos + span.Length;
+            this._pos = pos + span.Length;
         }
 
         public void NormalizePath(ReadOnlySpan<char> path)
@@ -243,41 +260,39 @@ internal static class PathUtilities
 
                 if (OperatingSystem.IsWindows())
                 {
-
                 }
                 else
                 {
-
-
-
                 }
             }
             finally
             {
                 if (pooledArray is not null)
+                {
                     ArrayPool<char>.Shared.Return(pooledArray);
+                }
             }
         }
 
         public ref char GetPinnableReference()
         {
             // Make into null-terminated string and return reference to the beginning
-            EnsureCapacity(_pos + 1);
+            this.EnsureCapacity(this._pos + 1);
 
-            _span[_pos] = '\0';
+            this._span[this._pos] = '\0';
 
-            return ref MemoryMarshal.GetReference(_span);
+            return ref MemoryMarshal.GetReference(this._span);
         }
 
-        public readonly ReadOnlySpan<char> WrittenSpan => _span.Slice(0, _pos);
+        public readonly ReadOnlySpan<char> WrittenSpan => this._span.Slice(0, this._pos);
 
         private void EnsureCapacity(int capacity)
         {
             Debug.Assert(capacity > 0);
 
-            if (_span.Length < capacity)
+            if (this._span.Length < capacity)
             {
-                Grow(capacity);
+                this.Grow(capacity);
             }
         }
 
@@ -285,25 +300,29 @@ internal static class PathUtilities
         {
             char[] array = ArrayPool<char>.Shared.Rent(newCap);
 
-            _span[.._pos].CopyTo(array);
+            this._span[..this._pos].CopyTo(array);
 
-            _span = array;
+            this._span = array;
 
-            var array2 = _array;
+            char[]? array2 = this._array;
             if (array2 is not null)
+            {
                 ArrayPool<char>.Shared.Return(array2);
+            }
 
-            _array = array;
+            this._array = array;
         }
 
         public void Dispose()
         {
-            if (_array is not null)
-                ArrayPool<char>.Shared.Return(_array);
+            if (this._array is not null)
+            {
+                ArrayPool<char>.Shared.Return(this._array);
+            }
 
-            _array = null;
-            _span = default;
-            _pos = 0;
+            this._array = null;
+            this._span = default;
+            this._pos = 0;
         }
     }
 }

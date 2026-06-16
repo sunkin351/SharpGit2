@@ -7,13 +7,17 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
 using System.Text;
+
 using Microsoft.Win32.SafeHandles;
-using Mono.Unix;
+
 using Mono.Unix.Native;
 
 using TerraFX.Interop.Windows;
 
 using ValueCollections;
+
+using StatMode = Mono.Unix.Native.FilePermissions;
+using UnixSyscall = Mono.Unix.Native.Syscall;
 
 namespace SharpGit2.Managed.Internal;
 
@@ -23,44 +27,53 @@ namespace SharpGit2.Managed.Internal;
 internal enum DirectoryCreateOptions
 {
     None = 0,
+
     /// <summary>
     /// Generate an exception if the directory exists.
     /// </summary>
     Exclusive = 1,
+
     /// <summary>
     /// Create all components in the path.
     /// </summary>
     Path = 2,
+
     /// <summary>
     /// "chmod" the final directory entry after creation.
     /// </summary>
     ChangeMode = 4,
+
     /// <summary>
     /// "chmod" each directory component in the path.
     /// </summary>
     ChangeModePath = 8,
+
     /// <summary>
     /// Leave off the last component of the path.
     /// </summary>
     SkipLast = 16,
+
     /// <summary>
     /// Leave off the last 2 components of the path.
     /// </summary>
     SkipLast2 = 32,
+
     /// <summary>
     /// Confirm the final item is a directory, and not a file.
     /// </summary>
     VerifyDirectory = 64,
+
     /// <summary>
     /// Remove files and recreate directories
     /// </summary>
     RemoveFiles = 128,
+
     /// <summary>
     /// Remove symlinks and recreate directories
     /// </summary>
     RemoveSymlinks = 256,
-    
-    Default = Path,
+
+    Default = Path
 }
 
 /// <summary>
@@ -78,9 +91,13 @@ internal static partial class FileSystemHelpers
     {
         path = Path.GetFullPath(path);
         if (OperatingSystem.IsWindows())
+        {
             CreateDirectoryInternal<Win32FileSystem>(path, mode, options);
+        }
         else
+        {
             CreateDirectoryInternal<UnixFileSystem>(path, mode, options);
+        }
 
         // if (OperatingSystem.IsWindows())
         // {
@@ -98,22 +115,31 @@ internal static partial class FileSystemHelpers
         UnixFileMode mode,
         DirectoryCreateOptions options = DirectoryCreateOptions.Default)
     {
-        var path = Path.GetFullPath(relative, basePath);
-        
+        string path = Path.GetFullPath(relative, basePath);
+
         if (OperatingSystem.IsWindows())
+        {
             CreateDirectoryInternal<Win32FileSystem>(path, mode, options);
+        }
         else
+        {
             CreateDirectoryInternal<UnixFileSystem>(path, mode, options);
+        }
     }
 
-    private static void CreateDirectoryInternal<TFileSystem>(string path, UnixFileMode mode, DirectoryCreateOptions options)
+    private static void CreateDirectoryInternal<TFileSystem>(
+        string path,
+        UnixFileMode mode,
+        DirectoryCreateOptions options)
         where TFileSystem : struct, IFileSystem
-    {   
+    {
         string makePath = CreateDirectoryCanonicalize(path, options);
         string? parentPath = makePath;
 
         if (makePath.Length == 0)
+        {
             return;
+        }
 
         int rootLen = Path.GetPathRoot(path.AsSpan()).Length;
 
@@ -121,8 +147,8 @@ internal static partial class FileSystemHelpers
 
         InlineArray4<string> initialStackBuffer = default;
 
-        using ValueStack<string> stack = ValueStack<string>.FromBuffer(initialStackBuffer);
-        
+        using var stack = ValueStack<string>.FromBuffer(initialStackBuffer);
+
         while (!string.IsNullOrEmpty(parentPath))
         {
             if (TFileSystem.QueryStat(parentPath, out parentStat) == FileSystemResult.Success)
@@ -140,7 +166,9 @@ internal static partial class FileSystemHelpers
             }
 
             if ((options & DirectoryCreateOptions.Path) == 0)
+            {
                 break;
+            }
         }
 
         if (stack.Count == 0)
@@ -153,7 +181,7 @@ internal static partial class FileSystemHelpers
         while (stack.TryPop(out makePath))
         {
             bool creationAttempted = false;
-            
+
         retryLStat:
             switch (TFileSystem.QueryLinkStat(makePath, out var current))
             {
@@ -162,14 +190,18 @@ internal static partial class FileSystemHelpers
                     break;
                 case FileSystemResult.NotFound:
                     if (creationAttempted)
+                    {
                         goto default;
+                    }
 
                     creationAttempted = true;
                     var result = TFileSystem.CreateDirectory(makePath, mode);
                     if (result != FileSystemResult.Success)
                     {
                         if (result == FileSystemResult.AlreadyExists)
+                        {
                             goto retryLStat;
+                        }
 
                         throw new GitOSException(
                             $"Failed to create directory '{makePath}'!",
@@ -180,14 +212,14 @@ internal static partial class FileSystemHelpers
                 default:
                     throw new GitOSException($"Cannot access component in path '{makePath}'!", TFileSystem.GetExceptionForLastError());
             }
-            
+
             CreateDirectoryValidateMode(path, ref current, stack.Count == 0, mode, options);
         }
 
         if ((options & DirectoryCreateOptions.VerifyDirectory) != 0)
         {
             if (TFileSystem.QueryStat(makePath, out parentStat) != FileSystemResult.Success
-                || (parentStat.st_mode & FilePermissions.S_IFMT) != FilePermissions.S_IFDIR)
+                || !parentStat.st_mode.IsDirectory)
             {
                 throw new GitOSException("Path is not a directory!");
             }
@@ -199,24 +231,25 @@ internal static partial class FileSystemHelpers
         ref Stat stat,
         UnixFileMode mode,
         DirectoryCreateOptions options)
-            where TFileSystem: struct, IFileSystem
+        where TFileSystem : struct, IFileSystem
     {
         if ((options & DirectoryCreateOptions.Exclusive) != 0)
         {
             throw new GitFileSystemException($"Failed to make directory '{path}': Directory already exists.");
         }
 
-        if ((stat.st_mode & FilePermissions.S_IFMT) == FilePermissions.S_IFREG && (options & DirectoryCreateOptions.RemoveFiles) != 0
-            || (stat.st_mode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK && (options & DirectoryCreateOptions.RemoveSymlinks) != 0)
+        if ((stat.st_mode.IsRegularFile && (options & DirectoryCreateOptions.RemoveFiles) != 0)
+            || (stat.st_mode.IsSymbolicLink && (options & DirectoryCreateOptions.RemoveSymlinks) != 0))
         {
             if (TFileSystem.DeleteEntry(path) != FileSystemResult.Success)
             {
-                string typeName = (stat.st_mode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK
+                string typeName = stat.st_mode.IsSymbolicLink
                     ? "symlink"
                     : "file";
-                
+
                 throw new GitOSException(
-                    $"Failed to remove {typeName} '{path}'", TFileSystem.GetExceptionForLastError());
+                    $"Failed to remove {typeName} '{path}'",
+                    TFileSystem.GetExceptionForLastError());
             }
 
             if (TFileSystem.CreateDirectory(path, mode) != FileSystemResult.Success)
@@ -227,7 +260,7 @@ internal static partial class FileSystemHelpers
                 };
             }
         }
-        else if ((stat.st_mode & FilePermissions.S_IFMT) == FilePermissions.S_IFLNK)
+        else if (stat.st_mode.IsSymbolicLink)
         {
             if (TFileSystem.QueryStat(path, out stat) != FileSystemResult.Success)
             {
@@ -236,7 +269,7 @@ internal static partial class FileSystemHelpers
                     TFileSystem.GetExceptionForLastError());
             }
         }
-        else if ((stat.st_mode & FilePermissions.S_IFMT) != FilePermissions.S_IFDIR)
+        else if (!stat.st_mode.IsDirectory)
         {
             throw new GitFileSystemException($"Failed to create directory '{path}': path exists but is not a directory.");
         }
@@ -250,21 +283,26 @@ internal static partial class FileSystemHelpers
         DirectoryCreateOptions options)
     {
         if (OperatingSystem.IsWindows())
-            return;
-        
-        if ((terminalPath && (options & DirectoryCreateOptions.ChangeMode) != 0
-            || (options & DirectoryCreateOptions.ChangeModePath) != 0) && (UnixFileMode)(stat.st_mode & FilePermissions.ALLPERMS) != mode)
         {
-            if (Syscall.chmod(path, (FilePermissions)mode) < 0)
+            return;
+        }
+
+        if (((terminalPath && (options & DirectoryCreateOptions.ChangeMode) != 0)
+             || (options & DirectoryCreateOptions.ChangeModePath) != 0) && stat.st_mode.Permissions != mode)
+        {
+            if (chmod(path, mode) < 0)
             {
                 throw new GitOSException($"Failed to set permissions on '{path}'")
                 {
-                    HResult = (int)Syscall.GetLastError()
+                    HResult = Marshal.GetLastSystemError()
                 };
             }
         }
+
+        [DllImport("libc", EntryPoint = "chmod", SetLastError = true, ExactSpelling = true)]
+        static extern int chmod([MarshalAs(UnmanagedType.LPUTF8Str)] string path, UnixFileMode mode);
     }
-    
+
     private static string CreateDirectoryCanonicalize(string path, DirectoryCreateOptions options)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
@@ -273,7 +311,9 @@ internal static partial class FileSystemHelpers
         int rootLen = Path.GetPathRoot(pathSpan).Length;
 
         while (pathSpan.Length > rootLen && Path.EndsInDirectorySeparator(pathSpan))
+        {
             pathSpan = Path.TrimEndingDirectorySeparator(pathSpan);
+        }
 
         if ((options & (DirectoryCreateOptions.SkipLast2 | DirectoryCreateOptions.SkipLast)) != 0)
         {
@@ -284,46 +324,59 @@ internal static partial class FileSystemHelpers
                 pathSpan = Path.GetDirectoryName(pathSpan);
             }
         }
-        
+
         return pathSpan.Length < rootLen
             ? string.Empty
-            : (pathSpan.Length == path.Length ? path : pathSpan.ToString());
+            : pathSpan.Length == path.Length
+                ? path
+                : pathSpan.ToString();
     }
 
     public static unsafe void CreateEmptyFile(string path, UnixFileMode mode)
     {
         path = Path.GetFullPath(path);
-        
+
         if (OperatingSystem.IsWindows())
         {
             HANDLE fileHandle;
             fixed (char* pPath = path)
-                fileHandle = Windows.CreateFileW(pPath,
+            {
+                fileHandle = Windows.CreateFileW(
+                    pPath,
                     FILE.FILE_WRITE_ACCESS,
                     FILE.FILE_SHARE_READ | FILE.FILE_SHARE_WRITE,
                     null,
                     CREATE.CREATE_ALWAYS,
                     0,
                     default);
+            }
 
             if (fileHandle == Windows.INVALID_HANDLE_VALUE)
+            {
                 throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
+            }
 
             bool success = Windows.CloseHandle(fileHandle);
             Debug.Assert(success);
         }
         else
         {
-            int fd = Syscall.creat(path, (FilePermissions)mode);
-            
-            UnixMarshal.ThrowExceptionForLastErrorIf(fd);
+            int fd = UnixSyscall.creat(path, (StatMode)mode);
 
-            int result = Syscall.close(fd);
+            if (fd < 0)
+            {
+                throw new GitOSException(Marshal.GetLastPInvokeErrorMessage())
+                {
+                    HResult = Marshal.GetLastPInvokeError()
+                };
+            }
+
+            int result = UnixSyscall.close(fd);
             Debug.Assert(result == 0);
         }
     }
 
-    public static unsafe bool PathExists(ReadOnlySpan<char> path)
+    public static bool PathExists(ReadOnlySpan<char> path)
     {
         return Path.Exists(GitPath.PathPool.GetOrAdd(path));
 
@@ -387,7 +440,9 @@ internal static partial class FileSystemHelpers
         streamOptions.Options = options;
 
         if (!OperatingSystem.IsWindows())
+        {
             streamOptions.UnixCreateMode = mode;
+        }
 
         for (int tries = 32; tries > 0; --tries)
         {
@@ -403,7 +458,9 @@ internal static partial class FileSystemHelpers
             catch (IOException e)
             {
                 if (e is DirectoryNotFoundException)
+                {
                     throw;
+                }
             }
         }
 
@@ -420,7 +477,7 @@ internal static partial class FileSystemHelpers
         bool noFiles = true;
         try
         {
-            foreach (var (childPath, flag) in new FileSystemEnumerable<(string, bool)>(path, (ref entry) =>
+            foreach ((string childPath, bool flag) in new FileSystemEnumerable<(string, bool)>(path, (ref entry) =>
                      {
                          bool flag = !IsSymbolicLink(ref entry) && entry.IsDirectory; // treat symbolic links as files
                          return (entry.ToFullPath(), flag);
@@ -464,7 +521,7 @@ internal static partial class FileSystemHelpers
 
     [ThreadStatic]
     private static FileStreamOptions? _makeTemporary_Options;
-    
+
     public static void MakeTemporary(ref string filename, UnixFileMode mode)
     {
         var options = _makeTemporary_Options ??= new FileStreamOptions()
@@ -475,14 +532,16 @@ internal static partial class FileSystemHelpers
         };
 
         if (!OperatingSystem.IsWindows())
+        {
             options.UnixCreateMode = mode;
+        }
 
         Span<char> rand = stackalloc char[16];
         string name = filename;
-        
+
         var builder = new StringBuilder(name, name.Length + 6 + 16).Append("_git2_");
         int length = builder.Length;
-        
+
         int tries = 32;
         while (tries-- > 0)
         {
@@ -494,7 +553,7 @@ internal static partial class FileSystemHelpers
             try
             {
                 string tpath = builder.ToString();
-                
+
                 var stream = new FileStream(tpath, options);
                 stream.Dispose();
 
@@ -505,13 +564,12 @@ internal static partial class FileSystemHelpers
             {
             }
         }
-        
+
         throw new Git2Exception($"Failed to create temporary file! Filename: '{builder}'");
     }
-    
-    
+
     [StructLayout(LayoutKind.Sequential)]
-    private unsafe struct SymLinkData
+    private struct SymLinkData
     {
         public ushort SubstituteNameOffset;
         public ushort SubstituteNameLength;
@@ -522,7 +580,7 @@ internal static partial class FileSystemHelpers
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private unsafe struct MountPointData
+    private struct MountPointData
     {
         public ushort SubstituteNameOffset;
         public ushort SubstituteNameLength;
@@ -532,7 +590,7 @@ internal static partial class FileSystemHelpers
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private unsafe struct ReparseDataHeader
+    private struct ReparseDataHeader
     {
         public uint ReparseTag;
         public ushort ReparseDataLength;
@@ -545,13 +603,16 @@ internal static partial class FileSystemHelpers
     {
         HANDLE fileHandle;
         fixed (char* pPath = path)
-            fileHandle = Windows.CreateFileW(pPath,
+        {
+            fileHandle = Windows.CreateFileW(
+                pPath,
                 Windows.GENERIC_READ,
                 FILE.FILE_SHARE_READ | FILE.FILE_SHARE_DELETE,
                 null,
                 OPEN.OPEN_EXISTING,
                 FILE.FILE_FLAG_OPEN_REPARSE_POINT | FILE.FILE_FLAG_BACKUP_SEMANTICS,
                 default);
+        }
 
         if (fileHandle == Windows.INVALID_HANDLE_VALUE)
         {
@@ -564,7 +625,15 @@ internal static partial class FileSystemHelpers
             byte* reparseBuffer = stackalloc byte[reparseBufferSize];
 
             uint written = 0;
-            if (!Windows.DeviceIoControl(fileHandle, FSCTL.FSCTL_GET_REPARSE_POINT, null, 0, reparseBuffer, reparseBufferSize, &written, null))
+            if (!Windows.DeviceIoControl(
+                    fileHandle,
+                    FSCTL.FSCTL_GET_REPARSE_POINT,
+                    null,
+                    0,
+                    reparseBuffer,
+                    reparseBufferSize,
+                    &written,
+                    null))
             {
                 goto Fail;
             }
@@ -615,13 +684,16 @@ internal static partial class FileSystemHelpers
     {
         HANDLE fileHandle;
         fixed (char* pPath = path)
-            fileHandle = Windows.CreateFileW(pPath,
+        {
+            fileHandle = Windows.CreateFileW(
+                pPath,
                 Windows.GENERIC_READ,
                 FILE.FILE_SHARE_READ | FILE.FILE_SHARE_DELETE,
                 null,
                 OPEN.OPEN_EXISTING,
                 FILE.FILE_FLAG_OPEN_REPARSE_POINT | FILE.FILE_FLAG_BACKUP_SEMANTICS,
                 default);
+        }
 
         if (fileHandle == Windows.INVALID_HANDLE_VALUE)
         {
@@ -634,7 +706,15 @@ internal static partial class FileSystemHelpers
             byte* reparseBuffer = stackalloc byte[reparseBufferSize];
 
             uint written = 0;
-            if (!Windows.DeviceIoControl(fileHandle, FSCTL.FSCTL_GET_REPARSE_POINT, null, 0, reparseBuffer, reparseBufferSize, &written, null))
+            if (!Windows.DeviceIoControl(
+                    fileHandle,
+                    FSCTL.FSCTL_GET_REPARSE_POINT,
+                    null,
+                    0,
+                    reparseBuffer,
+                    reparseBufferSize,
+                    &written,
+                    null))
             {
                 throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
             }
@@ -701,7 +781,9 @@ internal static partial class FileSystemHelpers
             try
             {
                 fixed (char* pPath = array)
+                {
                     length = Windows.GetFinalPathNameByHandleW(handle, pPath, (uint)array.Length, 0);
+                }
 
                 Debug.Assert(length > 0 && length <= (uint)array.Length);
 
@@ -713,14 +795,14 @@ internal static partial class FileSystemHelpers
             }
         }
     }
-    
+
     internal static bool p_lstat(string filePath, out Stat fileStatus, bool throwOnError = false)
     {
         if (OperatingSystem.IsWindows())
         {
             return DoOperation<Win32FileSystem>(filePath, out fileStatus, throwOnError);
         }
-        
+
         return DoOperation<UnixFileSystem>(filePath, out fileStatus, throwOnError);
 
         static bool DoOperation<TFileSystem>(string filePath, out Stat fileStatus, bool throwOnError)
@@ -747,7 +829,7 @@ internal static partial class FileSystemHelpers
         {
             return DoOperation<UnixFileSystem>(filePath, out fileStatus, throwOnError);
         }
-        
+
         static bool DoOperation<TFileSystem>(string filePath, out Stat fileStatus, bool throwOnError)
             where TFileSystem : struct, IFileSystem
         {
@@ -781,155 +863,54 @@ internal static partial class FileSystemHelpers
             var result = TFileSystem.QueryHandleStat(safeHandle, out fileStatus);
 
             if (throwOnError && result != FileSystemResult.Success)
+            {
                 throw TFileSystem.GetExceptionForLastError()!;
-            
+            }
+
             return result == FileSystemResult.Success;
         }
     }
 
-    internal static unsafe bool p_unlink(string path, bool throwIfError = false)
+    internal static bool p_unlink(string path, bool throwOnError = false)
     {
         if (OperatingSystem.IsWindows())
         {
-            static int UnlinkOnce(string path, bool throwIfError)
-            {
-                fixed (char* pPath = path)
-                {
-                    if (Windows.DeleteFileW(pPath))
-                        return 1;
-                }
-
-                var error = Windows.GetLastError();
-                if (error == ERROR.ERROR_ACCESS_DENIED)
-                {
-                    WIN32_FILE_ATTRIBUTE_DATA fdata = default;
-
-                    fixed (char* pPath = path)
-                    {
-                        if (Windows.GetFileAttributesExW(pPath, GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, &fdata)
-                            && ((FileAttributes)fdata.dwFileAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == (FileAttributes.Directory | FileAttributes.ReparsePoint))
-                        {
-                            if (Windows.RemoveDirectoryW(pPath))
-                                return 1;
-                            
-                            Marshal.SetLastSystemError(unchecked((int)error));
-                        }
-                    }
-                }
-                
-                if (error is ERROR.ERROR_ACCESS_DENIED or ERROR.ERROR_SHARING_VIOLATION)
-                {
-                    return 0;
-                }
-
-                if (throwIfError)
-                {
-                    throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
-                }
-
-                return -1;
-            }
-
-            static int EnsureWritable(string path, bool throwIfError = false)
-            {
-                FileAttributes attr;
-                fixed (char* pPath = path)
-                {
-                    uint attributes = Windows.GetFileAttributesW(pPath);
-                    if (attributes == Windows.INVALID_FILE_ATTRIBUTES)
-                        goto error;
-
-                    var attributes2 = attributes & unchecked((uint)~FileAttributes.ReadOnly);
-
-                    if (attributes == attributes2)
-                    {
-                        return 0;
-                    }
-
-                    if (!Windows.SetFileAttributesW(pPath, attributes2))
-                        goto error;
-
-                    return 1;
-                }
-                
-            error:
-                if (throwIfError)
-                {
-                    throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error())!;
-                }
-
-                return -1;
-            }
-
-            for (int retry = Win32Retries; retry > 0; --retry)
-            {
-                int result = UnlinkOnce(path, throwIfError);
-
-                if (result < 0)
-                    break;
-
-                if (result > 0)
-                    return true;
-
-                result = EnsureWritable(path, throwIfError);
-
-                if (result < 0)
-                    break;
-
-                if (result > 0)
-                    continue;
-                
-                Thread.Sleep(5);
-            }
-
-            return false;
+            return DoOperation<Win32FileSystem>(path, throwOnError);
         }
         else
         {
-            int retVal = Syscall.unlink(path);
+            return DoOperation<UnixFileSystem>(path, throwOnError);
+        }
 
-            if (throwIfError)
+        static bool DoOperation<TFileSystem>(string path, bool throwOnError)
+            where TFileSystem : struct, IFileSystem
+        {
+            var retVal = TFileSystem.DeleteEntry(path);
+
+            if (throwOnError && retVal != FileSystemResult.Success)
             {
-                UnixMarshal.ThrowExceptionForLastErrorIf(retVal);
+                throw TFileSystem.GetExceptionForLastError()!;
             }
 
-            return retVal == 0;
+            return retVal == FileSystemResult.Success;
         }
     }
 
-    internal static unsafe bool p_mkdir(string path, UnixFileMode mode, out int errorCode)
+    internal static FileSystemResult p_mkdir(string path, UnixFileMode mode)
     {
-        errorCode = default;
         path = Path.GetFullPath(path);
-        
+
         if (OperatingSystem.IsWindows())
         {
-            bool success;
-            fixed (char* pPath = path)
-            {
-                success = Windows.CreateDirectoryW(pPath, null);
-            }
-
-            if (!success)
-            {
-                errorCode = Marshal.GetHRForLastWin32Error();
-            }
-
-            return success;
+            return Win32FileSystem.CreateDirectory(path, mode);
         }
         else
         {
-            if (Syscall.mkdir(path, (FilePermissions)mode) == 0)
-            {
-                return true;
-            }
-            
-            errorCode = (int)Syscall.GetLastError();
-            return false;
+            return UnixFileSystem.CreateDirectory(path, mode);
         }
     }
 
-    public static unsafe bool p_readlink(string path, Span<byte> utf8Buffer, out int written, bool throwIfError = false)
+    public static bool p_readlink(string path, Span<byte> utf8Buffer, out int written, bool throwIfError = false)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -941,7 +922,7 @@ internal static partial class FileSystemHelpers
         }
 
         static bool DoOperation<TFileSystem>(string path, Span<byte> utf8Buffer, out int written, bool throwIfError)
-            where TFileSystem: struct, IFileSystem
+            where TFileSystem : struct, IFileSystem
         {
             if (TFileSystem.ReadLink(path, utf8Buffer, out written) == FileSystemResult.Success)
             {
@@ -949,7 +930,9 @@ internal static partial class FileSystemHelpers
             }
 
             if (throwIfError)
+            {
                 throw TFileSystem.GetExceptionForLastError()!;
+            }
 
             return false;
         }
@@ -963,21 +946,9 @@ internal static partial class FileSystemHelpers
             [MarshalUsing(typeof(Utf8StringMarshaller))] string path,
             byte* buffer,
             nuint bufferSize);
-        
-        [LibraryImport("libc", EntryPoint = "mkdir", SetLastError = true)]
-        internal static partial int MakeDirectory([MarshalUsing(typeof(UnixPathMarshaller))] ReadOnlySpan<char> path, FilePermissions mode);
-
-        [LibraryImport("libc", EntryPoint = "stat", SetLastError = true)]
-        internal static partial int GetFileStatus([MarshalUsing(typeof(UnixPathMarshaller))] ReadOnlySpan<char> path, Stat* stat);
-
-        [LibraryImport("libc", EntryPoint = "lstat", SetLastError = true)]
-        internal static partial int GetFileStatus_Link([MarshalUsing(typeof(UnixPathMarshaller))] ReadOnlySpan<char> path, Stat* stat);
-
-        [LibraryImport("libc", EntryPoint = "geteuid", SetLastError = true)]
-        internal static partial uint GetEffectiveUserID();
 
         [CustomMarshaller(typeof(ReadOnlySpan<char>), MarshalMode.ManagedToUnmanagedIn, typeof(ManagedToUnmanagedIn))]
-        private static unsafe class UnixPathMarshaller
+        private static class UnixPathMarshaller
         {
             public ref struct ManagedToUnmanagedIn
             {
@@ -993,11 +964,11 @@ internal static partial class FileSystemHelpers
                 /// <param name="buffer">The request buffer whose size is at least <see cref="BufferSize"/>.</param>
                 public void FromManaged(ReadOnlySpan<char> managed, Span<byte> buffer)
                 {
-                    _allocated = false;
+                    this._allocated = false;
 
                     if (managed.IsEmpty)
                     {
-                        _unmanagedValue = null;
+                        this._unmanagedValue = null;
                         return;
                     }
 
@@ -1012,12 +983,12 @@ internal static partial class FileSystemHelpers
                         if (exactByteCount > buffer.Length)
                         {
                             buffer = new Span<byte>((byte*)NativeMemory.Alloc((nuint)exactByteCount), exactByteCount);
-                            _allocated = true;
+                            this._allocated = true;
                         }
                     }
 
                     // Unsafe.AsPointer is safe since buffer must be pinned
-                    _unmanagedValue = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetReference(buffer));
+                    this._unmanagedValue = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetReference(buffer));
 
                     int byteCount = Encoding.UTF8.GetBytes(managed, buffer);
                     buffer[byteCount] = 0; // null-terminate
@@ -1027,22 +998,29 @@ internal static partial class FileSystemHelpers
                 /// Converts the current managed string to an unmanaged string.
                 /// </summary>
                 /// <returns>An unmanaged string.</returns>
-                public byte* ToUnmanaged() => _unmanagedValue;
+                public byte* ToUnmanaged()
+                {
+                    return this._unmanagedValue;
+                }
 
                 /// <summary>
                 /// Frees any allocated unmanaged memory.
                 /// </summary>
                 public void Free()
                 {
-                    if (_allocated)
-                        NativeMemory.Free(_unmanagedValue);
+                    if (this._allocated)
+                    {
+                        NativeMemory.Free(this._unmanagedValue);
+                    }
                 }
             }
 
             public static byte* ConvertToUnmanaged(ReadOnlySpan<char> managed)
             {
                 if (managed.IsEmpty)
+                {
                     return null;
+                }
 
                 int exactByteCount = checked(Encoding.UTF8.GetByteCount(managed) + 1); // + 1 for null terminator
                 byte* mem = (byte*)Marshal.AllocCoTaskMem(exactByteCount);
@@ -1060,7 +1038,7 @@ internal static partial class FileSystemHelpers
         }
     }
 
-    private enum FileSystemResult
+    internal enum FileSystemResult
     {
         GenericError = -1,
         Success = 0,
@@ -1070,26 +1048,27 @@ internal static partial class FileSystemHelpers
         AccessDenied,
         NotDirectory,
         NameTooLong,
+        BufferTooSmall
     }
-    
+
     private interface IFileSystem
     {
         static abstract FileSystemResult CreateDirectory(string path, UnixFileMode mode);
 
         static abstract FileSystemResult DeleteEntry(string path);
-        
+
         static abstract FileSystemResult QueryStat(string path, out Stat stat);
 
         static abstract FileSystemResult QueryLinkStat(string path, out Stat stat, bool posixlyCorrect = false);
-        
+
         static abstract FileSystemResult QueryHandleStat(SafeFileHandle handle, out Stat stat);
 
         static abstract FileSystemResult ReadLink(string path, Span<byte> buffer, out int written);
 
         static abstract Exception? GetExceptionForLastError();
     }
-    
-    
+
+
     private unsafe struct Win32FileSystem : IFileSystem
     {
         public static FileSystemResult CreateDirectory(string path, UnixFileMode mode)
@@ -1097,7 +1076,9 @@ internal static partial class FileSystemHelpers
             fixed (char* pPath = path)
             {
                 if (Windows.CreateDirectoryW(pPath, null))
+                {
                     return FileSystemResult.Success;
+                }
             }
 
             return Windows.GetLastError() switch
@@ -1116,7 +1097,9 @@ internal static partial class FileSystemHelpers
                 fixed (char* pPath = path)
                 {
                     if (Windows.DeleteFileW(pPath))
+                    {
                         return FileSystemResult.Success;
+                    }
 
                     var error = (uint)Marshal.GetLastWin32Error();
 
@@ -1126,21 +1109,25 @@ internal static partial class FileSystemHelpers
                         {
                             const FileAttributes targetAttributes = FileAttributes.Directory | FileAttributes.ReparsePoint;
                             uint attributes = Windows.GetFileAttributesW(pPath);
-                        
+
                             if (attributes != Windows.INVALID_FILE_ATTRIBUTES)
                             {
                                 if (((FileAttributes)attributes & targetAttributes) == targetAttributes)
                                 {
                                     if (Windows.RemoveDirectoryW(pPath))
+                                    {
                                         return FileSystemResult.Success;
-                            
+                                    }
+
                                     Marshal.SetLastSystemError(unchecked((int)error));
                                 }
-                                
+
                                 if ((attributes & (uint)FileAttributes.ReadOnly) != 0)
                                 {
                                     if (!Windows.SetFileAttributesW(pPath, attributes & ~(uint)FileAttributes.ReadOnly))
+                                    {
                                         return FileSystemResult.GenericError;
+                                    }
 
                                     continue;
                                 }
@@ -1158,7 +1145,7 @@ internal static partial class FileSystemHelpers
                             return FileSystemResult.GenericError;
                     }
                 }
-                
+
                 Thread.Sleep(5);
             }
 
@@ -1167,22 +1154,27 @@ internal static partial class FileSystemHelpers
 
         public static FileSystemResult QueryStat(string path, out Stat stat)
         {
-            var result = Win32_LStat(path, out stat, out var linkTarget, false);
+            var result = Win32_LStat(path, out stat, out string? linkTarget, false);
 
-            if (result != FileSystemResult.Success || (stat.st_mode & FilePermissions.S_IFMT) != FilePermissions.S_IFLNK)
+            if (result != FileSystemResult.Success || !stat.st_mode.IsSymbolicLink)
+            {
                 return result;
+            }
 
             Debug.Assert(!string.IsNullOrEmpty(linkTarget));
-            
+
             HANDLE handle;
             fixed (char* pPath = linkTarget)
-                handle = Windows.CreateFileW(pPath,
+            {
+                handle = Windows.CreateFileW(
+                    pPath,
                     Windows.GENERIC_READ,
                     FILE.FILE_SHARE_READ | FILE.FILE_SHARE_DELETE,
-                    null, 
+                    null,
                     OPEN.OPEN_EXISTING,
                     FILE.FILE_FLAG_BACKUP_SEMANTICS, // Allows opening directories too
                     default);
+            }
 
             if (handle == Windows.INVALID_HANDLE_VALUE)
             {
@@ -1193,20 +1185,22 @@ internal static partial class FileSystemHelpers
             try
             {
                 realPath = GetPathForHandle(handle);
-                    
+
                 if (realPath == null)
+                {
                     return FileSystemResult.GenericError;
+                }
             }
             finally
             {
                 int error = Marshal.GetLastSystemError(); // Don't allow CloseHandle to overwrite a previous error
-                
+
                 bool success = Windows.CloseHandle(handle);
                 Debug.Assert(success);
-                
+
                 Marshal.SetLastSystemError(error);
             }
-                
+
             return Win32_LStat(realPath, out stat, out _, false);
         }
 
@@ -1218,7 +1212,7 @@ internal static partial class FileSystemHelpers
         public static FileSystemResult QueryHandleStat(SafeFileHandle handle, out Stat stat)
         {
             stat = default;
-            
+
             var nativeHandle = new HANDLE((void*)handle.DangerousGetHandle());
             BY_HANDLE_FILE_INFORMATION info = default;
 
@@ -1233,24 +1227,122 @@ internal static partial class FileSystemHelpers
 
         public static FileSystemResult ReadLink(string path, Span<byte> buffer, out int written)
         {
-            throw new NotImplementedException();
+            HANDLE fileHandle;
+            fixed (char* pPath = path)
+            {
+                fileHandle = Windows.CreateFileW(
+                    pPath,
+                    Windows.GENERIC_READ,
+                    FILE.FILE_SHARE_READ | FILE.FILE_SHARE_DELETE,
+                    null,
+                    OPEN.OPEN_EXISTING,
+                    FILE.FILE_FLAG_OPEN_REPARSE_POINT | FILE.FILE_FLAG_BACKUP_SEMANTICS,
+                    default);
+            }
+
+            if (fileHandle == Windows.INVALID_HANDLE_VALUE)
+            {
+                written = 0;
+                return Windows.GetLastError() switch
+                {
+                    ERROR.ERROR_FILE_NOT_FOUND => FileSystemResult.NotFound,
+                    ERROR.ERROR_ACCESS_DENIED => FileSystemResult.AccessDenied,
+                    ERROR.ERROR_FILENAME_EXCED_RANGE => FileSystemResult.NameTooLong,
+                    _ => FileSystemResult.GenericError
+                };
+            }
+
+            try
+            {
+                const int reparseBufferSize = MAXIMUM.MAXIMUM_REPARSE_DATA_BUFFER_SIZE;
+                byte* reparseBuffer = stackalloc byte[reparseBufferSize];
+
+                uint bufferWritten = 0;
+                if (!Windows.DeviceIoControl(
+                        fileHandle,
+                        FSCTL.FSCTL_GET_REPARSE_POINT,
+                        null,
+                        0,
+                        reparseBuffer,
+                        reparseBufferSize,
+                        &bufferWritten,
+                        null))
+                {
+                    written = 0;
+                    return FileSystemResult.GenericError;
+                }
+
+                var reparsePtr = (ReparseDataHeader*)reparseBuffer;
+                ReadOnlySpan<char> target;
+
+                switch (reparsePtr->ReparseTag)
+                {
+                    case IO.IO_REPARSE_TAG_SYMLINK:
+                        var symlinkData = (SymLinkData*)&reparsePtr->DataBufferStart;
+
+                        target = MemoryMarshal.CreateReadOnlySpan(
+                            ref Unsafe.Add(
+                                ref symlinkData->PathBufferStart,
+                                symlinkData->SubstituteNameOffset / sizeof(char)),
+                            symlinkData->SubstituteNameLength / sizeof(char));
+                        break;
+                    case IO.IO_REPARSE_TAG_MOUNT_POINT:
+                        var mountPointData = (MountPointData*)&reparsePtr->DataBufferStart;
+
+                        target = MemoryMarshal.CreateReadOnlySpan(
+                            ref Unsafe.Add(
+                                ref mountPointData->PathBufferStart,
+                                mountPointData->SubstituteNameOffset / sizeof(char)),
+                            mountPointData->SubstituteNameLength / sizeof(char));
+                        break;
+                    default:
+                        throw new IOException("Reparse data is not a link!");
+                }
+
+                if (target.StartsWith(@"\??\Volume{")) // if path is volume
+                {
+                    throw new IOException("Reparse data is not a link!");
+                }
+
+                target = GitPath.TrimNamespace(target);
+
+                if (Encoding.UTF8.TryGetBytes(target, buffer, out written))
+                {
+                    return FileSystemResult.Success;
+                }
+
+                return FileSystemResult.BufferTooSmall;
+            }
+            finally
+            {
+                Windows.CloseHandle(fileHandle);
+            }
         }
 
         public static Exception? GetExceptionForLastError()
         {
             return Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
         }
-        
-        private static FileSystemResult Win32_LStat(string filePath, out Stat fileStatus, out string? linkTarget, bool posixNotDirectory)
+
+        private static FileSystemResult Win32_LStat(
+            string filePath,
+            out Stat fileStatus,
+            out string? linkTarget,
+            bool posixNotDirectory)
         {
+            GitMetrics.StatCalls.Add(1);
+
             fileStatus = default;
             linkTarget = null;
-            
+
             WIN32_FILE_ATTRIBUTE_DATA nativeinfo = default;
             BOOL success;
             fixed (char* pPath = filePath)
             {
-                success = Windows.GetFileAttributesExW(pPath, GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, &nativeinfo);
+                success = Windows.GetFileAttributesExW(
+                    pPath,
+                    GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard,
+                    &nativeinfo);
             }
 
             if (success)
@@ -1263,6 +1355,7 @@ internal static partial class FileSystemHelpers
             {
                 ERROR.ERROR_ACCESS_DENIED => FileSystemResult.AccessDenied,
                 ERROR.ERROR_FILENAME_EXCED_RANGE => FileSystemResult.NameTooLong,
+
                 //ERROR.ERROR_DIRECTORY => FileSystemResult.NotDirectory,
                 _ => FileSystemResult.NotFound
             };
@@ -1276,11 +1369,15 @@ internal static partial class FileSystemHelpers
                     tempPath = Path.GetDirectoryName(tempPath);
 
                     if (tempPath == null)
+                    {
                         break;
+                    }
 
                     uint attributes;
                     fixed (char* pPath = tempPath)
+                    {
                         attributes = Windows.GetFileAttributesW(pPath);
+                    }
 
                     if (attributes != Windows.INVALID_FILE_ATTRIBUTES)
                     {
@@ -1296,14 +1393,14 @@ internal static partial class FileSystemHelpers
 
             return result;
         }
-        
+
         private static void FromByHandleInformationToStat(
             in BY_HANDLE_FILE_INFORMATION fileInfo,
             out Stat fileStatus,
             string filePath)
         {
             fileStatus = default;
-        
+
             var attributes = (FileAttributes)fileInfo.dwFileAttributes;
 
             fileStatus.st_nlink = 1;
@@ -1311,17 +1408,19 @@ internal static partial class FileSystemHelpers
 
             var mode = FilePermissions.S_IRUSR;
             mode |= (attributes & FileAttributes.Directory) != 0 ? FilePermissions.S_IFDIR : FilePermissions.S_IFREG;
-        
+
             if ((attributes & FileAttributes.ReadOnly) == 0)
+            {
                 mode |= FilePermissions.S_IWUSR;
+            }
 
             fileStatus.st_mode = mode;
-        
+
             (fileStatus.st_ctime, fileStatus.st_ctime_nsec) = ToUnixTime(in fileInfo.ftCreationTime);
             (fileStatus.st_mtime, fileStatus.st_mtime_nsec) = ToUnixTime(in fileInfo.ftLastWriteTime);
             (fileStatus.st_atime, fileStatus.st_atime_nsec) = ToUnixTime(in fileInfo.ftLastAccessTime);
-        
-            ReadOnlySpan<char> root = Path.GetPathRoot(filePath.AsSpan());
+
+            var root = Path.GetPathRoot(filePath.AsSpan());
 
             if (root.IsEmpty)
             {
@@ -1332,12 +1431,16 @@ internal static partial class FileSystemHelpers
                 ? (ulong)(root[0] | 0x20) - 'a'
                 : 0;
         }
-        
-        private static void FromFileAttributesToStat(in WIN32_FILE_ATTRIBUTE_DATA fileInfo, out Stat fileStatus, string? filePath, out string? linkTarget)
+
+        private static void FromFileAttributesToStat(
+            in WIN32_FILE_ATTRIBUTE_DATA fileInfo,
+            out Stat fileStatus,
+            string? filePath,
+            out string? linkTarget)
         {
             fileStatus = default;
             linkTarget = null;
-        
+
             var attributes = (FileAttributes)fileInfo.dwFileAttributes;
 
             fileStatus.st_nlink = 1;
@@ -1345,25 +1448,31 @@ internal static partial class FileSystemHelpers
 
             var mode = FilePermissions.S_IRUSR;
 
-            if ((attributes & FileAttributes.ReparsePoint) != 0 && filePath != null && TryWin32ReadLink(filePath, out linkTarget))
+            if ((attributes & FileAttributes.ReparsePoint) != 0
+                && filePath != null
+                && TryWin32ReadLink(filePath, out linkTarget))
             {
-                mode |= FilePermissions.S_IFLNK;
+                mode |= StatMode.SymbolicLink;
             }
             else
             {
-                mode |= (attributes & FileAttributes.Directory) != 0 ? FilePermissions.S_IFDIR : FilePermissions.S_IFREG;
+                mode |= (attributes & FileAttributes.Directory) != 0
+                    ? FilePermissions.S_IFDIR
+                    : FilePermissions.S_IFREG;
             }
 
             if ((attributes & FileAttributes.ReadOnly) == 0)
+            {
                 mode |= FilePermissions.S_IWUSR;
+            }
 
             fileStatus.st_mode = mode;
-        
+
             (fileStatus.st_ctime, fileStatus.st_ctime_nsec) = ToUnixTime(in fileInfo.ftCreationTime);
             (fileStatus.st_mtime, fileStatus.st_mtime_nsec) = ToUnixTime(in fileInfo.ftLastWriteTime);
             (fileStatus.st_atime, fileStatus.st_atime_nsec) = ToUnixTime(in fileInfo.ftLastAccessTime);
-        
-            ReadOnlySpan<char> root = Path.GetPathRoot(filePath.AsSpan());
+
+            var root = Path.GetPathRoot(filePath.AsSpan());
 
             if (root.IsEmpty)
             {
@@ -1374,7 +1483,7 @@ internal static partial class FileSystemHelpers
                 ? (ulong)(root[0] | 0x20) - 'a'
                 : 0;
         }
-        
+
         // Aggressive Inlining option likely not necessary,
         // but I figure it's best to be explicit with what I want to happen.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1385,7 +1494,7 @@ internal static partial class FileSystemHelpers
             long fileTime = BitConverter.IsLittleEndian
                 ? Unsafe.ReadUnaligned<long>(ref Unsafe.As<FILETIME, byte>(ref Unsafe.AsRef(in time)))
                 : ((long)time.dwHighDateTime << 32) | time.dwLowDateTime;
-            
+
             (long unixTime, long nanoseconds) = Math.DivRem(fileTime - WindowsToUnixEpochTicks, 10_000_000L);
             return (unixTime, nanoseconds * 100);
         }
@@ -1395,12 +1504,12 @@ internal static partial class FileSystemHelpers
     {
         public static FileSystemResult CreateDirectory(string path, UnixFileMode mode)
         {
-            if (Syscall.mkdir(path, (FilePermissions)mode) == 0)
+            if (UnixSyscall.mkdir(path, (FilePermissions)mode) == 0)
             {
                 return FileSystemResult.Success;
             }
-            
-            var error = Syscall.GetLastError();
+
+            var error = UnixSyscall.GetLastError();
             return error switch
             {
                 Errno.ENOENT => FileSystemResult.ParentNotFound,
@@ -1413,12 +1522,12 @@ internal static partial class FileSystemHelpers
 
         public static FileSystemResult DeleteEntry(string path)
         {
-            if (Syscall.unlink(path) == 0)
+            if (UnixSyscall.unlink(path) == 0)
             {
                 return FileSystemResult.Success;
             }
 
-            var error = Syscall.GetLastError();
+            var error = UnixSyscall.GetLastError();
             return error switch
             {
                 Errno.ENOENT => FileSystemResult.NotFound,
@@ -1431,12 +1540,12 @@ internal static partial class FileSystemHelpers
 
         public static FileSystemResult QueryStat(string path, out Stat stat)
         {
-            if (Syscall.stat(path, out stat) == 0)
+            if (UnixSyscall.stat(path, out stat) == 0)
             {
                 return FileSystemResult.Success;
             }
 
-            var error = Syscall.GetLastError();
+            var error = UnixSyscall.GetLastError();
             return error switch
             {
                 Errno.ENOENT => FileSystemResult.NotFound,
@@ -1449,12 +1558,12 @@ internal static partial class FileSystemHelpers
 
         public static FileSystemResult QueryLinkStat(string path, out Stat stat, bool posixly)
         {
-            if (Syscall.lstat(path, out stat) == 0)
+            if (UnixSyscall.lstat(path, out stat) == 0)
             {
                 return FileSystemResult.Success;
             }
 
-            var error = Syscall.GetLastError();
+            var error = UnixSyscall.GetLastError();
             return error switch
             {
                 Errno.ENOENT => FileSystemResult.NotFound,
@@ -1467,7 +1576,7 @@ internal static partial class FileSystemHelpers
 
         public static FileSystemResult QueryHandleStat(SafeFileHandle handle, out Stat stat)
         {
-            if (Syscall.fstat(checked((int)handle.DangerousGetHandle()), out stat) == 0)
+            if (UnixSyscall.fstat(checked((int)handle.DangerousGetHandle()), out stat) == 0)
             {
                 return FileSystemResult.Success;
             }
@@ -1490,7 +1599,8 @@ internal static partial class FileSystemHelpers
             }
 
             written = 0;
-            var errno = Syscall.GetLastError();
+
+            var errno = UnixSyscall.GetLastError();
 
             return errno switch
             {

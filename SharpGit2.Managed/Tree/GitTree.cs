@@ -3,21 +3,26 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text;
+
 using CommunityToolkit.HighPerformance.Buffers;
+
 using JetBrains.Annotations;
-using Mono.Unix.Native;
+
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.ObjectDB;
+
 using ValueCollections;
+
+using StatMode = Mono.Unix.Native.FilePermissions;
 
 namespace SharpGit2.Managed.Tree;
 
 [PublicAPI]
 public sealed class GitTree : GitObject
 {
-    internal const FilePermissions S_IFGITLINK = (FilePermissions)0xE000;
-    
+    internal const StatMode S_IFGITLINK = (StatMode)0xE000;
+
     private GitOdbObject _odbObject;
     private Dictionary<string, GitTreeEntry>? _nameLookup;
     private ValueList<GitTreeEntry> _entryList = new();
@@ -33,9 +38,11 @@ public sealed class GitTree : GitObject
     public GitTreeEntry GetEntryByPath(string path)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        
+
         if (path.StartsWith('/'))
+        {
             throw new ArgumentException("Path may not start with '/'!");
+        }
 
         return this.GetEntryByPath(path, path);
     }
@@ -43,12 +50,14 @@ public sealed class GitTree : GitObject
     private GitTreeEntry GetEntryByPath(ReadOnlySpan<char> path, string originalPath)
     {
         if (this._nameLookup is null or { Count: 0 })
+        {
             goto EntryDoesNotExist;
+        }
 
         var lookup = this._nameLookup.GetAlternateLookup<ReadOnlySpan<char>>();
 
         int idx = path.IndexOf('/');
-        ReadOnlySpan<char> name = idx < 0 ? path : path.Slice(0, idx);
+        var name = idx < 0 ? path : path.Slice(0, idx);
 
         if (!lookup.TryGetValue(name, out var entry))
         {
@@ -64,14 +73,16 @@ public sealed class GitTree : GitObject
         {
             throw new Git2Exception($"The path up to '{name}' exists, but is not a tree!");
         }
-        
+
         var nextPath = path[(idx + 1)..];
 
         if (nextPath.IsEmpty)
+        {
             return entry;
+        }
 
         return this.Repository.Objects.LookupTree(in entry.Oid).GetEntryByPath(nextPath, originalPath);
-        
+
     EntryDoesNotExist:
         throw new Git2Exception($"The path '{originalPath}' does not exist in the given tree!");
     }
@@ -82,7 +93,7 @@ public sealed class GitTree : GitObject
         {
             throw new ArgumentOutOfRangeException(nameof(mode));
         }
-        
+
         TreeWalk(this, "", mode == GitTreeWalkMode.Pre, callback);
 
         static void TreeWalk(GitTree tree, string path, bool preorder, Func<string, GitTreeEntry, int> callback)
@@ -91,37 +102,43 @@ public sealed class GitTree : GitObject
             {
                 if (preorder)
                 {
-                    var result = callback(path, entry);
+                    int result = callback(path, entry);
                     if (result > 0) // skip this entry
+                    {
                         continue;
+                    }
 
                     if (result < 0) // stop iteration
+                    {
                         break;
+                    }
                 }
 
                 if (entry.IsTree)
                 {
                     var subtree = (GitTree)tree.Repository.ObjectLookup(in entry.Oid, GitObjectType.Tree);
 
-                    var subtreePath = GitPath.PosixJoin(path, entry.FileName);
-                    
+                    string subtreePath = GitPath.PosixJoin(path, entry.FileName);
+
                     TreeWalk(subtree, subtreePath, preorder, callback);
                 }
 
                 if (!preorder)
                 {
-                    var result = callback(path, entry);
+                    int result = callback(path, entry);
 
                     if (result < 0) // stop iteration
+                    {
                         break;
+                    }
                 }
             }
         }
     }
 
-    public int EntryCount => _entryList.Count;
-    
-    public GitTreeEntry this[int index] => _entryList[index];
+    public int EntryCount => this._entryList.Count;
+
+    public GitTreeEntry this[int index] => this._entryList[index];
 
     public GitTreeEntry this[string name]
     {
@@ -129,15 +146,15 @@ public sealed class GitTree : GitObject
         {
             ArgumentException.ThrowIfNullOrEmpty(name);
 
-            return _nameLookup?[name] ?? throw new KeyNotFoundException();
+            return this._nameLookup?[name] ?? throw new KeyNotFoundException();
         }
     }
 
     public GitTreeEntry? GetById(in GitObjectID id)
     {
-        for (int i = 0; i < _entryList.Count; ++i)
+        for (int i = 0; i < this._entryList.Count; ++i)
         {
-            var entry = _entryList[i];
+            var entry = this._entryList[i];
 
             if (GitObjectID.Equals(in entry.Oid, in id))
             {
@@ -151,20 +168,24 @@ public sealed class GitTree : GitObject
     public GitTreeEntry? GetByName(string name)
     {
         if (string.IsNullOrEmpty(name))
+        {
             return null;
+        }
 
         GitTreeEntry? entry = null;
-        _nameLookup?.TryGetValue(name, out entry); // Failing here just means we return null anyway
+        this._nameLookup?.TryGetValue(name, out entry); // Failing here just means we return null anyway
         return entry;
     }
 
     public GitTreeEntry? GetByName(ReadOnlySpan<char> name)
     {
         if (name.IsEmpty)
+        {
             return null;
+        }
 
         GitTreeEntry? value = null;
-        _ = _nameLookup?.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out value);
+        _ = this._nameLookup?.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out value);
 
         return value;
     }
@@ -179,16 +200,16 @@ public sealed class GitTree : GitObject
     public sealed class Builder
     {
         public GitRepository Repository { get; }
-        public int Count => Map.Count;
+        public int Count => this.Map.Count;
 
         private Dictionary<string, GitTreeEntry> Map;
 
         public Builder(GitRepository repo, GitTree? source = null)
         {
             ArgumentNullException.ThrowIfNull(repo);
-            
+
             this.Repository = repo;
-            this.Map = new(8);
+            this.Map = new Dictionary<string, GitTreeEntry>(8);
 
             if (source is { _nameLookup.Count: > 0 })
             {
@@ -203,15 +224,21 @@ public sealed class GitTree : GitObject
         {
             CheckEntry(this.Repository, filename, in id, mode);
 
-            var entry = new GitTreeEntry(filename, in id, (FilePermissions)mode);
+            var entry = new GitTreeEntry(filename, in id, (StatMode)mode);
             this.Map[filename] = entry;
 
             return entry;
         }
-        
-        internal GitTreeEntry? Get(string filename) => this.Map.TryGetValue(filename, out var value) ? value : null;
 
-        internal bool Remove(string filename) => this.Map.Remove(filename);
+        internal GitTreeEntry? Get(string filename)
+        {
+            return this.Map.TryGetValue(filename, out var value) ? value : null;
+        }
+
+        internal bool Remove(string filename)
+        {
+            return this.Map.Remove(filename);
+        }
 
         public GitObjectID Write()
         {
@@ -239,7 +266,7 @@ public sealed class GitTree : GitObject
             // Dictionary enumeration will throw if the collection is modified during enumeration.
             // Save the keys we want removed and remove them after we're done finding everything.
             List<string> toRemove = [];
-            
+
             foreach (var pair in this.Map)
             {
                 if (shouldRemovePredicate(pair.Value))
@@ -248,7 +275,7 @@ public sealed class GitTree : GitObject
                 }
             }
 
-            foreach (var key in toRemove)
+            foreach (string key in toRemove)
             {
                 this.Map.Remove(key);
             }
@@ -261,29 +288,29 @@ public sealed class GitTree : GitObject
 
         private void WriteToBuffer(IBufferWriter<byte> buffer)
         {
-            var oidSize = this.Repository.ObjectIdType.HashSize;
+            int oidSize = this.Repository.ObjectIdType.HashSize;
 
-            var entryCount = this.Map.Count;
+            int entryCount = this.Map.Count;
 
             foreach (var entry in this.Map.Values.Order())
             {
                 // Write the raw file mode in octal format
                 uint value = (uint)entry.FileModeRaw;
-                
-                Span<byte> span = buffer.GetSpan(12);
+
+                var span = buffer.GetSpan(12);
 
                 int length = 0;
                 do
                 {
-                    span[length++] = (byte) (48UL /*0x30*/ + (value & 7UL));
+                    span[length++] = (byte)(48UL /*0x30*/ + (value & 7UL));
                     value >>= 3;
                 }
                 while (value != 0UL);
-                
+
                 span.Slice(0, length).Reverse();
                 span[length++] = (byte)' ';
 
-                var maxNameLen = Encoding.UTF8.GetMaxByteCount(entry.FileName.Length);
+                int maxNameLen = Encoding.UTF8.GetMaxByteCount(entry.FileName.Length);
 
                 if (span.Length - length < maxNameLen + 1)
                 {
@@ -295,8 +322,8 @@ public sealed class GitTree : GitObject
                 length += Encoding.UTF8.GetBytes(entry.FileName, span.Slice(length));
 
                 span[length++] = 0;
-                
-                ReadOnlySpan<byte> oidSpan = ((ReadOnlySpan<byte>)entry.Oid.Id).Slice(0, oidSize);
+
+                var oidSpan = ((ReadOnlySpan<byte>)entry.Oid.Id).Slice(0, oidSize);
                 if (oidSpan.TryCopyTo(span.Slice(length)))
                 {
                     buffer.Advance(length + oidSize);
@@ -306,9 +333,9 @@ public sealed class GitTree : GitObject
                     buffer.Advance(length);
 
                     span = buffer.GetSpan(oidSpan.Length);
-                    
+
                     oidSpan.CopyTo(span);
-                    
+
                     buffer.Advance(oidSpan.Length);
                 }
             }
@@ -323,11 +350,13 @@ public sealed class GitTree : GitObject
         bool validate)
     {
         if (validate)
+        {
             CheckEntry(builder.Repository, filename, in oid, filemode);
+        }
 
         builder.Insert(filename, in oid, filemode);
     }
-    
+
     internal static int WriteTree(
         GitRepository repository,
         GitIndex index,
@@ -342,9 +371,9 @@ public sealed class GitTree : GitObject
             oid = cache.Oid;
             return FindNextDir(directoryName, index, start);
         }
-        
+
         var builder = new Builder(repository);
-        var entryCount = index.EntryCount;
+        int entryCount = index.EntryCount;
 
         // The index has no directory entries, so directories are found from the entry paths here,
         // and the loop keeps track of the current position.
@@ -352,9 +381,11 @@ public sealed class GitTree : GitObject
         {
             var entry = index[i];
 
-            var entryPath = entry.Path;
+            string entryPath = entry.Path;
             if (!entryPath.StartsWith(directoryName, StringComparison.Ordinal)
-                || (directoryName.Length > 0 && ((uint)directoryName.Length >= (uint)entryPath.Length || entryPath[directoryName.Length] != '/')))
+                || (directoryName.Length > 0
+                    && ((uint)directoryName.Length >= (uint)entryPath.Length
+                        || entryPath[directoryName.Length] != '/')))
             {
                 start = i;
                 break;
@@ -362,8 +393,10 @@ public sealed class GitTree : GitObject
 
             int fileNameStart = directoryName.Length;
             if ((uint)fileNameStart < (uint)entryPath.Length && entryPath[fileNameStart] == '/')
+            {
                 fileNameStart += 1;
-            
+            }
+
             int nextSlash = entryPath.AsSpan(fileNameStart).IndexOf('/');
             if (nextSlash >= 0)
             {
@@ -375,7 +408,7 @@ public sealed class GitTree : GitObject
                 i = result - 1;
 
                 var fileName = Path.GetFileName(subDir);
-                
+
                 AppendEntry(builder, fileName.ToString(), in subOid, GitFileMode.Tree, true);
             }
             else
@@ -393,10 +426,12 @@ public sealed class GitTree : GitObject
             for (; i < entryCount; ++i)
             {
                 var entry = index[i];
-                var entryPath = entry.Path;
+                string entryPath = entry.Path;
 
                 if (!entryPath.StartsWith(directoryName, StringComparison.Ordinal)
-                    || (directoryName.Length > 0 && ((uint)directoryName.Length >= (uint)entryPath.Length || entryPath[directoryName.Length] != '/')))
+                    || (directoryName.Length > 0
+                        && ((uint)directoryName.Length >= (uint)entryPath.Length
+                            || entryPath[directoryName.Length] != '/')))
                 {
                     break;
                 }
@@ -426,7 +461,7 @@ public sealed class GitTree : GitObject
 
         int ret;
         GitObjectID oid;
-        
+
         using (var buffer = new ArrayPoolBufferWriter<byte>())
         {
             ret = WriteTree(repository, index, "", 0, buffer, out oid);
@@ -442,7 +477,7 @@ public sealed class GitTree : GitObject
         var tree = repository.Objects.LookupTree(in oid);
 
         index.Tree = GitTreeCache.ReadTree(tree, index.OidType);
-        
+
         return oid;
     }
 
@@ -451,12 +486,12 @@ public sealed class GitTree : GitObject
         int oidSize = oidType.HashSize;
 
         this._odbObject = null!;
-        
+
         var entries = this._nameLookup;
-        
+
         if (entries is null)
         {
-            entries = new(StringComparer.OrdinalIgnoreCase);
+            entries = new Dictionary<string, GitTreeEntry>(StringComparer.OrdinalIgnoreCase);
             this._nameLookup = entries;
         }
         else
@@ -469,41 +504,49 @@ public sealed class GitTree : GitObject
             ushort mode = ParseMode(ref data);
 
             if (data.IsEmpty || data[0] != ' ')
+            {
                 throw GetTreeParseException("Missing space after file mode!");
+            }
 
             data = data.Slice(1);
 
             int nullIdx = data.IndexOf((byte)0);
-            
+
             if (nullIdx < 0)
+            {
                 throw GetTreeParseException("Object is corrupted!");
+            }
 
             if (nullIdx is 0 or > ushort.MaxValue)
+            {
                 throw GetTreeParseException("Can't parse filename!");
+            }
 
             string fileName = Encoding.UTF8.GetString(data[..nullIdx]);
 
             data = data.Slice(nullIdx + 1);
 
             if (data.Length < oidSize)
+            {
                 throw GetTreeParseException("Can't parse OID!");
+            }
 
-            var entry = new GitTreeEntry(fileName, new GitObjectID(oidType, data[..oidSize]), (FilePermissions)mode);
+            var entry = new GitTreeEntry(fileName, new GitObjectID(oidType, data[..oidSize]), (StatMode)mode);
 
             data = data.Slice(oidSize);
-            
+
             entries.Add(entry.FileName, entry);
-            _entryList.Add(entry);
+            this._entryList.Add(entry);
         }
 
-        _entryList.TrimExcess();
+        this._entryList.TrimExcess();
         entries.TrimExcess();
     }
 
     internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
     {
         Debug.Assert(GitObjectID.Equals(in this.Oid, in obj.Oid));
-        
+
         this.Parse(obj.RawObject.Data, oidType);
         this._odbObject = obj;
     }
@@ -513,13 +556,19 @@ public sealed class GitTree : GitObject
         var span = buffer;
 
         if (span.IsEmpty || Utilities.IsSpace(span[0]))
+        {
             goto fail;
-        
-        if (!Utilities.TryParseInt32(span, out var mode, out int consumed, 8))
+        }
+
+        if (!Utilities.TryParseInt32(span, out int mode, out int consumed, 8))
+        {
             goto fail;
+        }
 
         if (unchecked((uint)mode) > ushort.MaxValue)
+        {
             goto fail;
+        }
 
         buffer = span.Slice(consumed);
         return (ushort)mode;
@@ -546,14 +595,20 @@ public sealed class GitTree : GitObject
     private static void CheckEntry(GitRepository repo, string filename, in GitObjectID id, GitFileMode filemode)
     {
         if (!IsValidFileMode(filemode))
+        {
             throw GetTreeInsertException("Invalid file mode for file!");
-        
+        }
+
         if (!IsValidEntryName(repo, filename))
+        {
             throw GetTreeInsertException("Invalid entry name for a tree entry!");
+        }
 
         if (id.IsZero)
+        {
             throw GetTreeInsertException("Invalid Null OID!");
-        
+        }
+
         if (filemode != GitFileMode.Commit
             && !repo.IsValidObjectId(in id, filemode switch {
                 GitFileMode.Tree => GitObjectType.Tree,
@@ -570,7 +625,7 @@ public sealed class GitTree : GitObject
         public GitTree? Tree;
         public string Name;
     }
-    
+
     // TODO: Debug implementation and look for logic errors
     public static GitObjectID CreateUpdated(
         GitRepository repository,
@@ -578,7 +633,7 @@ public sealed class GitTree : GitObject
         params ReadOnlySpan<GitTreeUpdate> updates)
     {
         InlineArray8<TreeStackEntry> initialStackBuffer = default;
-        
+
         using var stack = ValueStack<TreeStackEntry>.FromBuffer(initialStackBuffer);
         
         stack.Push(new TreeStackEntry()
@@ -595,7 +650,7 @@ public sealed class GitTree : GitObject
         {
             ref var update = ref updatesArr[i];
             int commonPrefix = 0, steps_up = 0;
-            
+
             if (i > 0)
             {
                 ReadOnlySpan<char> lastPath = updatesArr[i - 1].Path;
@@ -633,7 +688,7 @@ public sealed class GitTree : GitObject
                     Builder = new Builder(repository, nextTree),
                     Name = entry.FileName
                 };
-                
+
                 stack.Push(nextStack);
             }
 
@@ -726,33 +781,33 @@ public enum GitTreeWalkMode
 public sealed class GitTreeEntry : IComparable<GitTreeEntry>
 {
     public string FileName { get; }
-    public FilePermissions FileModeRaw { get; }
-    
+    public StatMode FileModeRaw { get; }
+
     internal readonly GitObjectID Oid;
-    
-    internal GitTreeEntry(string filename, in GitObjectID id, FilePermissions fileMode)
+
+    internal GitTreeEntry(string filename, in GitObjectID id, StatMode fileMode)
     {
         this.FileName = filename;
         this.Oid = id;
         this.FileModeRaw = fileMode;
     }
 
-    public bool IsSubmodule => (this.FileModeRaw & FilePermissions.S_IFMT) == GitTree.S_IFGITLINK;
+    public bool IsSubmodule => (this.FileModeRaw & (StatMode)0xF000) == GitTree.S_IFGITLINK;
 
-    public bool IsTree => (this.FileModeRaw & FilePermissions.S_IFMT) == FilePermissions.S_IFDIR;
-    
-    public ref readonly GitObjectID ObjectId => ref Oid;
+    public bool IsTree => this.FileModeRaw.IsDirectory;
+
+    public ref readonly GitObjectID ObjectId => ref this.Oid;
 
     public GitObjectType Type
     {
         get
         {
             var fileMode = this.FileModeRaw;
-            return (fileMode & FilePermissions.S_IFMT) == GitTree.S_IFGITLINK
+            return (fileMode & (StatMode)0xF000) == GitTree.S_IFGITLINK
                 ? GitObjectType.Commit
-                : ((fileMode & FilePermissions.S_IFMT) == FilePermissions.S_IFDIR
+                : fileMode.IsDirectory
                     ? GitObjectType.Tree
-                    : GitObjectType.Blob);
+                    : GitObjectType.Blob;
         }
     }
 
@@ -767,27 +822,34 @@ public sealed class GitTreeEntry : IComparable<GitTreeEntry>
     {
         return repo.Objects.Lookup(in this.Oid, GitObjectType.Any);
     }
-    
+
     private static GitFileMode NormalizeFileMode(ushort mode)
     {
-        var modeType = mode & 0xf000;
-        
+        int modeType = mode & 0xf000;
+
         if (modeType == (int)GitFileMode.Tree)
+        {
             return GitFileMode.Tree;
+        }
 
         const UnixFileMode executePerms =
             UnixFileMode.GroupExecute | UnixFileMode.OtherExecute | UnixFileMode.UserExecute;
 
         if (((UnixFileMode)mode & executePerms) != 0)
+        {
             return GitFileMode.BlobExecutable;
+        }
 
         if (modeType == (int)GitFileMode.Commit)
+        {
             return GitFileMode.Commit;
-        
+        }
+
         if (modeType == (int)GitFileMode.Link)
+        {
             return GitFileMode.Link;
+        }
 
         return GitFileMode.Blob;
     }
-
 }

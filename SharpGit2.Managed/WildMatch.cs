@@ -6,7 +6,7 @@ internal static class WildMatch
     public enum Flags
     {
         CaseFold = 1,
-        PathName = 2,
+        PathName = 2
     }
 
     public enum Result
@@ -41,14 +41,14 @@ internal static class WildMatch
 
     private static readonly byte[] sane_ctype = new byte[128]
     {
-        X, X, X, X, X, X, X, X, X, Z, Z, X, X, Z, X, X,		/*   0.. 15 */
-        X, X, X, X, X, X, X, X, X, X, X, X, X, X, X, X,		/*  16.. 31 */
-        S, P, P, P, R, P, P, P, R, R, G, R, P, P, R, P,		/*  32.. 47 */
-        D, D, D, D, D, D, D, D, D, D, P, P, P, P, P, G,		/*  48.. 63 */
-        P, A, A, A, A, A, A, A, A, A, A, A, A, A, A, A,		/*  64.. 79 */
-        A, A, A, A, A, A, A, A, A, A, A, G, G, U, R, P,		/*  80.. 95 */
-        P, A, A, A, A, A, A, A, A, A, A, A, A, A, A, A,		/*  96..111 */
-        A, A, A, A, A, A, A, A, A, A, A, R, R, U, P, X,		/* 112..127 */
+        X, X, X, X, X, X, X, X, X, Z, Z, X, X, Z, X, X, /*   0.. 15 */
+        X, X, X, X, X, X, X, X, X, X, X, X, X, X, X, X, /*  16.. 31 */
+        S, P, P, P, R, P, P, P, R, R, G, R, P, P, R, P, /*  32.. 47 */
+        D, D, D, D, D, D, D, D, D, D, P, P, P, P, P, G, /*  48.. 63 */
+        P, A, A, A, A, A, A, A, A, A, A, A, A, A, A, A, /*  64.. 79 */
+        A, A, A, A, A, A, A, A, A, A, A, G, G, U, R, P, /*  80.. 95 */
+        P, A, A, A, A, A, A, A, A, A, A, A, A, A, A, A, /*  96..111 */
+        A, A, A, A, A, A, A, A, A, A, A, R, R, U, P, X  /* 112..127 */
     };
 
     private const char NegateClass1 = '!';
@@ -58,7 +58,8 @@ internal static class WildMatch
     {
         uint character = c;
 
-        return character < (uint)sane_ctype.Length && (sane_ctype[character] & (int)SpecialCharacterType.GlobSpecial) != 0;
+        return character < (uint)sane_ctype.Length
+            && (sane_ctype[character] & (int)SpecialCharacterType.GlobSpecial) != 0;
     }
 
     private static bool IsAsciiPunct(char c)
@@ -91,15 +92,21 @@ internal static class WildMatch
                 t_ch = '\0';
             }
             else
+            {
                 return Result.AbortAll;
+            }
 
             if ((flags & Flags.CaseFold) != 0)
             {
                 if (char.IsAsciiLetterUpper(p_ch)) // unicode characters will remain untouched
+                {
                     p_ch = char.ToLower(p_ch);
-                
+                }
+
                 if (char.IsAsciiLetterUpper(t_ch))
+                {
                     t_ch = char.ToLower(t_ch);
+                }
             }
 
             bool match_slash = false;
@@ -131,13 +138,19 @@ internal static class WildMatch
                             match_slash = true;
                         }
                         else if ((prev_pos < 0 || pattern[prev_pos] == '/')
-                            && ((uint)pattern_pos >= (uint)pattern.Length || pattern[pattern_pos] == '/' || pattern.Slice(pattern_pos).StartsWith("\\/")))
+                                 && ((uint)pattern_pos >= (uint)pattern.Length
+                                     || pattern[pattern_pos] == '/'
+                                     || pattern.Slice(pattern_pos).StartsWith("\\/")))
                         {
                             // Assuming 'foo/' has matched and the pattern is at '**/', the '**/' may match nothing. If the rest of the
                             // pattern matches the remaining text, that's a match. Otherwise '**' may match across slashes. This makes
                             // foo/**/bar match both foo/bar and foo/a/bar.
-                            if ((uint)pattern_pos < (uint)pattern.Length && pattern[pattern_pos] == '/' && Match(pattern.Slice(pattern_pos + 1), text.Slice(text_pos), flags) == Result.Match)
+                            if ((uint)pattern_pos < (uint)pattern.Length
+                                && pattern[pattern_pos] == '/'
+                                && Match(pattern.Slice(pattern_pos + 1), text.Slice(text_pos), flags) == Result.Match)
+                            {
                                 return Result.Match;
+                            }
 
                             match_slash = true;
                         }
@@ -154,7 +167,9 @@ internal static class WildMatch
                     if ((uint)pattern_pos >= (uint)pattern.Length)
                     {
                         if (!match_slash && text.Slice(text_pos).TrimEnd('/').Contains('/'))
+                        {
                             return Result.NoMatch;
+                        }
 
                         return Result.Match;
                     }
@@ -164,39 +179,51 @@ internal static class WildMatch
                         int pos = text.Slice(text_pos).IndexOf('/');
 
                         if (pos < 0)
+                        {
                             return Result.NoMatch;
+                        }
 
                         text_pos += pos;
                         break;
                     }
-                    
+
                     while (true)
                     {
                         if ((uint)text_pos >= (uint)text.Length)
+                        {
                             break;
+                        }
 
                         if (!IsGlobSpecial(pattern[pattern_pos]))
                         {
                             p_ch = pattern[pattern_pos];
 
                             if ((flags & Flags.CaseFold) != 0 && char.IsAsciiLetterUpper(p_ch))
+                            {
                                 p_ch = char.ToLower(p_ch);
+                            }
 
                             while ((uint)text_pos < (uint)text.Length && (match_slash || text[text_pos] != '/'))
                             {
                                 t_ch = text[text_pos];
 
                                 if ((flags & Flags.CaseFold) != 0 && char.IsAsciiLetterUpper(t_ch))
+                                {
                                     t_ch = char.ToLower(t_ch);
+                                }
 
                                 if (p_ch == t_ch)
+                                {
                                     break;
+                                }
 
                                 text_pos += 1;
                             }
 
                             if (p_ch != t_ch)
+                            {
                                 return Result.NoMatch;
+                            }
                         }
 
                         var matched = Match(pattern.Slice(pattern_pos), text.Slice(text_pos), flags);
@@ -222,7 +249,9 @@ internal static class WildMatch
                     pattern_pos += 1;
 
                     if ((uint)pattern_pos >= (uint)pattern.Length)
+                    {
                         return Result.AbortAll;
+                    }
 
                     bool negated = pattern[pattern_pos] is NegateClass1 or NegateClass2;
 
@@ -231,7 +260,9 @@ internal static class WildMatch
                         pattern_pos += 1;
 
                         if ((uint)pattern_pos >= (uint)pattern.Length)
+                        {
                             return Result.AbortAll;
+                        }
                     }
 
                     char prev_ch = '\0';
@@ -253,7 +284,9 @@ internal static class WildMatch
                         if (p_ch == '\\')
                         {
                             if ((uint)++pattern_pos >= (uint)pattern.Length)
+                            {
                                 return Result.AbortAll;
+                            }
 
                             p_ch = pattern[pattern_pos];
 
@@ -266,18 +299,22 @@ internal static class WildMatch
                             if (p_ch == '\\')
                             {
                                 if ((uint)++pattern_pos >= (uint)pattern.Length)
+                                {
                                     return Result.AbortAll;
+                                }
 
                                 p_ch = pattern[pattern_pos];
                             }
 
                             if (t_ch <= p_ch && t_ch >= prev_ch)
+                            {
                                 matched = true;
+                            }
                             else if ((flags & Flags.CaseFold) != 0 && char.IsAsciiLetterLower(t_ch))
                             {
-                                var tmp = char.ToUpper(t_ch);
+                                char tmp = char.ToUpper(t_ch);
 
-                                matched |= tmp <= p_ch & tmp >= prev_ch;
+                                matched |= (tmp <= p_ch) & (tmp >= prev_ch);
                             }
 
                             p_ch = '\0';
@@ -291,7 +328,9 @@ internal static class WildMatch
                             }
 
                             if ((uint)pattern_pos >= (uint)pattern.Length)
+                            {
                                 return Result.AbortAll;
+                            }
 
                             if (pattern_pos - 2 < s || pattern[pattern_pos - 1] != ':')
                             {
@@ -303,7 +342,7 @@ internal static class WildMatch
                                 goto loop_continue;
                             }
 
-                            ReadOnlySpan<char> className = pattern[s..(pattern_pos - 1)];
+                            var className = pattern[s..(pattern_pos - 1)];
 
                             switch (className.Length)
                             {
@@ -327,7 +366,7 @@ internal static class WildMatch
                                         case 'b' or 'B':
                                             if (className.Equals("blank", StringComparison.OrdinalIgnoreCase))
                                             {
-                                                matched |= t_ch == ' ' | t_ch == '\t';
+                                                matched |= (t_ch == ' ') | (t_ch == '\t');
                                                 break;
                                             }
 
@@ -336,7 +375,7 @@ internal static class WildMatch
                                         case 'c' or 'C':
                                             if (className.Equals("cntrl", StringComparison.OrdinalIgnoreCase))
                                             {
-                                                matched |= char.IsBetween(t_ch, '\0', '\x1f') | t_ch == '\x7f';
+                                                matched |= char.IsBetween(t_ch, '\0', '\x1f') | (t_ch == '\x7f');
                                                 break;
                                             }
 
@@ -363,7 +402,9 @@ internal static class WildMatch
                                         case 'l' or 'L':
                                             if (className.Equals("lower", StringComparison.OrdinalIgnoreCase))
                                             {
-                                                matched |= (flags & Flags.CaseFold) != 0 ? char.IsAsciiLetter(t_ch) : char.IsAsciiLetterLower(t_ch);
+                                                matched |= (flags & Flags.CaseFold) != 0
+                                                    ? char.IsAsciiLetter(t_ch)
+                                                    : char.IsAsciiLetterLower(t_ch);
                                                 break;
                                             }
 
@@ -399,7 +440,9 @@ internal static class WildMatch
                                         case 'u' or 'U':
                                             if (className.Equals("upper", StringComparison.OrdinalIgnoreCase))
                                             {
-                                                matched |= (flags & Flags.CaseFold) != 0 ? char.IsAsciiLetter(t_ch) : char.IsAsciiLetterUpper(t_ch);
+                                                matched |= (flags & Flags.CaseFold) != 0
+                                                    ? char.IsAsciiLetter(t_ch)
+                                                    : char.IsAsciiLetterUpper(t_ch);
                                                 break;
                                             }
 
@@ -493,8 +536,12 @@ internal static class WildMatch
                     }
                     while ((uint)pattern_pos < (uint)pattern.Length && pattern[pattern_pos] != ']');
 
-                    if ((uint)pattern_pos >= (uint)pattern.Length || matched == negated || ((flags & Flags.PathName) != 0 && t_ch == '/'))
+                    if ((uint)pattern_pos >= (uint)pattern.Length
+                        || matched == negated
+                        || ((flags & Flags.PathName) != 0 && t_ch == '/'))
+                    {
                         return Result.NoMatch;
+                    }
 
                     continue;
                 }

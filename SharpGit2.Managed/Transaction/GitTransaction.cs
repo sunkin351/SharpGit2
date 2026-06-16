@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+
 using SharpGit2.Managed.Config;
 using SharpGit2.Managed.ReferenceDB;
 
@@ -38,16 +39,16 @@ public sealed class GitTransaction : IDisposable
 
     internal GitTransaction(GitConfig config, object data)
     {
-        Type = GitTransationType.Config;
-        Config = config;
-        ConfigData = data;
+        this.Type = GitTransationType.Config;
+        this.Config = config;
+        this.ConfigData = data;
     }
 
     internal GitTransaction(GitRepository repo)
     {
-        Type = GitTransationType.Refs;
-        RefDB = repo.ReferenceDatabase;
-        Locks = new();
+        this.Type = GitTransationType.Refs;
+        this.RefDB = repo.ReferenceDatabase;
+        this.Locks = new Dictionary<string, GitTransactionNode>();
     }
 
     internal void LockRef(string refname)
@@ -57,7 +58,9 @@ public sealed class GitTransaction : IDisposable
         ArgumentException.ThrowIfNullOrEmpty(refname);
 
         if (this.RefDB == null || this.Locks == null)
+        {
             throw new InvalidOperationException();
+        }
 
         var node = new GitTransactionNode
         {
@@ -78,7 +81,7 @@ public sealed class GitTransaction : IDisposable
 
     public void Dispose()
     {
-        Commit();
+        this.Commit();
     }
 
     internal void SetTarget(string refname, in GitObjectID target, GitSignature? signature, string? message)
@@ -86,12 +89,16 @@ public sealed class GitTransaction : IDisposable
         this.ThrowIfCommitted();
 
         if (this.Locks == null || this.Repo == null)
+        {
             throw new InvalidOperationException();
+        }
 
         ArgumentException.ThrowIfNullOrEmpty(refname);
 
         if (!this.Locks.TryGetValue(refname, out var node))
+        {
             ThrowRefnameNotLocked();
+        }
 
         if (signature != null)
         {
@@ -101,7 +108,9 @@ public sealed class GitTransaction : IDisposable
         node.Signature ??= GitReference.LogSignature(this.Repo);
 
         if (message != null)
+        {
             node.Message = message;
+        }
 
         node.Target_ID = target;
         node.Target_Symbolic = null;
@@ -113,13 +122,17 @@ public sealed class GitTransaction : IDisposable
         this.ThrowIfCommitted();
 
         if (this.Locks == null || this.Repo == null)
+        {
             throw new InvalidOperationException();
+        }
 
         ArgumentException.ThrowIfNullOrEmpty(refname);
         ArgumentException.ThrowIfNullOrEmpty(target);
 
         if (!this.Locks.TryGetValue(refname, out var node))
+        {
             ThrowRefnameNotLocked();
+        }
 
         if (signature != null)
         {
@@ -129,7 +142,9 @@ public sealed class GitTransaction : IDisposable
         node.Signature ??= GitReference.LogSignature(this.Repo);
 
         if (message != null)
+        {
             node.Message = message;
+        }
 
         node.Target_ID = default;
         node.Target_Symbolic = target;
@@ -141,10 +156,14 @@ public sealed class GitTransaction : IDisposable
         this.ThrowIfCommitted();
 
         if (this.Locks == null)
+        {
             throw new InvalidOperationException();
+        }
 
         if (!this.Locks.TryGetValue(refname, out var node))
+        {
             ThrowRefnameNotLocked();
+        }
 
         node.Remove = true;
         node.RefType = GitReferenceType.Direct; // The id will be ignored
@@ -155,13 +174,17 @@ public sealed class GitTransaction : IDisposable
         this.ThrowIfCommitted();
 
         if (this.Locks == null)
+        {
             throw new InvalidOperationException();
+        }
 
         ArgumentException.ThrowIfNullOrEmpty(refname);
         ArgumentNullException.ThrowIfNull(reflog);
 
         if (!this.Locks.TryGetValue(refname, out var node))
+        {
             ThrowRefnameNotLocked();
+        }
 
         node.RefLog = reflog.Duplicate();
     }
@@ -171,7 +194,7 @@ public sealed class GitTransaction : IDisposable
         Debug.Assert(db != null);
         Debug.Assert(node != null);
 
-        GitReference reference = node.RefType switch
+        var reference = node.RefType switch
         {
             GitReferenceType.Direct => new GitReference(node.Name, node.Target_ID, null),
             GitReferenceType.Symbolic => new GitReference(node.Name, node.Target_Symbolic!),
@@ -195,10 +218,12 @@ public sealed class GitTransaction : IDisposable
 
     public void Commit()
     {
-        if (_committed)
+        if (this._committed)
+        {
             return;
+        }
 
-        _committed = true;
+        this._committed = true;
 
         if (this.Type == GitTransationType.Config)
         {
@@ -242,8 +267,10 @@ public sealed class GitTransaction : IDisposable
 
     private void ThrowIfCommitted()
     {
-        if (_committed)
+        if (this._committed)
+        {
             Throw();
+        }
 
         static void Throw()
         {

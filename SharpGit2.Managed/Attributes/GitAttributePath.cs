@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.Attributes;
@@ -16,20 +17,21 @@ internal ref struct GitAttributePath
 
         Debug.Assert(root >= 0);
 
-        FullPath = fullPath.AsSpan().TrimEnd('/');
-        RelativePath = fullPath.AsSpan(root).TrimStart('/');
-        Basename = Path.GetFileName(RelativePath);
-        if (Basename.IsEmpty)
-            Basename = RelativePath;
+        this.FullPath = fullPath.AsSpan().TrimEnd('/');
+        this.RelativePath = fullPath.AsSpan(root).TrimStart('/');
+        this.Basename = Path.GetFileName(this.RelativePath);
+        if (this.Basename.IsEmpty)
+        {
+            this.Basename = this.RelativePath;
+        }
 
         if (dirFlag.HasValue)
         {
-            IsDirectory = dirFlag.GetValueOrDefault();
+            this.IsDirectory = dirFlag.GetValueOrDefault();
         }
         else
         {
-            IsDirectory = Directory.Exists(fullPath);
+            this.IsDirectory = Directory.Exists(fullPath);
         }
     }
-
 }

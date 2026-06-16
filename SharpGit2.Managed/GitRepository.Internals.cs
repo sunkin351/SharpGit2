@@ -3,9 +3,8 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
-using CommunityToolkit.HighPerformance.Buffers;
 
-using Mono.Unix.Native;
+using CommunityToolkit.HighPerformance.Buffers;
 
 using SharpGit2.Managed.Config;
 using SharpGit2.Managed.Index;
@@ -17,6 +16,9 @@ using SharpGit2.Managed.Tree;
 using SharpGit2.Managed.Worktree;
 
 using TerraFX.Interop.Windows;
+
+using UnixSyscall = Mono.Unix.Native.Syscall;
+using StatMode = Mono.Unix.Native.FilePermissions;
 
 namespace SharpGit2.Managed;
 
@@ -75,14 +77,18 @@ public sealed partial class GitRepository
 
     internal static string PrettifyPath(string path, string? @base)
     {
-        string result = @base != null && !Path.IsPathRooted(path) ? Path.GetFullPath(path, @base) : Path.GetFullPath(path);
+        string result = @base != null && !Path.IsPathRooted(path)
+            ? Path.GetFullPath(path, @base)
+            : Path.GetFullPath(path);
 
         return OperatingSystem.IsWindows() ? result.Replace('\\', '/') : result;
     }
 
     internal static string PrettifyPath_Directory(string path, string? @base)
     {
-        string result = @base != null && !Path.IsPathRooted(path) ? Path.GetFullPath(path, @base) : Path.GetFullPath(path);
+        string result = @base != null && !Path.IsPathRooted(path)
+            ? Path.GetFullPath(path, @base)
+            : Path.GetFullPath(path);
 
         if (OperatingSystem.IsWindows())
         {
@@ -115,7 +121,7 @@ public sealed partial class GitRepository
         {
             if ((commondir = Environment.GetEnvironmentVariable("GIT_COMMON_DIR")) != null)
             {
-                separate = true; 
+                separate = true;
                 return commondir;
             }
         }
@@ -133,19 +139,26 @@ public sealed partial class GitRepository
         {
             File.ReadAllText(commonDirFile, common_link_buffer);
 
-            ReadOnlySpan<char> common_link = common_link_buffer.WrittenSpan.TrimEnd();
+            var common_link = common_link_buffer.WrittenSpan.TrimEnd();
 
-            commondir = Path.IsPathFullyQualified(common_link) ? common_link.ToString() : Path.Join(repositoryPath, common_link);
+            commondir = Path.IsPathFullyQualified(common_link)
+                ? common_link.ToString()
+                : Path.Join(repositoryPath, common_link);
         }
 
         return PrettifyPath_Directory(commondir, null);
     }
 
-    private static bool ValidateRepoPath(ReadOnlySpan<char> path) => GitPath.ValidateStringLengthWithSuffix(path, "objects/pack/pack-.pack.lock".Length + SHA1.HashSizeInBytes * 2);
+    private static bool ValidateRepoPath(ReadOnlySpan<char> path)
+    {
+        return GitPath.ValidateStringLengthWithSuffix(
+            path,
+            "objects/pack/pack-.pack.lock".Length + SHA1.HashSizeInBytes * 2);
+    }
 
     private static bool IsValidRepositoryPath(string repoPath, GitRepositoryOpenFlags flags, out string commonPath)
     {
-        bool separateCommonDir = false;
+        var separateCommonDir = false;
         commonPath = LookupCommonDir(ref separateCommonDir, repoPath, flags);
 
         if (!File.Exists(Path.Combine(repoPath, Constants.GitHeadFile))
@@ -169,21 +182,22 @@ public sealed partial class GitRepository
     }
 
     private volatile GitObjectDatabase? _odbField;
+
     public GitObjectDatabase ObjectDatabase
     {
-        get => _odbField ?? ObjectDatabaseLazyInit();
+        get => this._odbField ?? this.ObjectDatabaseLazyInit();
         private set
         {
             Debug.Assert(value != null);
 
-            _odbField = value;
+            this._odbField = value;
         }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)] // This is the code path that shouldn't be executed often, don't inline it.
     private GitObjectDatabase ObjectDatabaseLazyInit()
     {
-        var odb_path = GetObjectDatabasePath();
+        string odb_path = this.GetObjectDatabasePath();
         var odb = new GitObjectDatabase(this.ObjectIdType);
 
         this.GetObjectDatabaseAlternates(odb);
@@ -191,18 +205,19 @@ public sealed partial class GitRepository
         odb.SetCaps(GitObjectDatabaseCapabilities.FromOwner);
         odb.AddDefaultBackends(odb_path, false, 0);
 
-        return Interlocked.CompareExchange(ref _odbField, odb, null) ?? odb;
+        return Interlocked.CompareExchange(ref this._odbField, odb, null) ?? odb;
     }
 
     private volatile GitReferenceDatabase? _refdbField;
+
     public GitReferenceDatabase ReferenceDatabase
     {
-        get => _refdbField ?? ReferenceDatabaseLazyInit();
+        get => this._refdbField ?? this.ReferenceDatabaseLazyInit();
         private set
         {
             Debug.Assert(value != null);
 
-            _refdbField = value;
+            this._refdbField = value;
         }
     }
 
@@ -211,18 +226,19 @@ public sealed partial class GitRepository
     {
         var db = GitReferenceDatabase.Open(this);
 
-        return Interlocked.CompareExchange(ref _refdbField, db, null) ?? db;
+        return Interlocked.CompareExchange(ref this._refdbField, db, null) ?? db;
     }
 
     private volatile GitConfig? _configField;
+
     public GitConfig Config
     {
-        get => _configField ?? ConfigLazyInit();
+        get => this._configField ?? this.ConfigLazyInit();
         private set
         {
             Debug.Assert(value != null);
 
-            _configField = value;
+            this._configField = value;
         }
     }
 
@@ -235,26 +251,30 @@ public sealed partial class GitRepository
         string? programData = GitConfig.FindProgramData();
 
         if (string.IsNullOrEmpty(global))
+        {
             global = GitConfig.GlobalLocation;
+        }
 
-        var config = LoadConfig(this,
+        var config = LoadConfig(
+            this,
             string.IsNullOrEmpty(global) ? null : global,
             string.IsNullOrEmpty(xdg) ? null : xdg,
             string.IsNullOrEmpty(system) ? null : system,
             string.IsNullOrEmpty(programData) ? null : programData);
 
-        return Interlocked.CompareExchange(ref _configField, config, null) ?? config;
+        return Interlocked.CompareExchange(ref this._configField, config, null) ?? config;
     }
 
     private volatile GitIndex? _indexField;
+
     public GitIndex Index
     {
-        get => _indexField ?? IndexLazyInit();
+        get => this._indexField ?? this.IndexLazyInit();
         private set
         {
             Debug.Assert(value != null);
 
-            _indexField = value;
+            this._indexField = value;
         }
     }
 
@@ -268,7 +288,7 @@ public sealed partial class GitRepository
 
         index.SetCapabilities(GitIndexCapabilities.FromOwner);
 
-        return Interlocked.CompareExchange(ref _indexField, index, null) ?? index;
+        return Interlocked.CompareExchange(ref this._indexField, index, null) ?? index;
     }
 
     private bool UseEnv;
@@ -291,11 +311,13 @@ public sealed partial class GitRepository
     internal GitRepository(GitObjectIDType type)
     {
         if (!Enum.IsDefined(type) && type != default)
+        {
             throw new ArgumentOutOfRangeException(nameof(type));
+        }
 
-        IsBare = true;
-        IsWorktree = false;
-        ObjectIdType = type == default ? GitObjectIDType.SHA1 : type;
+        this.IsBare = true;
+        this.IsWorktree = false;
+        this.ObjectIdType = type == default ? GitObjectIDType.SHA1 : type;
     }
 
     internal GitTree GetHeadTree()
@@ -318,9 +340,9 @@ public sealed partial class GitRepository
         GitPath.ValidatePathLength(this, path);
     }
 
-    internal bool IsPathStringValid(ReadOnlySpan<char> path, FilePermissions file_mode, GitPath.ValidationFlags flags)
+    internal bool IsPathStringValid(ReadOnlySpan<char> path, StatMode fileMode, GitPath.ValidationFlags flags)
     {
-        return GitPath.PathStringIsValid(this, path, file_mode, flags);
+        return GitPath.PathStringIsValid(this, path, fileMode, flags);
     }
 
     private ImmutableArray<string> _reservedNames;
@@ -330,10 +352,14 @@ public sealed partial class GitRepository
         if (OperatingSystem.IsWindows())
         {
             if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1))
+            {
                 Constants.ThrowWindowsPlatformNotSupported();
+            }
 
-            if (!_reservedNames.IsDefault)
-                return _reservedNames;
+            if (!this._reservedNames.IsDefault)
+            {
+                return this._reservedNames;
+            }
 
             if (!this.IsBare)
             {
@@ -354,14 +380,14 @@ public sealed partial class GitRepository
                     add_path_8dot3_name(reservedNames, gitdir);
                 }
 
-                ImmutableInterlocked.InterlockedInitialize(ref _reservedNames, [.. reservedNames]);
+                ImmutableInterlocked.InterlockedInitialize(ref this._reservedNames, [.. reservedNames]);
             }
             else
             {
-                _reservedNames = ReservedNamesWin32;
+                this._reservedNames = ReservedNamesWin32;
             }
 
-            return _reservedNames;
+            return this._reservedNames;
 
             [SupportedOSPlatform("windows6.1")]
             static unsafe void add_path_8dot3_name(HashSet<string> reserved, string path)
@@ -371,20 +397,28 @@ public sealed partial class GitRepository
                 uint len;
 
                 fixed (char* pPath = path)
+                {
                     len = Windows.GetShortPathNameW(pPath, buffer, bufferLen);
+                }
 
                 if (len >= bufferLen)
+                {
                     return;
+                }
 
                 var span = new ReadOnlySpan<char>(buffer, (int)len).TrimEnd('\\');
 
                 if (span.IsEmpty)
+                {
                     return;
+                }
 
                 var name = Path.GetFileName(span);
 
                 if (name.Length > 12)
+                {
                     return;
+                }
 
                 reserved.GetAlternateLookup<ReadOnlySpan<char>>().Add(name);
             }
@@ -400,12 +434,15 @@ public sealed partial class GitRepository
         throw new NotImplementedException();
     }
 
-    internal int ConfigMapLookup(GitConfigMapItem item) => this.Config.ConfigMapLookup(item);
+    internal int ConfigMapLookup(GitConfigMapItem item)
+    {
+        return this.Config.ConfigMapLookup(item);
+    }
 
     internal void FlushAttributeCache()
     {
         // Potential for doing this in a less expensive mannor. (Complete Reinitialization is expensive)
-        _attributeCache = null;
+        this._attributeCache = null;
     }
 
     private void LoadConfigData(GitConfig config)
@@ -416,7 +453,9 @@ public sealed partial class GitRepository
     private void LoadWorkDirectory(GitConfig config, string parentPath)
     {
         if (this.IsBare)
+        {
             return;
+        }
 
         string? value = null;
         if (this.UseEnv)
@@ -476,7 +515,9 @@ public sealed partial class GitRepository
         writer.Write("ref: ");
 
         if (!refname.StartsWith("refs/"))
+        {
             writer.Write("heads/");
+        }
 
         writer.Write(refname);
         writer.Write('\n');
@@ -484,12 +525,14 @@ public sealed partial class GitRepository
 
     private static int FindCeilingDirOffset(string path, ReadOnlySpan<char> ceilingDirectories)
     {
-        var minLen = Path.GetPathRoot(path.AsSpan()).Length;
+        int minLen = Path.GetPathRoot(path.AsSpan()).Length;
 
         if (ceilingDirectories.IsEmpty || minLen == 0)
+        {
             return minLen;
+        }
 
-        int maxLen = 0;
+        var maxLen = 0;
 
         foreach (var range in ceilingDirectories.Split(Constants.PathListSeparator))
         {
@@ -500,7 +543,7 @@ public sealed partial class GitRepository
                 continue;
             }
 
-            string ceilingDirString = dirPath.ToString();
+            var ceilingDirString = dirPath.ToString();
             ReadOnlySpan<char> realPath = GitPath.RealPath(ceilingDirString);
 
             if (realPath.EndsWith('/'))
@@ -508,7 +551,9 @@ public sealed partial class GitRepository
                 realPath = realPath[..^1];
             }
 
-            if (path.AsSpan().StartsWith(realPath) && ((uint)realPath.Length >= (uint)path.Length || path[realPath.Length] == '/') && realPath.Length > maxLen)
+            if (path.AsSpan().StartsWith(realPath)
+                && ((uint)realPath.Length >= (uint)path.Length || path[realPath.Length] == '/')
+                && realPath.Length > maxLen)
             {
                 maxLen = realPath.Length;
             }
@@ -559,14 +604,16 @@ public sealed partial class GitRepository
             }
             else
             {
-                var tmp = this.tmp = entry.Value!;
+                string tmp = this.tmp = entry.Value!;
 
                 if (!Path.IsPathRooted(tmp))
                 {
                     if (tmp.Length == 0 || tmp[^1] == '/')
+                    {
                         return;
+                    }
 
-                    this.tmp = (tmp += "/");
+                    this.tmp = tmp += "/";
                 }
 
                 string test_path = tmp;
@@ -579,7 +626,9 @@ public sealed partial class GitRepository
                 bool result = (test_path.StartsWith("%(prefix)//") ? test_path.AsSpan(10) : test_path).SequenceEqual(this.RepoPath);
 
                 if (result)
+                {
                     this.IsSafe = true;
+                }
             }
         }
     }
@@ -611,7 +660,9 @@ public sealed partial class GitRepository
 
     private static unsafe void ValidateOwnershipPath(ref bool isSafe, string path)
     {
-        var ownerLevel = GitPath.PathOwnerType.CurrentUser | GitPath.PathOwnerType.UserIsAdministrator | GitPath.PathOwnerType.RunningSudo;
+        var ownerLevel = GitPath.PathOwnerType.CurrentUser
+             | GitPath.PathOwnerType.UserIsAdministrator
+             | GitPath.PathOwnerType.RunningSudo;
 
         if (path is not null)
         {
@@ -654,7 +705,9 @@ public sealed partial class GitRepository
             ValidateOwnershipPath(ref isSafe, path);
 
             if (!isSafe)
+            {
                 break;
+            }
         }
 
         if (isSafe)
@@ -676,11 +729,15 @@ public sealed partial class GitRepository
         public string? CommonDirectory;
     }
 
-    public static unsafe void FindRepositoryTraverse(ref RepoPaths @out, string startPath, string? ceilingDirectories, GitRepositoryOpenFlags flags)
+    public static unsafe void FindRepositoryTraverse(
+        ref RepoPaths @out,
+        string startPath,
+        string? ceilingDirectories,
+        GitRepositoryOpenFlags flags)
     {
         @out.GitDirectory = null;
 
-        var path = Path.GetFullPath(startPath);
+        string path = Path.GetFullPath(startPath);
 
         // Each iteration first checks for a `.git` directory inside the current directory, then checks whether the
         // directory itself is a repository.
@@ -718,7 +775,9 @@ public sealed partial class GitRepository
             if (OperatingSystem.IsWindows())
             {
                 if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1))
+                {
                     throw new PlatformNotSupportedException("Windows versions below NT 6.1 are unsupported!");
+                }
 
                 FileAttributes attributes;
                 fixed (char* pPath = path)
@@ -741,7 +800,7 @@ public sealed partial class GitRepository
                     }
                     else if ((attributes & FileAttributes.Normal) != 0 && Path.GetFileName(path.AsSpan()).SequenceEqual(Constants.DotGit)) // GetFullPath on windows uses \ for all directory separators
                     {
-                        var repoLink = ReadGitFile(path);
+                        string repoLink = ReadGitFile(path);
 
                         if (IsValidRepositoryPath(repoLink, flags, out string common_link))
                         {
@@ -756,16 +815,19 @@ public sealed partial class GitRepository
             }
             else
             {
-                if (Syscall.lstat(path, out var st) == 0)
+                if (FileSystemHelpers.p_lstat(path, out var st))
                 {
                     if (initial_device == 0)
+                    {
                         initial_device = st.st_dev;
+                    }
                     else if (st.st_dev != initial_device &&
-                         (flags & GitRepositoryOpenFlags.CrossFileSystem) == 0)
+                             (flags & GitRepositoryOpenFlags.CrossFileSystem) == 0)
+                    {
                         break;
+                    }
 
-                    var type = st.st_mode & FilePermissions.S_IFMT;
-                    if (type == FilePermissions.S_IFDIR) // directory
+                    if (st.st_mode.IsDirectory) // directory
                     {
                         if (IsValidRepositoryPath(path, flags, out string common_link))
                         {
@@ -775,9 +837,9 @@ public sealed partial class GitRepository
                             break;
                         }
                     }
-                    else if (type == FilePermissions.S_IFREG) // regular file
+                    else if (st.st_mode.IsRegularFile) // regular file
                     {
-                        var repoLink = ReadGitFile(path);
+                        string repoLink = ReadGitFile(path);
 
                         if (IsValidRepositoryPath(repoLink, flags, out string common_link))
                         {
@@ -796,13 +858,16 @@ public sealed partial class GitRepository
             path = Path.GetDirectoryName(path)!;
 
             // Once the directory (and its .git, if applicable) has been checked, find the ceiling for a search.
-            if (minIterations > 0 && (--minIterations == 0))
+            if (minIterations > 0 && --minIterations == 0)
             {
                 ceilingOffset = FindCeilingDirOffset(path, ceilingDirectories);
             }
 
-            if (minIterations == 0 && ((uint)ceilingOffset >= (uint)path.Length || (flags & GitRepositoryOpenFlags.NoSearch) != 0))
+            if (minIterations == 0 && ((uint)ceilingOffset >= (uint)path.Length
+                                       || (flags & GitRepositoryOpenFlags.NoSearch) != 0))
+            {
                 break;
+            }
         }
 
         if ((flags & GitRepositoryOpenFlags.Bare) == 0)
@@ -840,39 +905,51 @@ public sealed partial class GitRepository
 
     private void LoadGrafts()
     {
-        if (_grafts != null && _shallow_grafts != null)
+        if (this._grafts != null && this._shallow_grafts != null)
         {
-            _grafts.Refresh();
-            _shallow_grafts.Refresh();
+            this._grafts.Refresh();
+            this._shallow_grafts.Refresh();
             return;
         }
 
         if (!this.TryGetItemPath(GitRepositoryItemType.Info, out string? path))
         {
-            _grafts ??= new GitGrafts(this.ObjectIdType, null);
-            _shallow_grafts ??= new GitGrafts(this.ObjectIdType, null);
+            this._grafts ??= new GitGrafts(this.ObjectIdType, null);
+            this._shallow_grafts ??= new GitGrafts(this.ObjectIdType, null);
             return;
         }
 
-        if (_grafts == null)
-            _grafts = GitGrafts.Open(GitPath.PosixJoin(path, "grafts"), this.ObjectIdType);
+        if (this._grafts == null)
+        {
+            this._grafts = GitGrafts.Open(GitPath.PosixJoin(path, "grafts"), this.ObjectIdType);
+        }
         else
-            _grafts.Refresh();
+        {
+            this._grafts.Refresh();
+        }
 
 
-        if (_shallow_grafts == null)
-            _shallow_grafts = GitGrafts.Open(GitPath.PosixJoin(this.GitDirectory, "shallow"), this.ObjectIdType);
+        if (this._shallow_grafts == null)
+        {
+            this._shallow_grafts = GitGrafts.Open(GitPath.PosixJoin(this.GitDirectory, "shallow"), this.ObjectIdType);
+        }
         else
-            _shallow_grafts.Refresh();
+        {
+            this._shallow_grafts.Refresh();
+        }
     }
 
-    private static void FindRepository(ref RepoPaths @out, string startPath, string? ceilingDirectories, GitRepositoryOpenFlags flags)
+    private static void FindRepository(
+        ref RepoPaths @out,
+        string startPath,
+        string? ceilingDirectories,
+        GitRepositoryOpenFlags flags)
     {
         if ((flags & GitRepositoryOpenFlags.FromEnvironment) != 0)
         {
             if (string.IsNullOrEmpty(startPath))
             {
-                var tmpPath = Environment.GetEnvironmentVariable("GIT_DIR");
+                string? tmpPath = Environment.GetEnvironmentVariable("GIT_DIR");
 
                 if (tmpPath != null)
                 {
@@ -890,7 +967,7 @@ public sealed partial class GitRepository
                 ceilingDirectories = Environment.GetEnvironmentVariable("GIT_CEILING_DIRECTORIES");
             }
 
-            var acrossFSStr = Environment.GetEnvironmentVariable("GIT_DISCOVERY_ACROSS_FILESYSTEM");
+            string? acrossFSStr = Environment.GetEnvironmentVariable("GIT_DISCOVERY_ACROSS_FILESYSTEM");
 
             if (bool.TryParse(acrossFSStr, out bool acrossFs) && acrossFs)
             {
@@ -930,7 +1007,12 @@ public sealed partial class GitRepository
         return config.GetBoolean("extensions.worktreeconfig") ?? false;
     }
 
-    private static GitConfig LoadConfig(GitRepository? repo, string? globalConfigPath, string? xdgConfigPath, string? systemConfigPath, string? programdataPath)
+    private static GitConfig LoadConfig(
+        GitRepository? repo,
+        string? globalConfigPath,
+        string? xdgConfigPath,
+        string? systemConfigPath,
+        string? programdataPath)
     {
         var config = new GitConfig();
 
@@ -977,8 +1059,11 @@ public sealed partial class GitRepository
     {
         if (useEnv)
         {
-            if (bool.TryParse(Environment.GetEnvironmentVariable("GIT_CONFIG_NOSYSTEM"), out bool no_system) && no_system)
+            if (bool.TryParse(Environment.GetEnvironmentVariable("GIT_CONFIG_NOSYSTEM"), out bool no_system)
+                && no_system)
+            {
                 return null;
+            }
 
             string? system = Environment.GetEnvironmentVariable("GIT_CONFIG_SYSTEM");
             if (system != null)
@@ -997,7 +1082,9 @@ public sealed partial class GitRepository
             string? global = Environment.GetEnvironmentVariable("GIT_CONFIG_GLOBAL");
 
             if (global != null)
+            {
                 return global;
+            }
         }
 
         return GitConfig.FindGlobal();
@@ -1006,7 +1093,9 @@ public sealed partial class GitRepository
     private void LoadNamespace()
     {
         if (!this.UseEnv)
+        {
             return;
+        }
 
         this.Namespace = Environment.GetEnvironmentVariable("GIT_NAMESPACE");
     }
@@ -1027,7 +1116,7 @@ public sealed partial class GitRepository
     {
         Debug.Assert(Enum.IsDefined(odb.Options_OID_Type));
 
-        return new GitRepository() { ObjectIdType = odb.Options_OID_Type, ObjectDatabase = odb };
+        return new GitRepository { ObjectIdType = odb.Options_OID_Type, ObjectDatabase = odb };
     }
 
     private static int? CheckRepositoryFormatVersion(GitConfig config)
@@ -1035,11 +1124,15 @@ public sealed partial class GitRepository
         int? version = config.GetInt32("core.repositoryformatversion");
 
         if (version == null)
+        {
             return null;
+        }
 
         // assume success from here forward
         if (version < 0)
+        {
             throw new Git2Exception("Invalid repository version!");
+        }
 
         if (version > Constants.GitRepositoryMaxVersion)
         {
@@ -1061,23 +1154,28 @@ public sealed partial class GitRepository
     private static void CheckExtensions(GitConfig config, int version)
     {
         if (version < 1)
+        {
             return;
+        }
 
         config.ForEachMatch("^extensions\\\\.", entry =>
         {
             // TODO: optimize string allocations
-            bool reject = false;
-
             foreach (var extension in UserExtensions)
             {
                 var extensionSpan = extension.AsSpan();
-                if (reject = extensionSpan.StartsWith('!'))
+                bool reject = extensionSpan.StartsWith('!');
+                if (reject)
+                {
                     extensionSpan = extensionSpan[1..];
+                }
 
                 if (entry.Name == $"extensions.{extensionSpan}")
                 {
                     if (reject)
+                    {
                         goto Fail;
+                    }
 
                     return;
                 }
@@ -1126,7 +1224,7 @@ public sealed partial class GitRepository
     {
         string? path = this.UseEnv ? Environment.GetEnvironmentVariable("GIT_OBJECT_DIRECTORY") : null;
 
-        path ??= GetItemPath(GitRepositoryItemType.Objects);
+        path ??= this.GetItemPath(GitRepositoryItemType.Objects);
 
         return path;
     }
@@ -1134,16 +1232,20 @@ public sealed partial class GitRepository
     private void GetObjectDatabaseAlternates(GitObjectDatabase odb)
     {
         if (!this.UseEnv)
+        {
             return;
+        }
 
         ReadOnlySpan<char> alternates = Environment.GetEnvironmentVariable("GIT_ALTERNATE_OBJECT_DIRECTORIES");
 
         if (alternates.IsEmpty)
+        {
             return;
+        }
 
         foreach (var altRange in alternates.Split(Constants.PathListSeparator))
         {
-            var alt = PathUtilities.PathStringPool.GetOrAdd(alternates[altRange]);
+            string alt = PathUtilities.PathStringPool.GetOrAdd(alternates[altRange]);
 
             odb.AddDiskAlternate(alt);
         }
@@ -1154,10 +1256,14 @@ public sealed partial class GitRepository
         // Older clients may reject the `objectformat` extension even when it names a format they understand (SHA1).
         // Write it only when a non-default object format is in use.
         if (type == GitObjectIDType.Default)
+        {
             return;
+        }
 
         if (!this.IsEmpty() && this.ObjectIdType != type)
+        {
             throw new InvalidOperationException("Cannot change Object ID Type of existing Repository.");
+        }
 
         var config = this.Config;
 
@@ -1169,29 +1275,25 @@ public sealed partial class GitRepository
         if (this.ObjectIdType != type)
         {
             this.ObjectIdType = type;
-            _indexField = null;
-            _odbField = null;
-            _refdbField = null;
+            this._indexField = null;
+            this._odbField = null;
+            this._refdbField = null;
         }
     }
 
-    internal static IEnumerable<string> Extensions
-    {
-        get
-        {
-            return BuiltinExtensions.Concat(UserExtensions).Distinct().Order();
-        }
-    }
+    internal static IEnumerable<string> Extensions => BuiltinExtensions.Concat(UserExtensions).Distinct().Order();
 
     internal static void SetExtensions(IEnumerable<string> extensions)
     {
         var userExtensions = UserExtensions;
         userExtensions.Clear();
 
-        foreach (var ext in extensions)
+        foreach (string ext in extensions)
         {
             if (BuiltinExtensions.Contains(ext))
+            {
                 continue;
+            }
 
             userExtensions.Add(ext);
         }
@@ -1200,16 +1302,24 @@ public sealed partial class GitRepository
     private static bool IsChangeModeSupported(string path)
     {
         if (OperatingSystem.IsWindows())
+        {
             return false;
+        }
 
-        if (Syscall.lstat(path, out var st1) < 0)
+        if (UnixSyscall.lstat(path, out var st1) < 0)
+        {
             return false;
+        }
 
-        if (Syscall.chmod(path, st1.st_mode ^ FilePermissions.S_IXUSR) < 0)
+        if (UnixSyscall.chmod(path, st1.st_mode ^ StatMode.S_IXUSR) < 0)
+        {
             return false;
+        }
 
-        if (Syscall.lstat(path, out var st2) < 0)
+        if (UnixSyscall.lstat(path, out var st2) < 0)
+        {
             return false;
+        }
 
         return st1.st_mode != st2.st_mode;
     }
@@ -1242,7 +1352,9 @@ public sealed partial class GitRepository
         using var handle = File.OpenHandle(filename, FileMode.Create, FileAccess.Write, FileShare.None);
 
         if (!OperatingSystem.IsWindows())
+        {
             File.SetUnixFileMode(handle, mode);
+        }
     }
 
     private static GitConfig LocalConfig(GitRepository? repo, string repoDir, out string configDir)
@@ -1256,11 +1368,13 @@ public sealed partial class GitRepository
         }
 
         if (repo == null)
+        {
             return GitConfig.OpenOnDisk(configPath);
+        }
 
         var parent = repo.Config;
 
-        if (!parent.TryOpenLevel(GitConfigLevel.Local, out GitConfig result))
+        if (!parent.TryOpenLevel(GitConfigLevel.Local, out var result))
         {
             parent.AddFileOnDisk(configPath, GitConfigLevel.Local, repo, false);
 
@@ -1270,7 +1384,13 @@ public sealed partial class GitRepository
         return result;
     }
 
-    private static void InitFileSystemConfigs(GitConfig config, string configPath, string repoDir, string? workDir, bool updateIgnoreCase, bool useEnv)
+    private static void InitFileSystemConfigs(
+        GitConfig config,
+        string configPath,
+        string repoDir,
+        string? workDir,
+        bool updateIgnoreCase,
+        bool useEnv)
     {
         workDir ??= repoDir;
 
@@ -1302,7 +1422,13 @@ public sealed partial class GitRepository
 #endif
     }
 
-    private static void InitConfig(string repoDir, string workDir, GitRepositoryInitFlags flags, bool useEnv, UnixFileMode mode, GitObjectIDType type)
+    private static void InitConfig(
+        string repoDir,
+        string workDir,
+        GitRepositoryInitFlags flags,
+        bool useEnv,
+        UnixFileMode mode,
+        GitObjectIDType type)
     {
         bool isBare = (flags & GitRepositoryInitFlags.Bare) != 0;
         int version = Constants.RepositoryVersionDefault;
@@ -1329,10 +1455,14 @@ public sealed partial class GitRepository
                 string worktreePath = workDir;
 
                 if ((flags & GitRepositoryInitFlags.RelativeGitlink) != 0)
+                {
                     worktreePath = Path.GetRelativePath(repoDir, worktreePath);
+                }
 
                 if (OperatingSystem.IsWindows())
+                {
                     worktreePath = worktreePath.Replace('\\', '/');
+                }
 
                 config.Set("core.worktree", worktreePath);
             }
@@ -1376,7 +1506,7 @@ public sealed partial class GitRepository
             {
                 try
                 {
-                    GitRepository smrepo = submodule.Open();
+                    var smrepo = submodule.Open();
 
                     smrepo.ReinitFilesystem(true);
                 }
@@ -1387,9 +1517,19 @@ public sealed partial class GitRepository
         }
     }
 
-    private static void WriteTemplate(string gitdir, bool allow_overwrite, string file, UnixFileMode mode, bool hidden, string content)
+    private static void WriteTemplate(
+        string gitdir,
+        bool allow_overwrite,
+        string file,
+        UnixFileMode mode,
+        bool hidden,
+        string content)
     {
-        using var handle = File.OpenHandle(Path.Combine(gitdir, file), allow_overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var handle = File.OpenHandle(
+            Path.Combine(gitdir, file),
+            allow_overwrite ? FileMode.Create : FileMode.CreateNew,
+            FileAccess.Write,
+            FileShare.None);
 
         if (OperatingSystem.IsWindows())
         {
@@ -1398,7 +1538,9 @@ public sealed partial class GitRepository
             var newAttributes = hidden ? attributes | FileAttributes.Hidden : attributes & ~FileAttributes.Hidden;
 
             if (attributes != newAttributes)
+            {
                 File.SetAttributes(handle, newAttributes);
+            }
         }
         else
         {
@@ -1415,26 +1557,31 @@ public sealed partial class GitRepository
         var span = Path.TrimEndingDirectorySeparator(toRepo.AsSpan());
         if (Path.GetFileName(span).SequenceEqual(Constants.DotGit)
             && Path.GetDirectoryName(span).SequenceEqual(inDir))
-        {
+
             // don't write gitlink to natural workdir
+        {
             return false;
         }
 
-        var dirpath = Path.Combine(inDir, Constants.DotGit);
+        string dirpath = Path.Combine(inDir, Constants.DotGit);
 
         if (OperatingSystem.IsWindows())
         {
             if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1))
+            {
                 Constants.ThrowWindowsPlatformNotSupported();
+            }
 
             var attributes = GitPath.Win32GetFileAttributes(dirpath);
 
             if (attributes == null || (attributes & FileAttributes.Normal) == 0)
+            {
                 throw new Git2Exception($"Cannot overwrite gitlink file into path '{inDir}'");
+            }
         }
         else
         {
-            if (Syscall.lstat(dirpath, out var stat) != 0 || (stat.st_mode & FilePermissions.S_IFREG) == 0)
+            if (UnixSyscall.lstat(dirpath, out var stat) != 0 || !stat.st_mode.IsRegularFile)
             {
                 throw new Git2Exception($"Cannot overwrite gitlink file into path '{inDir}'");
             }
@@ -1443,30 +1590,30 @@ public sealed partial class GitRepository
         string pathToRepo = toRepo;
 
         if (useRelativePath)
+        {
             pathToRepo = Path.GetRelativePath(inDir, pathToRepo);
+        }
 
-        WriteTemplate(inDir, true, Constants.DotGit, Constants.DefaultFileMode, true, $"{Constants.GitFileContentPrefix} {pathToRepo}");
+        WriteTemplate(
+            inDir,
+            true,
+            Constants.DotGit,
+            Constants.DefaultFileMode,
+            true,
+            $"{Constants.GitFileContentPrefix} {pathToRepo}");
         return true;
     }
 
     private static UnixFileMode PickDirMode(GitRepositoryInitOptions options)
     {
-        const UnixFileMode AllReadWriteExecutePerms = UnixFileMode.UserRead
-                    | UnixFileMode.UserWrite
-                    | UnixFileMode.UserExecute
-                    | UnixFileMode.GroupRead
-                    | UnixFileMode.GroupWrite
-                    | UnixFileMode.GroupExecute
-                    | UnixFileMode.OtherRead
-                    | UnixFileMode.OtherWrite
-                    | UnixFileMode.OtherExecute;
+        const UnixFileMode AllReadWriteExecutePerms = Constants.FileModeAllPermissions;
 
         return options.Mode switch
         {
             0 => AllReadWriteExecutePerms,
             InitSharedGroup => AllReadWriteExecutePerms & ~UnixFileMode.OtherWrite,
             InitSharedAll => AllReadWriteExecutePerms,
-            _ => options.Mode,
+            _ => options.Mode
         };
     }
 
@@ -1482,7 +1629,9 @@ public sealed partial class GitRepository
                 var attributes = File.GetAttributes(repoDir);
 
                 if ((attributes & FileAttributes.Hidden) == 0)
+                {
                     File.SetAttributes(repoDir, attributes | FileAttributes.Hidden);
+                }
             }
             catch (Exception e)
             {
@@ -1495,7 +1644,8 @@ public sealed partial class GitRepository
             WriteGitlink(workDir, repoDir, (options.Flags & GitRepositoryInitFlags.RelativeGitlink) != 0);
         }
 
-        bool externalTemplate = options.TemplatePath != null || (options.Flags & GitRepositoryInitFlags.ExternalTemplate) != 0;
+        bool externalTemplate = options.TemplatePath != null
+            || (options.Flags & GitRepositoryInitFlags.ExternalTemplate) != 0;
 
         if (externalTemplate)
         {
@@ -1508,7 +1658,7 @@ public sealed partial class GitRepository
                 {
                     try
                     {
-                        GitConfig config = GitConfig.OpenDefault();
+                        var config = GitConfig.OpenDefault();
 
                         tdir = config.GetString("init.templatedir");
                     }
@@ -1531,7 +1681,9 @@ public sealed partial class GitRepository
                         | GitPath.CopyDirectoryFlags.CopyDotFiles;
 
                     if (options.Mode != 0)
+                    {
                         copyFlags |= GitPath.CopyDirectoryFlags.ChangeModeDirectories;
+                    }
 
                     GitPath.CopyRecursive(tdir, repoDir, copyFlags, mode);
                 }
@@ -1539,17 +1691,19 @@ public sealed partial class GitRepository
             catch (Exception e)
             {
                 if (!default_template && e is not FileNotFoundException)
+                {
                     throw;
+                }
 
                 externalTemplate = false;
             }
         }
 
-        foreach (var (path, templateMode, content) in RepoTemplates)
+        foreach ((string path, var templateMode, string? content) in RepoTemplates)
         {
             if (content == null)
             {
-                var tpath = Path.Combine(repoDir, path);
+                string tpath = Path.Combine(repoDir, path);
                 FileSystemHelpers.CreateDirectory(tpath, mode);
             }
             else if (!externalTemplate)
@@ -1563,10 +1717,12 @@ public sealed partial class GitRepository
 
     private static void MakeDirParent(string path, UnixFileMode mode, bool skip2)
     {
-        ReadOnlySpan<char> parent = Path.GetDirectoryName(path.AsSpan());
+        var parent = Path.GetDirectoryName(path.AsSpan());
 
         if (skip2)
+        {
             parent = Path.GetDirectoryName(parent);
+        }
 
         string tmpPath = GitPath.PathPool.GetOrAdd(parent);
 
@@ -1575,7 +1731,11 @@ public sealed partial class GitRepository
             : Directory.CreateDirectory(tmpPath, mode & ~UnixFileMode.OtherWrite);
     }
 
-    private static void InitDirectories(string givenPath, ref GitRepositoryInitOptions options, out string repoPath, out string? workDirPath)
+    private static void InitDirectories(
+        string givenPath,
+        ref GitRepositoryInitOptions options,
+        out string repoPath,
+        out string? workDirPath)
     {
         givenPath = GitPath.PathPool.GetOrAdd(Path.GetFullPath(givenPath).Replace('\\', '/'));
 
@@ -1633,7 +1793,9 @@ public sealed partial class GitRepository
 
 
         if (natural_wd)
+        {
             options.Flags |= InitFlags_NaturalWD;
+        }
 
         var dirmode = PickDirMode(options);
 
@@ -1682,7 +1844,9 @@ public sealed partial class GitRepository
                 string parent = Path.GetDirectoryName(repoPath)!;
 
                 if (!Directory.Exists(parent))
+                {
                     throw new DirectoryNotFoundException($"The directory '{parent}' does not exist!");
+                }
             }
 
             FileSystemHelpers.CreateDirectory(repoPath, dirmode);
@@ -1698,19 +1862,23 @@ public sealed partial class GitRepository
 
     private static void InitHead(string repoDir, string? given)
     {
-        var headPath = Path.Combine(repoDir, Constants.GitHeadFile);
+        string headPath = Path.Combine(repoDir, Constants.GitHeadFile);
         if (File.Exists(headPath) && given == null)
+        {
             return;
+        }
 
         string? initialHead = given;
 
         if (initialHead == null)
         {
             var config = GitConfig.OpenDefault();
-            var configBranch = config.GetString("init.defaultbranch");
+            string? configBranch = config.GetString("init.defaultbranch");
 
             if (!string.IsNullOrEmpty(configBranch))
+            {
                 initialHead = configBranch;
+            }
         }
 
         initialHead ??= Constants.GitDefaultBranch;
@@ -1741,19 +1909,21 @@ public sealed partial class GitRepository
             yield break;
         }
 
-        using (var current = GitRepository.Open(this.CommonDirectory))
+        using (var current = Open(this.CommonDirectory))
         {
             yield return current;
         }
 
-        foreach (var name in this.WorktreeEnumerateNames())
+        foreach (string name in this.WorktreeEnumerateNames())
         {
             var wt = this.WorktreeLookup(name);
 
             if (wt == null)
+            {
                 continue;
+            }
 
-            using (var current = GitRepository.OpenFromWorktree(wt))
+            using (var current = OpenFromWorktree(wt))
             {
                 yield return current;
             }
@@ -1762,14 +1932,14 @@ public sealed partial class GitRepository
 
     internal int AbbreviationLength()
     {
-        var length = this.ConfigMapLookup(GitConfigMapItem.Abbrev);
+        int length = this.ConfigMapLookup(GitConfigMapItem.Abbrev);
 
         if (length < GitConfigMapValues.AbbrevMinimum)
         {
             throw new GitConfigException($"Invalid Object ID Abbreviation setting: {length}");
         }
 
-        var maxHexSize = this.ObjectIdType.HexSize;
+        int maxHexSize = this.ObjectIdType.HexSize;
         return length == GitConfigMapValues.AbbrevFalse ? maxHexSize : Math.Min(length, maxHexSize);
     }
 }
