@@ -42,7 +42,11 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
         idBytes.CopyTo(this.Id);
     }
 
-    public GitObjectIDType IdType => GitObjectIDType.SHA1;
+    public GitObjectIDType IdType
+    {
+        get => GitObjectIDType.SHA1;
+        internal set => ArgumentOutOfRangeException.ThrowIfNotEqual(value, GitObjectIDType.SHA1);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly bool Equals(GitObjectID other)

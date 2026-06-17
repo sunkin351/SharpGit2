@@ -106,10 +106,10 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     bool TryReadHeader(in GitObjectID id, out long size, out GitObjectType type);
 
     GitOdbPrefixResult TryReadHeaderPrefix(
-        in GitObjectID id,
+        in GitObjectID prefixId,
         ushort prefixLength,
         out GitObjectID foundId,
-        out int size,
+        out long size,
         out GitObjectType type);
 
     bool TryReadStream(in GitObjectID id, out GitObjectType type, out Stream stream);
@@ -126,7 +126,7 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
 
     bool Exists(in GitObjectID id);
 
-    GitOdbPrefixResult ExistsPrefix(in GitObjectID prefix, ushort prefixLen, out GitObjectID id);
+    GitOdbPrefixResult ExistsPrefix(in GitObjectID prefixId, ushort prefixLen, out GitObjectID id);
 
     /// <summary>
     /// A backend with a refreshing mechanism exposes it through this member.
@@ -134,7 +134,7 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     /// </summary>
     void Refresh();
 
-    IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDB, GitIndexerProgressCallback progressCB);
+    IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback progressCallback);
 
     /// <summary>
     /// If the backend supports pack files, it can create a `multi-pack-index` file that indexes all objects

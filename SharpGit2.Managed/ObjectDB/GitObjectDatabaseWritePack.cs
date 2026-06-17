@@ -2,6 +2,8 @@ namespace SharpGit2.Managed.ObjectDB;
 
 public interface IGitObjectDatabaseWritePack : IDisposable
 {
-    void Append(ReadOnlySpan<byte> data, in GitIndexerProgress stats);
-    void Commit(in GitIndexerProgress stats);
+    IGitObjectDatabaseBackend Backend { get; }
+    
+    void Append(ReadOnlySpan<byte> data, ref GitIndexerProgress stats);
+    void Commit(ref GitIndexerProgress stats);
 }

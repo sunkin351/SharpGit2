@@ -2,6 +2,9 @@ using System.Buffers;
 using System.Collections;
 using System.Diagnostics;
 
+using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Buffers;
+
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
@@ -10,15 +13,110 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 {
     private const int FreshenFrequency = 2;
 
-    private GitObjectDatabasePackBackendOptions _options;
-    private GitMultiPackIndexFile? _midxFile;
-    private List<GitPackFile> _midxPacks = [], _packs = [];
-    private GitPackFile? _lastFound;
-    private string _packFolder;
+    private GitObjectDatabasePackBackendOptions options;
+    private GitMultiPackIndexFile? midxFile;
+    private readonly List<GitPackFile> midxPacks = [], packs = [];
+    private GitPackFile? lastFound;
+    private readonly string? packFolder;
+    private volatile bool disposed = false;
+
+    public GitOdbPackBackend(int initialCapacity, in GitObjectDatabasePackBackendOptions options)
+    {
+        this.options = options;
+        this.packs.EnsureCapacity(initialCapacity);
+    }
+
+    public GitOdbPackBackend(string objectsDirectory, in GitObjectDatabasePackBackendOptions options)
+        : this(8, in options)
+    {
+        string packDir = GitPath.PosixJoin(objectsDirectory, "pack");
+
+        if (Directory.Exists(packDir))
+        {
+            this.packFolder = packDir;
+            this.Refresh();
+        }
+    }
+
+    public static GitOdbPackBackend OpenOnePack(string indexFile, in GitObjectDatabasePackBackendOptions options)
+    {
+        var pack = GitMWindow.GetPack(indexFile, options.ObjectIdType)
+            ?? throw new GitObjectDatabaseException("Invalid pack file!");
+        
+        var backend = new GitOdbPackBackend(1, in options);
+
+        backend.packs.Add(pack);
+
+        return backend;
+    }
+    
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref this.disposed, true))
+        {
+            return;
+        }
+        
+        this.midxFile?.Dispose();
+        this.midxFile = null;
+        
+        foreach (var pack in this.packs)
+        {
+            pack.PutPack();
+        }
+        
+        this.packs.Clear();
+        
+        foreach (var pack in this.midxPacks)
+        {
+            pack.PutPack();
+        }
+        
+        this.midxPacks.Clear();
+    }
+
+    public GitObjectDatabase Database { get; set; }
+
+    public GitOdbBackendSupportedOperations SupportedOperations
+    {
+        get
+        {
+            var baseCapabilities = GitOdbBackendSupportedOperations.Freshen
+               | GitOdbBackendSupportedOperations.Exists
+               | GitOdbBackendSupportedOperations.ExistsPrefix
+               | GitOdbBackendSupportedOperations.ReadPrefix
+               //| GitOdbBackendSupportedOperations.ReadStream
+               //| GitOdbBackendSupportedOperations.Write
+               //| GitOdbBackendSupportedOperations.WriteStream
+               ;
+
+            return this.packFolder == null
+                ? baseCapabilities
+                : baseCapabilities | GitOdbBackendSupportedOperations.Refresh | GitOdbBackendSupportedOperations.WriteMultiPackIndex;
+        }
+    }
 
     public IEnumerator<GitObjectID> GetEnumerator()
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+        
+        this.Refresh();
+
+        if (this.midxFile != null)
+        {
+            foreach (var id in this.midxFile.EnumerateEntries())
+            {
+                yield return id;
+            }
+        }
+
+        foreach (var pack in this.packs)
+        {
+            foreach (var id in pack)
+            {
+                yield return id;
+            }
+        }
     }
 
     IEnumerator IEnumerable.GetEnumerator()
@@ -26,87 +124,300 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         return this.GetEnumerator();
     }
 
-    public void Dispose()
-    {
-        throw new NotImplementedException();
-    }
-
-    public GitObjectDatabase Database { get; set; }
-    public GitOdbBackendSupportedOperations SupportedOperations { get; }
-
     public bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+        
+        if (!this.TryFindPackEntry(in id, out var entry))
+        {
+            type = default;
+            return false;
+        }
+        
+        var raw = entry.PackFile.Unpack(ref entry.Offset);
+        
+        destination.Write(raw.Data);
+        type = raw.Type;
+        return true;
     }
 
     public GitOdbPrefixResult TryReadPrefix(
-        in GitObjectID prefix,
+        in GitObjectID prefixId,
         ushort prefixLen,
         out GitObjectID id,
         IBufferWriter<byte> destination,
         out GitObjectType type)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        int maxLength = this.options.ObjectIdType.HexSize;
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLen, maxLength);
+
+        if (prefixLen < Constants.MinimumObjectIDPrefixLength)
+        {
+            id = default;
+            type = default;
+            return GitOdbPrefixResult.Ambiguous;
+        }
+
+        if (prefixLen == maxLength)
+        {
+            id = prefixId;
+            id.IdType = this.options.ObjectIdType;
+            if (this.TryRead(in id, destination, out type))
+            {
+                return GitOdbPrefixResult.Found;
+            }
+
+            id = default;
+            return GitOdbPrefixResult.NotFound;
+        }
+
+        var result = this.TryFindPackEntry(in prefixId, prefixLen, out var entry);
+
+        if (result != GitOdbPrefixResult.Found)
+        {
+            type = default;
+            id = default;
+            return result;
+        }
+
+        var raw = entry!.PackFile.Unpack(ref entry.Offset);
+
+        if (destination is ArrayPoolBufferWriter<byte> or ArrayBufferWriter<byte>)
+        {
+            // Force the underlying array of these types to be as big as it needs to be off the bat
+            byte[] data = raw.Data;
+            data.AsSpan().CopyTo(destination.GetSpan(data.Length));
+            destination.Advance(data.Length);
+        }
+        else
+        {
+            destination.Write(raw.Data);
+        }
+
+        id = entry.Id;
+        type = raw.Type;
+        return GitOdbPrefixResult.Found;
     }
 
     public bool TryReadHeader(in GitObjectID id, out long size, out GitObjectType type)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        if (this.TryFindPackEntry(in id, out var entry))
+        {
+            (size, type) = entry.PackFile.ResolveHeader(entry.Offset);
+            return true;
+        }
+
+        size = 0;
+        type = default;
+        return false;
     }
 
     public GitOdbPrefixResult TryReadHeaderPrefix(
-        in GitObjectID id,
+        in GitObjectID prefixId,
         ushort prefixLength,
         out GitObjectID foundId,
-        out int size,
+        out long size,
         out GitObjectType type)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        int maxLength = this.options.ObjectIdType.HexSize;
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, maxLength);
+
+        if (prefixLength < Constants.MinimumObjectIDPrefixLength)
+        {
+            foundId = default;
+            size = 0;
+            type = default;
+            return GitOdbPrefixResult.Ambiguous;
+        }
+
+        if (prefixLength == maxLength)
+        {
+            foundId = prefixId;
+            foundId.IdType = this.options.ObjectIdType;
+
+            if (this.TryReadHeader(in foundId, out size, out type))
+            {
+                return GitOdbPrefixResult.Found;
+            }
+
+            foundId = default;
+            return GitOdbPrefixResult.NotFound;
+        }
+
+        var result = this.TryFindPackEntry(in prefixId, prefixLength, out var entry);
+
+        if (result != GitOdbPrefixResult.Found)
+        {
+            foundId = default;
+            size = 0;
+            type = default;
+            return result;
+        }
+
+        var raw = entry!.PackFile.Unpack(ref entry.Offset);
+
+        foundId = entry.Id;
+        size = raw.Data.Length;
+        type = raw.Type;
+        return GitOdbPrefixResult.Found;
     }
 
     public bool TryReadStream(in GitObjectID id, out GitObjectType type, out Stream stream)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         throw new NotImplementedException();
     }
 
     public void Write(in GitObjectID id, ReadOnlySpan<byte> objectData, GitObjectType type)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         throw new NotImplementedException();
     }
 
     public GitOdbStream WriteStream(long sizeHint, GitObjectType type)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         throw new NotImplementedException();
     }
 
     public bool Exists(in GitObjectID id)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        return this.TryFindPackEntry(in id, out _);
     }
 
-    public GitOdbPrefixResult ExistsPrefix(in GitObjectID prefix, ushort prefixLen, out GitObjectID id)
+    public GitOdbPrefixResult ExistsPrefix(in GitObjectID prefixId, ushort prefixLen, out GitObjectID id)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        var result = this.TryFindPackEntry(in prefixId, prefixLen, out var entry);
+        
+        if (result == GitOdbPrefixResult.Found)
+        {
+            id = entry.Id;
+            return GitOdbPrefixResult.Found;
+        }
+
+        id = default;
+        return result;
     }
 
     public void Refresh()
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        if (this.packFolder == null)
+            return;
+        
+        if (!FileSystemHelpers.p_stat(this.packFolder, out var stat) || !stat.st_mode.IsDirectory)
+            throw new GitObjectDatabaseException("Failed to refresh pack files!");
+
+        foreach (string indexFile in Directory.EnumerateFiles(this.packFolder, "*.idx"))
+        {
+            if (Path.GetFileName(indexFile.AsSpan()) is ".pack")
+                continue;
+
+            var prefix = indexFile.AsSpan(0, indexFile.Length - dotIdxExtension.Length);
+
+            if (this.midxPacks.FindIndex(
+                    static (packFile, prefix) => packFile.PackName.StartsWith(prefix),
+                    prefix) >= 0
+                || this.packs.FindIndex(
+                    static (packFile, prefix) => packFile.PackName.StartsWith(prefix),
+                    prefix) >= 0)
+            {
+                continue;
+            }
+
+            var pack = GitMWindow.GetPack(indexFile, this.options.ObjectIdType);
+
+            if (pack == null)
+                continue;
+            
+            this.packs.Add(pack);
+        }
+        
+        try
+        {
+            this.RefreshMultiPackIndex();
+        }
+        catch
+        {
+            // Failing here is fine: the multi-pack-index just isn't used.
+        }
     }
 
-    public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDB, GitIndexerProgressCallback progressCB)
+    public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback progressCallback)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        ArgumentNullException.ThrowIfNull(objectDatabase);
+        ArgumentNullException.ThrowIfNull(progressCallback);
+        
+        var indexer = new GitIndexer(this.packFolder, 0, objectDatabase, progressCallback);
+
+        return new WritePackObject(this, indexer);
     }
 
     public void WriteMultiPackIndex()
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        using var writer = new GitMultiPackIndexFile.Writer(this.packFolder, this.options.ObjectIdType);
+
+        foreach (var pack in this.midxPacks)
+        {
+            writer.Add(this.GetIndexPath(pack));
+        }
+
+        foreach (var pack in this.packs)
+        {
+            writer.Add(this.GetIndexPath(pack));
+        }
+        
+        this.RemoveMultiPackIndex();
+        
+        writer.Commit();
+        
+        this.RefreshMultiPackIndex();
     }
 
     public bool Freshen(in GitObjectID id)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        if (!this.TryFindPackEntry(in id, out GitPackEntry entry))
+        {
+            return false;
+        }
+
+        var now = DateTime.UtcNow;
+
+        if (entry.PackFile.LastFreshen > now - new TimeSpan(0, 0, FreshenFrequency))
+        {
+            return true;
+        }
+
+        try
+        {
+            File.SetLastAccessTimeUtc(entry.PackFile.PackName, now);
+            entry.PackFile.LastFreshen = now;
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     private static int PackFileCompare(GitPackFile file1, GitPackFile file2)
@@ -128,40 +439,39 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         return pack.PackName.CompareTo(path, StringComparison.InvariantCulture);
     }
 
-    private GitPackEntry? FindPackEntry(in GitObjectID id)
+    private bool TryFindPackEntry(in GitObjectID id, out GitPackEntry entry)
     {
-        var lastFound = this._lastFound;
-
-        int hexSize = this._options.ObjectIdType.HexSize;
+        int hexSize = this.options.ObjectIdType.HexSize;
         GitOdbPrefixResult result;
 
-        if (this._midxFile != null)
+        if (this.midxFile != null)
         {
-            result = this._midxFile.FindEntry(in id, (ushort)hexSize, out var multiPackEntry);
+            result = this.midxFile.FindEntry(in id, (ushort)hexSize, out var multiPackEntry);
 
             Debug.Assert(result is GitOdbPrefixResult.Found or GitOdbPrefixResult.NotFound);
 
-            if (result == GitOdbPrefixResult.Found && (uint)multiPackEntry!.PackIndex < (uint)this._midxPacks.Count)
+            if (result == GitOdbPrefixResult.Found && (uint)multiPackEntry!.PackIndex < (uint)this.midxPacks.Count)
             {
-                return new GitPackEntry
+                entry = new GitPackEntry()
                 {
                     Id = multiPackEntry.Id,
                     Offset = multiPackEntry.Offset,
-                    PackFile = this._midxPacks[multiPackEntry.PackIndex]
+                    PackFile = this.midxPacks[multiPackEntry.PackIndex]
                 };
+                return true;
             }
         }
 
-        GitPackEntry? entry = null;
-        result = lastFound?.FindEntry(in id, (ushort)hexSize, out entry) ?? GitOdbPrefixResult.NotFound;
+        entry = default;
+        result = this.lastFound?.FindEntry(in id, (ushort)hexSize, out entry) ?? GitOdbPrefixResult.NotFound;
         if (result == GitOdbPrefixResult.Found)
         {
-            return entry;
+            return true;
         }
 
-        foreach (var pack in this._packs)
+        foreach (var pack in this.packs)
         {
-            if (pack == lastFound)
+            if (pack == this.lastFound)
             {
                 continue;
             }
@@ -172,136 +482,150 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
             if (result == GitOdbPrefixResult.Found)
             {
-                this._lastFound = pack;
-                return entry;
+                this.lastFound = pack;
+                return true;
             }
         }
 
-        return null;
+        return false;
     }
 
-    private GitOdbPrefixResult FindPackEntry(in GitObjectID id, ushort prefixLength, out GitPackEntry? entry)
+    private GitOdbPrefixResult TryFindPackEntry(in GitObjectID id, ushort prefixLength, out GitPackEntry entry)
     {
-        GitPackEntry? foundEntry = null;
-        var lastFound = this._lastFound;
+        GitPackEntry foundEntry = default;
+        bool found = false;
+        
+        var lastFound = this.lastFound;
         GitOdbPrefixResult result;
 
-        if (this._midxFile is not null)
+        if (this.midxFile is not null)
         {
-            result = this._midxFile.FindEntry(in id, prefixLength, out var multiPackEntry);
+            result = this.midxFile.FindEntry(in id, prefixLength, out var multiPackEntry);
             Debug.Assert(Enum.IsDefined(result) && (result != GitOdbPrefixResult.Found || multiPackEntry != null));
 
             if (result == GitOdbPrefixResult.Ambiguous)
             {
-                entry = null;
+                entry = default;
                 return GitOdbPrefixResult.Ambiguous;
             }
 
-            if (result == GitOdbPrefixResult.Found && (uint)multiPackEntry!.PackIndex < (uint)this._midxPacks.Count)
+            if (result == GitOdbPrefixResult.Found && (uint)multiPackEntry!.PackIndex < (uint)this.midxPacks.Count)
             {
                 foundEntry = new GitPackEntry
                 {
                     Id = multiPackEntry.Id,
                     Offset = multiPackEntry.Offset,
-                    PackFile = this._midxPacks[multiPackEntry.PackIndex]
+                    PackFile = this.midxPacks[multiPackEntry.PackIndex]
                 };
+                found = true;
             }
         }
 
         if (lastFound != null)
         {
             result = lastFound.FindEntry(in id, prefixLength, out var tmpEntry);
-            Debug.Assert(Enum.IsDefined(result) && (result != GitOdbPrefixResult.Found || tmpEntry != null));
+            Debug.Assert(Enum.IsDefined(result));
 
             if (result == GitOdbPrefixResult.Ambiguous)
             {
-                entry = null;
+                entry = default;
                 return GitOdbPrefixResult.Ambiguous;
             }
 
             if (result == GitOdbPrefixResult.Found)
             {
-                Debug.Assert(tmpEntry != null);
-
-                if (foundEntry != null && !GitObjectID.Equals(in foundEntry.Id, in tmpEntry.Id))
+                if (found && !GitObjectID.Equals(in foundEntry.Id, in tmpEntry.Id))
                 {
-                    entry = null;
+                    entry = default;
                     return GitOdbPrefixResult.Ambiguous;
                 }
 
-                foundEntry ??= tmpEntry;
+                if (!found)
+                {
+                    foundEntry = tmpEntry;
+                    found = true;
+                }
             }
         }
 
-        foreach (var pack in this._packs)
+        foreach (var pack in this.packs)
         {
             result = pack.FindEntry(in id, prefixLength, out var tmpEntry);
-            Debug.Assert(Enum.IsDefined(result) && (result != GitOdbPrefixResult.Found || tmpEntry != null));
+            Debug.Assert(Enum.IsDefined(result));
 
             if (result == GitOdbPrefixResult.Ambiguous)
             {
-                entry = null;
+                entry = default;
                 return GitOdbPrefixResult.Ambiguous;
             }
 
             if (result == GitOdbPrefixResult.Found)
             {
-                Debug.Assert(tmpEntry != null);
-
-                if (foundEntry != null && !GitObjectID.Equals(in foundEntry.Id, in tmpEntry.Id))
+                if (found && !GitObjectID.Equals(in foundEntry.Id, in tmpEntry.Id))
                 {
-                    entry = null;
+                    entry = default;
                     return GitOdbPrefixResult.Ambiguous;
                 }
 
-                foundEntry ??= tmpEntry;
-                this._lastFound = pack;
+                if (!found)
+                {
+                    foundEntry = tmpEntry;
+                    found = true;
+                    this.lastFound = pack;
+                }
             }
         }
 
-        return (entry = foundEntry) != null ? GitOdbPrefixResult.Found : GitOdbPrefixResult.NotFound;
+        if (found)
+        {
+            entry = foundEntry;
+            return GitOdbPrefixResult.Found;
+        }
+
+        entry = default;
+        return GitOdbPrefixResult.NotFound;
     }
 
     private void RemoveMultiPackIndex()
     {
-        this._packs.AddRange(this._midxPacks);
-        this._midxPacks.Clear();
-        this._midxFile?.Dispose();
-        this._midxFile = null;
+        this.packs.AddRange(this.midxPacks);
+        this.midxPacks.Clear();
+        this.midxFile?.Dispose();
+        this.midxFile = null;
     }
 
     private const string dotIdxExtension = ".idx";
 
-    private void ProcessMultiPackIndexPack(int i, string packFileName)
+    private void ProcessMultiPackIndexPack(string packFileName)
     {
-        string packPath = GitPath.PosixJoin(this._packFolder, packFileName);
+        string packPath = GitPath.PosixJoin(this.packFolder, packFileName);
 
         if (packPath.Length <= dotIdxExtension.Length || !packPath.EndsWith(dotIdxExtension))
         {
             throw new GitObjectDatabaseException("Multi-pack index file contained a non-index!");
         }
 
-        int foundPosition = this._packs.FindIndex(
+        int foundPosition = this.packs.FindIndex(
             (packFile, indexPrefix) => packFile.PackName.Equals(indexPrefix, StringComparison.InvariantCulture),
             packPath.AsSpan(0, packPath.Length - dotIdxExtension.Length));
 
         if (foundPosition >= 0)
         {
-            this._midxPacks.Insert(i, this._packs[foundPosition]);
-            this._packs.RemoveAt(foundPosition);
+            this.midxPacks.Add(this.packs[foundPosition]);
+            this.packs.RemoveAt(foundPosition);
             return;
         }
 
-        this._midxPacks.Insert(i, GitMWindow.GetPack(packPath, this._options.ObjectIdType)!);
+        this.midxPacks.Add(GitMWindow.GetPack(packPath, this.options.ObjectIdType)!);
     }
 
     private void RefreshMultiPackIndex()
     {
-        string midxPath = GitPath.PosixJoin(this._packFolder, Constants.MultiPackIndexFileName);
+        string midxPath = GitPath.PosixJoin(this.packFolder, Constants.MultiPackIndexFileName);
 
-        if (this._midxFile != null)
+        if (this.midxFile != null)
         {
-            if (!this._midxFile.NeedsRefresh(midxPath))
+            if (!this.midxFile.NeedsRefresh(midxPath))
             {
                 return;
             }
@@ -309,64 +633,60 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
             this.RemoveMultiPackIndex();
         }
 
-        var midx = new GitMultiPackIndexFile(midxPath, this._options.ObjectIdType);
+        this.midxFile = new GitMultiPackIndexFile(midxPath, this.options.ObjectIdType);
 
-        //new GitMultiPackIndexFile().
+        this.midxPacks.EnsureCapacity(this.midxFile.PackFileNames.Count);
+
+        try
+        {
+            foreach (var packName in this.midxFile.PackFileNames)
+            {
+                this.ProcessMultiPackIndexPack(packName);
+            }
+        }
+        catch
+        {
+            this.RemoveMultiPackIndex();
+            throw;
+        }
     }
 
-    private void PackFileLoadCallback(string path)
+    private string GetIndexPath(GitPackFile packFile)
     {
-        if (path.Length <= dotIdxExtension.Length || !path.EndsWith(dotIdxExtension))
-        {
-            return;
-        }
+        if (!packFile.PackName.EndsWith(".pack"))
+            throw new GitObjectDatabaseException("Pack file name does not end in '.pack'!");
+        
+        string idxPath = GitRepository.PrettifyPath(packFile.PackName, this.packFolder);
 
-        var indexPrefix = path.AsSpan(0, path.Length - dotIdxExtension.Length);
-
-        foreach (var packFile in this._midxPacks)
-        {
-            if (packFile.PackName.Equals(indexPrefix, StringComparison.InvariantCulture))
-            {
-                return;
-            }
-        }
-
-        foreach (var packFile in this._packs)
-        {
-            if (packFile.PackName.Equals(indexPrefix, StringComparison.InvariantCulture))
-            {
-                return;
-            }
-        }
-
-        var pack = GitMWindow.GetPack(path, this._options.ObjectIdType);
-
-        if (pack == null)
-        {
-            return;
-        }
-
-        this._packs.Add(pack);
+        return Path.ChangeExtension(idxPath, ".idx");
     }
-
+    
     private sealed class WritePackObject : IGitObjectDatabaseWritePack
     {
+        private GitOdbPackBackend _backend;
         public GitIndexer Indexer;
 
+        public WritePackObject(GitOdbPackBackend backend, GitIndexer indexer)
+        {
+            this._backend = backend;
+            this.Indexer = indexer;
+        }
+
+        public IGitObjectDatabaseBackend Backend => this._backend;
 
         public void Dispose()
         {
-            throw new NotImplementedException();
+            this.Indexer.Dispose();
         }
 
-        public void Append(ReadOnlySpan<byte> data, in GitIndexerProgress stats)
+        public void Append(ReadOnlySpan<byte> data, ref GitIndexerProgress stats)
         {
-            throw new NotImplementedException();
+            this.Indexer.Append(data, ref stats);
         }
 
-        public void Commit(in GitIndexerProgress stats)
+        public void Commit(ref GitIndexerProgress stats)
         {
-            throw new NotImplementedException();
+            this.Indexer.Commit(ref stats);
         }
     }
 }

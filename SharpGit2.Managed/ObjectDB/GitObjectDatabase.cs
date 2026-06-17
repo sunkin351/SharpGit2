@@ -1067,21 +1067,21 @@ public sealed class GitObjectDatabase : IDisposable
         string objectsDir,
         in GitObjectDatabaseLooseBackendOptions options)
     {
-        throw new NotImplementedException();
+        return new Backends.Loose.GitOdbLooseBackend(objectsDir, in options);
     }
 
     public static IGitObjectDatabaseBackend PackBackend(
         string objectsDir,
         in GitObjectDatabasePackBackendOptions options)
     {
-        throw new NotImplementedException();
+        return new Backends.Pack.GitOdbPackBackend(objectsDir, in options);
     }
 
     public static IGitObjectDatabaseBackend OnePackBackend(
         string indexFile,
         in GitObjectDatabasePackBackendOptions options)
     {
-        throw new NotImplementedException();
+        return Backends.Pack.GitOdbPackBackend.OpenOnePack(indexFile, in options);
     }
 
     private GitObjectType ObjectTypeFast(in GitObjectID id)

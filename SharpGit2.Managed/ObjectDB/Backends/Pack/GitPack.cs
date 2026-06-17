@@ -56,15 +56,14 @@ internal sealed class GitPackCache
     public long UseCtr;
 }
 
-internal class GitPackEntry
+internal struct GitPackEntry
 {
-    public long Offset;
-    public GitObjectID Id;
-
     /// <summary>
     /// Formerly 'p'
     /// </summary>
     public GitPackFile PackFile;
+    public long Offset;
+    public GitObjectID Id;
 }
 
 internal sealed partial class GitPackFile : IDisposable, IEnumerable<GitObjectID>
@@ -96,6 +95,8 @@ internal sealed partial class GitPackFile : IDisposable, IEnumerable<GitObjectID
     internal string PackName;
 
     internal GitPackCache Cache;
+
+    internal DateTime LastFreshen;
 
     private volatile bool _disposed;
 
@@ -397,7 +398,8 @@ internal sealed partial class GitPackFile : IDisposable, IEnumerable<GitObjectID
         }
     }
 
-    public GitOdbPrefixResult FindEntry(in GitObjectID shortId, ushort length, out GitPackEntry? entry)
+    [SuppressMessage("ReSharper", "ForCanBeConvertedToForeach")]
+    public GitOdbPrefixResult FindEntry(in GitObjectID shortId, ushort length, out GitPackEntry entry)
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
 
@@ -413,21 +415,15 @@ internal sealed partial class GitPackFile : IDisposable, IEnumerable<GitObjectID
             }
         }
 
-        var result = this.FindOffset(in shortId, length, out var foundId, out long offset);
+        var result = this.FindOffset(in shortId, length, out entry.Id, out entry.Offset);
 
         if (result != GitOdbPrefixResult.Found)
         {
-            entry = null;
+            entry = default;
             return result;
         }
 
-        entry = new GitPackEntry()
-        {
-            Id = foundId,
-            Offset = offset,
-            PackFile = this
-        };
-
+        entry.PackFile = this;
         return GitOdbPrefixResult.Found;
     }
 
