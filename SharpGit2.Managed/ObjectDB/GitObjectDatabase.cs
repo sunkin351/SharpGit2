@@ -1,4 +1,5 @@
 ﻿using System.Buffers;
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -26,7 +27,13 @@ internal enum GitObjectDatabaseCapabilities
 public struct GitRawObject
 {
     public GitObjectType Type;
-    public byte[] Data; // TODO: Figure out a better buffering scheme
+    public ImmutableArray<byte> Data; // TODO: Figure out a better buffering scheme
+
+    public GitRawObject()
+    {
+        this.Type = GitObjectType.Invalid;
+        this.Data = [];
+    }
 
     public GitObjectID HashObject(GitObjectIDType type)
     {
@@ -36,7 +43,7 @@ public struct GitRawObject
         using var hash = IncrementalHash.CreateHash(type.GetHashAlgorithmName());
 
         hash.AppendData(buffer.Slice(0, length));
-        hash.AppendData(this.Data);
+        hash.AppendData(this.Data.AsSpan());
 
         int written = hash.GetHashAndReset(buffer);
 
@@ -244,7 +251,7 @@ public sealed class GitObjectDatabase : IDisposable
             }
         }
 
-        rawObject.Data = buffer.WrittenSpan.ToArray();
+        rawObject.Data = [..buffer.WrittenSpan];
 
         return new GitOdbObject(in id, in rawObject);
     }
@@ -290,7 +297,7 @@ public sealed class GitObjectDatabase : IDisposable
 
             GitObjectID foundFullId = default;
             GitObjectType foundType = default;
-            byte[]? foundData = null;
+            ImmutableArray<byte> foundData = default;
 
             foreach (ref readonly var backendInternal in CollectionsMarshal.AsSpan(this._backends))
             {
@@ -328,23 +335,23 @@ public sealed class GitObjectDatabase : IDisposable
 
                     ThrowIfMismatch(in fullId, in actualId);
                 }
-
-                if (foundData != null && !GitObjectID.Equals(in foundFullId, in fullId))
-                {
-                    odbObject = null;
-                    return GitOdbPrefixResult.Ambiguous;
-                }
-                else if (foundData == null)
+                
+                if (foundData.IsDefault)
                 {
                     foundFullId = fullId;
                     foundType = objectType;
-                    foundData = buffer.WrittenSpan.ToArray();
+                    foundData = [..buffer.WrittenSpan];
+                }
+                else if (!GitObjectID.Equals(in foundFullId, in fullId))
+                {
+                    odbObject = null;
+                    return GitOdbPrefixResult.Ambiguous;
                 }
 
                 buffer.FastClear();
             }
 
-            if (foundData == null)
+            if (foundData.IsDefault)
             {
                 odbObject = null;
                 return GitOdbPrefixResult.NotFound;
@@ -1103,7 +1110,7 @@ public sealed class GitObjectDatabase : IDisposable
         }
 
         raw.Type = type;
-        raw.Data = Array.Empty<byte>();
+        raw.Data = [];
         return true;
     }
 

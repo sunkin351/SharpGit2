@@ -547,7 +547,7 @@ public sealed class GitTree : GitObject
     {
         Debug.Assert(GitObjectID.Equals(in this.Oid, in obj.Oid));
 
-        this.Parse(obj.RawObject.Data, oidType);
+        this.Parse(obj.RawObject.Data.AsSpan(), oidType);
         this._odbObject = obj;
     }
 

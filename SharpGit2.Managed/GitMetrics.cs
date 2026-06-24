@@ -12,7 +12,7 @@ internal static class GitMetrics
 
     internal static readonly Counter<int> StatCalls = _meter.CreateCounter<int>("sharpgit2.stat_calls");
 
-    private static uint PackFileMemoryMaps = 0;
+    private static int PackFileMemoryMaps = 0;
     private static long PackFileMappedBytes = 0;
 
     internal static void AddMappedAllocation(long bytes)

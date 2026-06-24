@@ -6,7 +6,7 @@ namespace SharpGit2.Managed;
 
 internal static class GitDelta
 {
-    public static void Apply(ReadOnlySpan<byte> @base, ReadOnlySpan<byte> delta, IBufferWriter<byte> destination)
+    internal static void Apply(ReadOnlySpan<byte> @base, ReadOnlySpan<byte> delta, IBufferWriter<byte> destination)
     {
         ArgumentNullException.ThrowIfNull(destination);
 

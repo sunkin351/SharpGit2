@@ -1,8 +1,10 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.IO.Compression;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -43,7 +45,7 @@ internal struct PackChainElement
 {
     public long BaseKey;
     public long Offset;
-    public long size;
+    public long Size;
     public GitObjectType Type;
 }
 
@@ -52,8 +54,36 @@ internal sealed class GitPackCache
     public readonly Lock Lock = new();
     public readonly Dictionary<long, GitPackCacheEntry> Entries = new();
     public long MemoryUsed;
-    public long MemoryLimit;
+    public long MemoryLimit = Constants.PackCacheMemoryLimit;
     public long UseCtr;
+    
+    public GitPackCacheEntry? Get(long offset)
+    {
+        lock (this.Lock)
+        {
+            if (this.Entries.TryGetValue(offset, out var entry))
+            {
+                Interlocked.Increment(ref entry.RefCount);
+                return entry;
+            }
+        }
+
+        return null;
+    }
+
+    public bool Add(long baseKey, GitRawObject rawObj)
+    {
+        var entry = new GitPackCacheEntry()
+        {
+            RefCount = 1,
+            Raw = rawObj
+        };
+
+        lock (this.Lock)
+        {
+            return this.Entries.TryAdd(baseKey, entry);
+        }
+    }
 }
 
 internal struct GitPackEntry
@@ -94,7 +124,7 @@ internal sealed partial class GitPackFile : IDisposable, IEnumerable<GitObjectID
     internal Dictionary<GitObjectID, GitPackEntry> IndexCache = new();
     internal string PackName;
 
-    internal GitPackCache Cache;
+    internal GitPackCache Bases;
 
     internal DateTime LastFreshen;
 
@@ -139,7 +169,7 @@ internal sealed partial class GitPackFile : IDisposable, IEnumerable<GitObjectID
         this.OidSize = (ushort)this.OidType.HashSize;
         this.OidHexSize = (ushort)this.OidType.HexSize;
 
-        this.Cache = new GitPackCache();
+        this.Bases = new GitPackCache();
     }
 
     public void Free(bool unlinkPackFile)
@@ -278,7 +308,167 @@ internal sealed partial class GitPackFile : IDisposable, IEnumerable<GitObjectID
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
 
-        throw new NotImplementedException();
+        lock (this.Lock)
+        {
+            lock (this.MWindowFile.Lock)
+            {
+                if (this.MWindowFile.File == null)
+                {
+                    this.OpenLocked();
+                }
+            }
+        }
+
+        ValueCollections.ValueStack<PackChainElement> chain = new(64);
+
+        GitPackCacheEntry? cached = null;
+        try
+        {
+            long currentPosition = objectOffset;
+            
+            if (!this.GetPackDependencyChain(ref chain, currentPosition, out cached, out objectOffset))
+            {
+                throw new GitObjectDatabaseException("Unable to unpack object!");
+            }
+
+            GitRawObject obj = new();
+            GitObjectType baseType;
+            PackChainElement element = default;
+            
+            if (cached != null)
+            {
+                obj = cached.Raw;
+                baseType = obj.Type;
+            }
+            else
+            {
+                element = chain.Pop();
+                baseType = element.Type;
+            }
+
+            switch (baseType)
+            {
+                case GitObjectType.Commit:
+                case GitObjectType.Tree:
+                case GitObjectType.Blob:
+                case GitObjectType.Tag:
+                    if (cached == null)
+                    {
+                        GitMWindow? currentWindow = null;
+                        currentPosition = element.Offset;
+
+                        try
+                        {
+                            obj = this.UnpackCompressed(ref currentWindow, ref currentPosition, element.Size, element.Type);
+                        }
+                        finally
+                        {
+                            GitMWindow.Close(ref currentWindow);
+                        }
+                        
+                        baseType = element.Type;
+                    }
+
+                    break;
+                case GitObjectType.Offset_Delta or GitObjectType.REF_Delta:
+                    throw new GitObjectDatabaseException("Pack Dependency Chain ends in a delta!");
+                default:
+                    throw new GitObjectDatabaseException("Invalid Pack File type in header!");
+            }
+
+            if (cached != null && chain.Count == 1)
+            {
+                Interlocked.Decrement(ref cached.RefCount);
+                return obj;
+            }
+
+            bool save = chain.Count > 0;
+
+            while (chain.TryPop(out element))
+            {
+                if (cached == null)
+                {
+                    this.Bases.Add(element.BaseKey, obj);
+                }
+
+                currentPosition = element.Offset;
+                GitMWindow? currentwindow = null;
+                GitRawObject delta, @base;
+
+                try
+                {
+                    delta = this.UnpackCompressed(ref currentwindow, ref currentPosition, element.Size, element.Type);
+                }
+                finally
+                {
+                    GitMWindow.Close(ref currentwindow);
+                }
+
+                @base = obj;
+
+                using (var destination = new ArrayPoolBufferWriter<byte>())
+                {
+                    GitDelta.Apply(@base.Data.AsSpan(), delta.Data.AsSpan(), destination);
+
+                    obj = new GitRawObject() { Type = baseType, Data = [..destination.WrittenSpan] };
+                }
+
+                if (cached != null)
+                {
+                    Interlocked.Decrement(ref cached.RefCount);
+                    cached = null;
+                }
+            }
+
+            if (save)
+            {
+                objectOffset = currentPosition;
+            }
+
+            return obj;
+        }
+        finally
+        {
+            chain.Dispose();
+
+            if (cached != null)
+            {
+                Interlocked.Decrement(ref cached.RefCount);
+                cached = null;
+            }
+        }
+    }
+
+    private GitRawObject UnpackCompressed(ref GitMWindow? currentWindow, ref long currentPosition, long elementSize, GitObjectType elementType)
+    {
+        int size = checked((int)(ulong)elementSize);
+
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(checked(size + 1));
+        try
+        {
+            using (var mappedStream = this.MWindowFile.File!.CreateViewStream(currentPosition, 0, MemoryMappedFileAccess.Read))
+            using (var zstream = new DeflateStream(mappedStream, CompressionMode.Decompress))
+            {
+                int read = zstream.ReadAtLeast(buffer, size + 1, false);
+
+                if (read != elementSize)
+                {
+                    throw new GitObjectDatabaseException("Pack object uncompressed size does not match recorded size! (Potential file corruption)");
+                }
+
+                currentPosition += mappedStream.Position - Utilities.GetExcessRead(zstream);
+            }
+
+            return new GitRawObject()
+            {
+                Data = [..buffer.AsSpan(0, size)],
+                Type = elementType
+            };
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     public Stream OpenStream(long currentPosition)
@@ -288,7 +478,7 @@ internal sealed partial class GitPackFile : IDisposable, IEnumerable<GitObjectID
         throw new NotImplementedException();
     }
 
-    public unsafe long? GetDeltaBase(
+    public unsafe long GetDeltaBase(
         ref GitMWindow currentWindow,
         ref long currentPosition,
         GitObjectType type,
@@ -364,7 +554,7 @@ internal sealed partial class GitPackFile : IDisposable, IEnumerable<GitObjectID
                     }
                     else
                     {
-                        return null;
+                        return -1;
                     }
                 }
 
@@ -868,6 +1058,87 @@ internal sealed partial class GitPackFile : IDisposable, IEnumerable<GitObjectID
         return BitConverter.IsLittleEndian ? BinaryPrimitives.ReverseEndianness(value64) : value64;
     }
 
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="chain"></param>
+    /// <param name="objectOffset"></param>
+    /// <param name="cachedOut"></param>
+    /// <param name="cachedOffset"></param>
+    /// <returns>
+    /// <see langword="true"/> if the chain is complete,
+    /// <see langword="false"/> if any element of the chain was not found in this pack.
+    /// </returns>
+    private bool GetPackDependencyChain(
+        ref ValueCollections.ValueStack<PackChainElement> chain,
+        long objectOffset,
+        out GitPackCacheEntry? cachedOut,
+        out long cachedOffset)
+    {
+        GitMWindow? currentWindow = null;
+
+        try
+        {
+            while (true)
+            {
+                var cached = this.Bases.Get(objectOffset);
+
+                if (cached != null)
+                {
+                    cachedOut = cached;
+                    cachedOffset = objectOffset;
+                    break;
+                }
+
+                PackChainElement element = default;
+                element.Offset = objectOffset;
+
+                (element.Size, GitObjectType type) = this.UnpackHeader(ref currentWindow, ref element.Offset);
+
+                element.BaseKey = objectOffset;
+                element.Type = type;
+            
+                if (type is not GitObjectType.Offset_Delta and not GitObjectType.REF_Delta)
+                {
+                    chain.Push(element);
+                    break;
+                }
+
+                long baseOffset;
+
+                try
+                {
+                    baseOffset = this.GetDeltaBase(ref currentWindow, ref element.Offset, type, objectOffset);
+                }
+                finally
+                {
+                    GitMWindow.Close(ref currentWindow);
+                }
+
+                if (baseOffset < 0) // Lookup failed without throwing. Report failure.
+                {
+                    chain.Clear();
+                    cachedOut = default;
+                    cachedOffset = default;
+                    return false;
+                }
+
+                chain.Push(element);
+
+                objectOffset = baseOffset;
+            }
+
+            cachedOut = null;
+            cachedOffset = default;
+            return true;
+        }
+        catch
+        {
+            chain.Clear();
+            throw;
+        }
+    }
+
     private static Exception GetExceptionForPackError(string message)
     {
         return new GitObjectDatabaseException($"Invalid pack file - {message}!");
@@ -894,14 +1165,6 @@ internal sealed partial class GitPackFile : IDisposable, IEnumerable<GitObjectID
         public uint Version => BitConverter.IsLittleEndian
             ? BinaryPrimitives.ReverseEndianness(this._version)
             : this._version;
-    }
-
-    private struct PackChainElement
-    {
-        public long BaseKey;
-        public long Offset;
-        public long Size;
-        public GitObjectType Type;
     }
 }
 

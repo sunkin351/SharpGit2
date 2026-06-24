@@ -1,4 +1,6 @@
-﻿using JetBrains.Annotations;
+﻿using System.Collections.Immutable;
+
+using JetBrains.Annotations;
 
 namespace SharpGit2.Managed.ObjectDB;
 
@@ -14,7 +16,7 @@ public sealed class GitOdbObject
         this.RawObject = rawObject;
     }
 
-    internal GitOdbObject(in GitObjectID id, GitObjectType type, byte[] data)
+    internal GitOdbObject(in GitObjectID id, GitObjectType type, ImmutableArray<byte> data)
     {
         this.Oid = id;
         this.RawObject.Type = type;
@@ -23,7 +25,7 @@ public sealed class GitOdbObject
 
     public ref readonly GitObjectID ObjectID => ref this.Oid;
 
-    public ReadOnlySpan<byte> ObjectData => this.RawObject.Data;
+    public ReadOnlySpan<byte> ObjectData => this.RawObject.Data.AsSpan();
 
     public GitObjectType ObjectType => this.RawObject.Type;
 }

@@ -136,7 +136,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         
         var raw = entry.PackFile.Unpack(ref entry.Offset);
         
-        destination.Write(raw.Data);
+        destination.Write(raw.Data.AsSpan());
         type = raw.Type;
         return true;
     }
@@ -187,13 +187,13 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         if (destination is ArrayPoolBufferWriter<byte> or ArrayBufferWriter<byte>)
         {
             // Force the underlying array of these types to be as big as it needs to be off the bat
-            byte[] data = raw.Data;
+            var data = raw.Data;
             data.AsSpan().CopyTo(destination.GetSpan(data.Length));
             destination.Advance(data.Length);
         }
         else
         {
-            destination.Write(raw.Data);
+            destination.Write(raw.Data.AsSpan());
         }
 
         id = entry.Id;

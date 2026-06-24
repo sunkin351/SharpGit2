@@ -77,7 +77,8 @@ internal enum DirectoryCreateOptions
 }
 
 /// <summary>
-/// These are OS helpers that will be optimized in the future.
+/// These are OS helpers that are crucial for being performant
+/// and avoiding exceptions.
 /// </summary>
 internal static partial class FileSystemHelpers
 {
@@ -871,6 +872,7 @@ internal static partial class FileSystemHelpers
         }
     }
 
+    // Yes I'm aware that .NET has File.Delete(), but that doesn't allow me to avoid an exception if it doesn't exist.
     internal static bool p_unlink(string path, bool throwOnError = false)
     {
         if (OperatingSystem.IsWindows())
@@ -887,7 +889,7 @@ internal static partial class FileSystemHelpers
         {
             var retVal = TFileSystem.DeleteEntry(path);
 
-            if (throwOnError && retVal != FileSystemResult.Success)
+            if (throwOnError && retVal is not FileSystemResult.Success and not FileSystemResult.NotFound)
             {
                 throw TFileSystem.GetExceptionForLastError()!;
             }

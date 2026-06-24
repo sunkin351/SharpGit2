@@ -1,7 +1,10 @@
 ﻿using System.Buffers;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using System.IO.Compression;
 using System.Numerics;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -1539,5 +1542,62 @@ internal static partial class Utilities
                 goto loop;
             }
         }
+    }
+
+    private static readonly Func<DeflateStream, int> _excessRead = InitializeExcessRead();
+
+    private static Func<DeflateStream, int> InitializeExcessRead()
+    {
+        var streamType = typeof(DeflateStream);
+
+        var inflatorField = streamType.GetField("_inflater", BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new MissingFieldException($"Cannot find field \"_inflater\" on type {typeof(DeflateStream).FullName}");
+
+        var zlibHandleField = inflatorField.FieldType.GetField("_zlibStream", BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new MissingFieldException($"Cannot find field \"_zlibStream\" on type {inflatorField.FieldType.FullName}");
+
+        var availableInPropertyGetter = zlibHandleField.FieldType.GetProperty("AvailIn", BindingFlags.Public | BindingFlags.Instance)?.GetMethod
+            ?? throw new MissingMethodException($"Cannot find property getter \"AvailIn\" on type {zlibHandleField.FieldType.FullName}");
+
+        var method = new DynamicMethod("SharpGit2_GetExcessRead", typeof(int), [typeof(DeflateStream)], restrictedSkipVisibility: true);
+
+        var il = method.GetILGenerator();
+
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldfld, inflatorField);
+        il.Emit(OpCodes.Ldfld, zlibHandleField);
+        il.EmitCall(OpCodes.Callvirt, availableInPropertyGetter, null);
+#if DEBUG
+        il.Emit(OpCodes.Conv_Ovf_I4);
+#endif
+        il.Emit(OpCodes.Ret);
+
+        return method.CreateDelegate<Func<DeflateStream, int>>();
+    }
+
+    public static int GetExcessRead(DeflateStream stream)
+    {
+        if (!stream.CanRead)
+            throw new InvalidOperationException("Deflate stream is not in decompression mode!");
+
+        return _excessRead(stream);
+
+        // Can't yet pull this off with unsafe accessor.
+        // Hopefully the day comes when it can be.
+        // In the meantime, it won't be much longer until
+        // this isn't needed at all, come .NET 11
+
+        // return (int)GetAvailableIn(GetZLibHandle(GetInflater(stream)));
+        //
+        // [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_inflater")]
+        // [return: UnsafeAccessorType("System.IO.Compression.Inflater")]
+        // static extern ref readonly object GetInflater(DeflateStream stream);
+        //
+        // [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_zlibStream")]
+        // [return: UnsafeAccessorType("System.IO.Compression.ZLibNative.ZLibStreamHandle")]
+        // static extern ref readonly object GetZLibHandle([UnsafeAccessorType("System.IO.Compression.Inflater")] object inflater);
+        //
+        // [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_AvailIn")]
+        // static extern uint GetAvailableIn([UnsafeAccessorType("System.IO.Compression.ZLibNative.ZLibStreamHandle")] object zlibHandle);
     }
 }
