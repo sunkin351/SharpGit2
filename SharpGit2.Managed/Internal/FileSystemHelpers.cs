@@ -902,14 +902,9 @@ internal static partial class FileSystemHelpers
     {
         path = Path.GetFullPath(path);
 
-        if (OperatingSystem.IsWindows())
-        {
-            return Win32FileSystem.CreateDirectory(path, mode);
-        }
-        else
-        {
-            return UnixFileSystem.CreateDirectory(path, mode);
-        }
+        return OperatingSystem.IsWindows()
+            ? Win32FileSystem.CreateDirectory(path, mode)
+            : UnixFileSystem.CreateDirectory(path, mode);
     }
 
     public static bool p_readlink(string path, Span<byte> utf8Buffer, out int written, bool throwIfError = false)

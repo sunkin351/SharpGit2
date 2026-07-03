@@ -1600,4 +1600,12 @@ internal static partial class Utilities
         // [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_AvailIn")]
         // static extern uint GetAvailableIn([UnsafeAccessorType("System.IO.Compression.ZLibNative.ZLibStreamHandle")] object zlibHandle);
     }
+
+    public static int GetExcessRead(ZLibStream stream)
+    {
+        return GetExcessRead(GetDeflate(stream));
+
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_deflateStream")]
+        static extern ref readonly DeflateStream GetDeflate(ZLibStream stream);
+    }
 }

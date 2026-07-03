@@ -79,7 +79,7 @@ public sealed class GitIndexer : IDisposable
 
             this.pack = new GitPackFile(tmpPath, this.oidType);
 
-            this.pack.MWindowFile.File = MemoryMappedFile.CreateFromFile(tmpPath, FileMode.OpenOrCreate);
+            //this.pack.MWindowFile.File = MemoryMappedFile.CreateFromFile(tmpPath, FileMode.OpenOrCreate);
         }
         catch
         {

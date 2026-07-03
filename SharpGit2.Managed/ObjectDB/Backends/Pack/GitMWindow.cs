@@ -7,6 +7,7 @@ file static class MWindowStatics
 {
     public static long DefaultWindowSize => nint.Size >= 8 ? 1 * 1024 * 1024 * 1024 : 32 * 1024 * 1024;
     public static long DefaultMappedLimit => (nint.Size >= 8 ? 8192L : 256L) * 1024 * 1024;
+
     public const long DefaultFileLimit = 0; // Unlimited
 
     public static long WindowSize = DefaultWindowSize;
@@ -313,24 +314,4 @@ internal sealed class GitMWindowCtl
     internal long PeakMapped;
     internal long UsedCtr;
     internal List<GitMWindowFile> WindowFiles;
-}
-
-internal sealed partial class GitPackFile
-{
-    public partial void PutPack()
-    {
-        GitPackFile? packToDelete = null;
-        lock (MWindowStatics.Lock)
-        {
-            Debug.Assert(MWindowStatics.PackCache.ContainsKey(this.PackName));
-
-            if (Interlocked.Decrement(ref this.RefCount) == 0)
-            {
-                MWindowStatics.PackCache.Remove(this.PackName);
-                packToDelete = this;
-            }
-        }
-
-        packToDelete?.Free(false);
-    }
 }

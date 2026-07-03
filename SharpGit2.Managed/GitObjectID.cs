@@ -283,7 +283,7 @@ public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
     internal static bool RawEqualsCompare(in GitObjectID id, ReadOnlySpan<byte> rawId, int prefixLength)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(prefixLength);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, MaxByteSize);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, MaxHexSize);
 
         int byteLength = prefixLength / 2;
         ReadOnlySpan<byte> idSpan = id.Id;

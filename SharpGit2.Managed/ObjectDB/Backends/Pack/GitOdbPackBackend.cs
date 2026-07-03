@@ -22,7 +22,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
     public GitOdbPackBackend(int initialCapacity, in GitObjectDatabasePackBackendOptions options)
     {
-        this.options = options;
+        this.options = options.ObjectIdType == default ? options with { ObjectIdType = GitObjectIDType.Default } : options;
         this.packs.EnsureCapacity(initialCapacity);
     }
 
@@ -62,14 +62,14 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         
         foreach (var pack in this.packs)
         {
-            pack.PutPack();
+            pack.Dispose();
         }
         
         this.packs.Clear();
         
         foreach (var pack in this.midxPacks)
         {
-            pack.PutPack();
+            pack.Dispose();
         }
         
         this.midxPacks.Clear();
@@ -324,9 +324,6 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
         foreach (string indexFile in Directory.EnumerateFiles(this.packFolder, "*.idx"))
         {
-            if (Path.GetFileName(indexFile.AsSpan()) is ".pack")
-                continue;
-
             var prefix = indexFile.AsSpan(0, indexFile.Length - dotIdxExtension.Length);
 
             if (this.midxPacks.FindIndex(
@@ -339,7 +336,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
                 continue;
             }
 
-            var pack = GitMWindow.GetPack(indexFile, this.options.ObjectIdType);
+            var pack = GitPackFile.GetPack(indexFile, this.options.ObjectIdType);
 
             if (pack == null)
                 continue;
@@ -606,7 +603,11 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         }
 
         int foundPosition = this.packs.FindIndex(
-            (packFile, indexPrefix) => packFile.PackName.Equals(indexPrefix, StringComparison.InvariantCulture),
+            (packFile, indexPrefix) =>
+            {
+                Debug.Assert(packFile.PackName.EndsWith(".pack"));
+                return packFile.PackName.AsSpan()[..^5].Equals(indexPrefix, StringComparison.InvariantCulture);
+            },
             packPath.AsSpan(0, packPath.Length - dotIdxExtension.Length));
 
         if (foundPosition >= 0)
@@ -616,7 +617,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
             return;
         }
 
-        this.midxPacks.Add(GitMWindow.GetPack(packPath, this.options.ObjectIdType)!);
+        this.midxPacks.Add(GitPackFile.GetPack(packPath, this.options.ObjectIdType));
     }
 
     private void RefreshMultiPackIndex()

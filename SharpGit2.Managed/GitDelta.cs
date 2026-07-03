@@ -203,4 +203,18 @@ internal static class GitDelta
             throw new InvalidDataException("Invalid Delta: Invalid integer header size! (Decode overflow)", e);
         }
     }
+
+    public static (long baseSize, long resultSize) ReadHeaderFromStream(Stream stream)
+    {
+        Span<byte> buffer = stackalloc byte[20];
+
+        int read = stream.ReadAtLeast(buffer, 20, false);
+
+        ReadOnlySpan<byte> readBytes = buffer.Slice(0, read);
+
+        long baseSize = checked((long)HeaderSize(ref readBytes));
+        long resultSize = checked((long)HeaderSize(ref readBytes));
+
+        return (baseSize, resultSize);
+    }
 }
