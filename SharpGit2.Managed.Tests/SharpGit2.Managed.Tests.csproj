@@ -5,11 +5,13 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <IsPackable>false</IsPackable>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <ItemGroup>
         <PackageReference Include="coverlet.collector" Version="6.0.4"/>
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1"/>
+        <PackageReference Include="Mono.Posix.NETStandard" Version="1.0.0"/>
         <PackageReference Include="xunit" Version="2.9.3"/>
         <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4"/>
     </ItemGroup>
@@ -19,31 +21,23 @@
     </ItemGroup>
 
     <ItemGroup>
-      <Reference Include="xunit.core">
-        <HintPath>..\..\..\..\..\..\home\gammadraconis\.nuget\packages\xunit.extensibility.core\2.9.2\lib\netstandard1.1\xunit.core.dll</HintPath>
-      </Reference>
+        <Reference Include="xunit.core">
+            <HintPath>..\..\..\..\..\..\home\gammadraconis\.nuget\packages\xunit.extensibility.core\2.9.2\lib\netstandard1.1\xunit.core.dll</HintPath>
+        </Reference>
     </ItemGroup>
 
     <ItemGroup>
-      <ProjectReference Include="..\SharpGit2.Managed\SharpGit2.Managed.csproj" />
+        <ProjectReference Include="..\SharpGit2.Managed\SharpGit2.Managed.csproj"/>
     </ItemGroup>
 
-    <ItemGroup>
-      <None Update="Resources\Attributes\attr0">
-        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      </None>
-      <None Update="Resources\Attributes\attr1">
-        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      </None>
-      <None Update="Resources\Attributes\attr2">
-        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      </None>
-      <None Update="Resources\Attributes\attr3">
-        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      </None>
-      <None Update="Resources\Attributes\attr4">
-        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      </None>
-    </ItemGroup>
+    <Target Name="CopyTestResources" AfterTargets="AfterBuild">
+        <ItemGroup>
+            <TestResourceFiles Include="$(ProjectDir)..\TestingResources\**\*"/>
+        </ItemGroup>
 
+        <Copy SourceFiles="@(TestResourceFiles)"
+              DestinationFolder="$(TargetDir)TestingResources\%(TestResourceFiles.RecursiveDir)"
+              SkipUnchangedFiles="true"
+              OverwriteReadOnlyFiles="true"/>
+    </Target>
 </Project>
