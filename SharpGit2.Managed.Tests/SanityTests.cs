@@ -156,4 +156,10 @@ public class SanityTests
             File.Delete(mmfName);
         }
     }
+
+    [Fact]
+    public void SingleOrDefault()
+    {
+        Assert.Throws<InvalidOperationException>(() => ((IEnumerable<int>)[1, 2]).SingleOrDefault());
+    }
 }

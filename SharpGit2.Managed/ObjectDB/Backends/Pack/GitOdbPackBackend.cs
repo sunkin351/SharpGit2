@@ -143,42 +143,42 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
     public GitOdbPrefixResult TryReadPrefix(
         in GitObjectID prefixId,
-        ushort prefixLen,
-        out GitObjectID id,
+        ushort prefixLength,
+        out GitObjectID foundId,
         IBufferWriter<byte> destination,
         out GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
         int maxLength = this.options.ObjectIdType.HexSize;
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLen, maxLength);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, maxLength);
 
-        if (prefixLen < Constants.MinimumObjectIDPrefixLength)
+        if (prefixLength < Constants.MinimumObjectIDPrefixLength)
         {
-            id = default;
+            foundId = default;
             type = default;
             return GitOdbPrefixResult.Ambiguous;
         }
 
-        if (prefixLen == maxLength)
+        if (prefixLength == maxLength)
         {
-            id = prefixId;
-            id.IdType = this.options.ObjectIdType;
-            if (this.TryRead(in id, destination, out type))
+            foundId = prefixId;
+            foundId.IdType = this.options.ObjectIdType;
+            if (this.TryRead(in foundId, destination, out type))
             {
                 return GitOdbPrefixResult.Found;
             }
 
-            id = default;
+            foundId = default;
             return GitOdbPrefixResult.NotFound;
         }
 
-        var result = this.TryFindPackEntry(in prefixId, prefixLen, out var entry);
+        var result = this.TryFindPackEntry(in prefixId, prefixLength, out var entry);
 
         if (result != GitOdbPrefixResult.Found)
         {
             type = default;
-            id = default;
+            foundId = default;
             return result;
         }
 
@@ -196,7 +196,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
             destination.Write(raw.Data.AsSpan());
         }
 
-        id = entry.Id;
+        foundId = entry.Id;
         type = raw.Type;
         return GitOdbPrefixResult.Found;
     }
@@ -296,19 +296,19 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         return this.TryFindPackEntry(in id, out _);
     }
 
-    public GitOdbPrefixResult ExistsPrefix(in GitObjectID prefixId, ushort prefixLen, out GitObjectID id)
+    public GitOdbPrefixResult ExistsPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
-        var result = this.TryFindPackEntry(in prefixId, prefixLen, out var entry);
+        var result = this.TryFindPackEntry(in prefixId, prefixLength, out var entry);
         
         if (result == GitOdbPrefixResult.Found)
         {
-            id = entry.Id;
+            foundId = entry.Id;
             return GitOdbPrefixResult.Found;
         }
 
-        id = default;
+        foundId = default;
         return result;
     }
 

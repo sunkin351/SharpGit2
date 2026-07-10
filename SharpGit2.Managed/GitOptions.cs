@@ -1,0 +1,170 @@
+using System.Runtime.CompilerServices;
+
+using SharpGit2.Managed.Cache;
+
+namespace SharpGit2.Managed;
+
+/// <summary>
+/// Library wide options that affect all library usage.
+/// </summary>
+public static class GitOptions
+{
+    #region Test Infrastructure
+
+    /// <summary>
+    /// Allows individual tests (in the SharpGit2.Managed.Tests project)
+    /// to override options for their specific thread of execution
+    /// </summary>
+    [ThreadStatic]
+    private static IOverride? _testOverrides;
+
+    /// <summary>
+    /// Issue a thread local override of the global options, or remove in the case of null.
+    /// </summary>
+    /// <param name="options"></param>
+    internal static void OverrideForThread(IOverride? options)
+    {
+        _testOverrides = options;
+    }
+
+    internal interface IOverride
+    {
+        //int? MemoryWindowSize => null;
+        //long? MemoryMappedLimit => null;
+        //long? MemoryWindowFileLimit => null;
+        string? UserAgent => null;
+        string? UserAgentProduct => null;
+        bool? StrictInputValidation => null;
+        bool? StrictSymbolicReferenceCreation => null;
+        bool? SmartOffsetDelta => null;
+        bool? FSyncGitDir => null;
+        bool? StrictHashVerification => null;
+        bool? UnsavedIndexSafety => null;
+        uint? MaxPackObjects => null;
+        bool? DisablePackKeepFileChecks => null;
+        int? PackedDatabasePriority => null;
+        int? LooseDatabasePriority => null;
+        bool? ValidateOwnership => null;
+        bool? StrictGitDirectoryValidation => null;
+    }
+
+    #endregion
+
+    /*public static int MemoryWindowSize
+    {
+        get => _testOverrides?.MemoryWindowSize ?? field;
+        set;
+    } = nint.Size >= 8 ? 1 * 1024 * 1024 * 1024 : 32 * 1024 * 1024;
+
+    public static long MemoryMappedLimit
+    {
+        get => _testOverrides?.MemoryMappedLimit ?? field;
+        set;
+    } = 1024 * 1024 * (nint.Size >= 8 ? 8192 : 256);
+
+    public static long MemoryWindowFileLimit
+    {
+        get => _testOverrides?.MemoryWindowFileLimit ?? field;
+        set;
+    } = 0;*/
+
+    public static void SetCacheObjectLimit(GitObjectType type, int size)
+    {
+        GitCache.SetMaxObjectSize(type, size);
+    }
+
+    public static string? UserAgent
+    {
+        get => _testOverrides?.UserAgent ?? field;
+        set;
+    }
+
+    public static string? UserAgentProduct
+    {
+        get => _testOverrides?.UserAgentProduct ?? field;
+        set;
+    }
+
+    public static bool StrictInputValidation
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.StrictInputValidation ?? field;
+        set;
+    }
+
+    public static bool StrictSymbolicReferenceCreation
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.StrictSymbolicReferenceCreation ?? field;
+        set;
+    } = true;
+
+    public static bool SmartOffsetDelta
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.SmartOffsetDelta ?? field;
+        set;
+    } = true;
+
+    public static bool FSyncGitDir
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.FSyncGitDir ?? field;
+        set;
+    } = false;
+
+    public static bool StrictHashVerification
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.StrictHashVerification ?? field;
+        set;
+    } = true;
+
+    public static bool UnsavedIndexSafety
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.UnsavedIndexSafety ?? field;
+        set;
+    } = false;
+
+    public static uint MaxPackObjects
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.MaxPackObjects ?? field;
+        set;
+    } = uint.MaxValue;
+
+    public static bool DisablePackKeepFileChecks
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.DisablePackKeepFileChecks ?? field;
+        set;
+    } = false;
+
+    public static int PackedDatabasePriority
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.PackedDatabasePriority ?? field;
+        set;
+    } = 2;
+
+    public static int LooseDatabasePriority
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.LooseDatabasePriority ?? field;
+        set;
+    } = 1;
+
+    public static bool ValidateOwnership
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.ValidateOwnership ?? field;
+        set;
+    } = true;
+
+    public static bool StrictGitDirectoryValidation
+    {
+        get => _testOverrides?.StrictGitDirectoryValidation ?? field;
+        set;
+    } = true;
+}

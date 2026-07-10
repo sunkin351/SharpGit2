@@ -23,7 +23,7 @@ public enum GitObjectIDType : byte
 
 [PublicAPI]
 [StructLayout(LayoutKind.Sequential)]
-public struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
+public struct GitObjectID : IEquatable<GitObjectID>, IComparable<GitObjectID>, IUtf8SpanFormattable
 {
     internal const int MaxByteSizeConst = SHA1.HashSizeInBytes;
 
@@ -323,7 +323,7 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
     public static GitObjectID Zero => default;
 
-    public GitObjectIDType Type;
+    internal GitObjectIDType Type;
     public IdByteArray Id;
 
     public GitObjectID(GitObjectIDType type, ReadOnlySpan<byte> idBytes)
@@ -345,7 +345,24 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         idBytes.CopyTo(this.Id);
     }
 
-    public GitObjectIDType IdType => Type;
+    public GitObjectIDType IdType
+    {
+        get => this.Type;
+        set
+        {
+            if (!Enum.IsDefined(value))
+            {
+                Throw();
+            }
+
+            this.Type = value;
+
+            static void Throw()
+            {
+                throw new ArgumentOutOfRangeException("value");
+            }
+        }
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly bool Equals(GitObjectID other)
@@ -688,10 +705,10 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         
         GitObjectID result = default;
         
-        var bytes = prefixLength / 2;
+        int bytes = prefixLength / 2;
         ((ReadOnlySpan<byte>)id.Id).Slice(0, bytes).CopyTo(result.Id);
 
-        if (bytes < MaxByteSize && (prefixLength & 1) != 0)
+        if (bytes < MaxByteSize && int.IsOddInteger(prefixLength))
         {
             result.Id[bytes] = (byte)(id.Id[bytes] & 0xF0);
         }

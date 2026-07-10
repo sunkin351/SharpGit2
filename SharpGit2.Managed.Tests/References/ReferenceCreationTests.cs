@@ -1,0 +1,190 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+
+using Xunit.v3;
+
+namespace SharpGit2.Managed.Tests.References;
+
+public class ReferenceCreationTests : SharpGit2RepositoryTestBase
+{
+    const string current_master_tip = "099fabac3a9ea935598528c27f866e34089c2eff";
+    const string current_head_target = "refs/heads/master";
+
+    public ReferenceCreationTests(ITestOutputHelper output)
+    {
+        this.InitSandbox(nameof(ReferenceCreationTests), null, "testrepo");
+    }
+
+    [Fact(DisplayName = "Create Symbolic Reference")]
+    public void CreateSymbolic()
+    {
+        const string newHeadTracker = "ANOTHER_HEAD_TRACKER";
+
+        var id = GitObjectID.Parse(current_master_tip);
+
+        var newReference = this.Repository!.References.Create(newHeadTracker, current_head_target, false);
+
+        Assert.NotNull(newReference);
+        Assert.Equal(GitReferenceType.Symbolic, newReference.ReferenceType);
+        Assert.Equal(newHeadTracker, newReference.ReferenceName);
+        Assert.Equal(current_head_target, newReference.SymbolicTarget);
+        Assert.True(newReference.DirectTarget.IsZero);
+
+        var lookedUpReference = this.Repository.References.Lookup(newHeadTracker);
+
+        Assert.NotNull(lookedUpReference);
+        Assert.Equal(GitReferenceType.Symbolic, lookedUpReference.ReferenceType);
+        Assert.False(IsPackedReference(lookedUpReference));
+        Assert.Equal(newHeadTracker, lookedUpReference.ReferenceName);
+
+        var resolvedRef = lookedUpReference.Resolve();
+
+        Assert.NotNull(resolvedRef);
+        Assert.Equal(GitReferenceType.Direct, resolvedRef.ReferenceType);
+        Assert.Equal(id, resolvedRef.DirectTarget);
+        Assert.Null(resolvedRef.SymbolicTarget);
+
+        using var repo2 = GitRepository.Open(this.Repository.RepositoryPath);
+
+        lookedUpReference = repo2.References.Lookup(newHeadTracker);
+
+        Assert.NotNull(lookedUpReference);
+
+        resolvedRef = lookedUpReference.Resolve();
+
+        Assert.NotNull(resolvedRef);
+
+        Assert.Equal(id, resolvedRef.DirectTarget);
+    }
+
+    [Fact(DisplayName = "Create Symbolic (with Arbitrary Content)")]
+    public void CreateSymbolicWithArbitraryContent()
+    {
+        const string newHeadTracker = "ANOTHER_HEAD_TRACKER";
+        const string arbitraryData = "ARBITRARY DATA";
+
+        var id = GitObjectID.Parse(current_master_tip, GitObjectIDType.SHA1);
+
+        Assert.ThrowsAny<ArgumentException>(() =>
+        {
+            _ = this.Repository!.References.Create(newHeadTracker, arbitraryData, false);
+        });
+
+        // Thread local override of global options, allows override without interfering with other parallel tests
+        GitOptions.OverrideForThread(new OptionOverrides() { StrictSymbolicReferenceCreation = false, StrictGitDirectoryValidation = false });
+
+        try
+        {
+            var newReference = this.Repository!.References.Create(newHeadTracker, arbitraryData, false);
+
+            Assert.NotNull(newReference);
+
+            var lookedUpReference = this.Repository.References.Lookup(newHeadTracker);
+
+            Assert.NotNull(lookedUpReference);
+
+            Assert.Equal(GitReferenceType.Symbolic, newReference.ReferenceType);
+            Assert.Equal(GitReferenceType.Symbolic, lookedUpReference.ReferenceType);
+
+            Assert.False(IsPackedReference(lookedUpReference));
+
+            Assert.Equal(newHeadTracker, lookedUpReference.ReferenceName);
+
+            Assert.Equal(arbitraryData, newReference.SymbolicTarget);
+            Assert.Equal(arbitraryData, lookedUpReference.SymbolicTarget);
+
+            using var repo2 = GitRepository.Open(this.Repository.RepositoryPath);
+
+            lookedUpReference = repo2.References.Lookup(newHeadTracker);
+            Assert.Equal(GitReferenceType.Symbolic, lookedUpReference.ReferenceType);
+            Assert.False(IsPackedReference(lookedUpReference));
+            Assert.Equal(newHeadTracker, lookedUpReference.ReferenceName);
+            Assert.Equal(arbitraryData, lookedUpReference.SymbolicTarget);
+        }
+        finally
+        {
+            GitOptions.OverrideForThread(null);
+        }
+    }
+
+    [Fact(DisplayName = "Create Deep Symbolic Reference")]
+    public void CreateDeepSymbolic()
+    {
+        const string newHeadTracker = "deep/rooted/tracker";
+
+        var id = GitObjectID.Parse(current_master_tip);
+
+        var repository = this.Repository!;
+
+        var newReference = repository.References.Create(newHeadTracker, current_head_target, false);
+
+        Assert.NotNull(newReference);
+
+        var lookedUpReference = repository.References.Lookup(newHeadTracker);
+        Assert.NotNull(lookedUpReference);
+
+        Assert.Equal(id, lookedUpReference.Resolve().DirectTarget);
+    }
+
+    [Fact(DisplayName = "Create Direct")]
+    public void CreateDirect()
+    {
+        const string newHead = "refs/heads/new-head";
+
+        var id = GitObjectID.Parse(current_master_tip, GitObjectIDType.SHA1);
+
+        var repository = this.Repository!;
+
+        var newReference = repository.References.Create(newHead, in id, false);
+
+        Assert.NotNull(newReference);
+        Assert.Equal(newHead, newReference.ReferenceName);
+        Assert.Equal(GitReferenceType.Direct, newReference.ReferenceType);
+        Assert.Equal(id, newReference.Resolve().DirectTarget);
+
+        var lookedUpReference = repository.References.Lookup(newHead);
+
+        Assert.NotNull(lookedUpReference);
+        Assert.Equal(newHead, lookedUpReference.ReferenceName);
+        Assert.Equal(GitReferenceType.Direct, lookedUpReference.ReferenceType);
+        Assert.Equal(id, lookedUpReference.DirectTarget);
+        Assert.False(IsPackedReference(lookedUpReference));
+
+        using var repo2 = GitRepository.Open(repository.RepositoryPath);
+
+        lookedUpReference = repo2.References.Lookup(newHead);
+
+        Assert.NotNull(lookedUpReference);
+        Assert.Equal(GitReferenceType.Direct, lookedUpReference.ReferenceType);
+        Assert.False(IsPackedReference(lookedUpReference));
+        Assert.Equal(newHead, lookedUpReference.ReferenceName);
+        Assert.Equal(id, lookedUpReference.DirectTarget);
+    }
+
+    [Fact(DisplayName = "Create Direct (Unknown Oid Succeeds without Strict)")]
+    public void CreateDirectUnknownSucceedsWithoutStrict()
+    {
+        const string newHead = "refs/heads/new-head";
+
+        var id = GitObjectID.Parse("deadbeef3f795b2b4353bcce3a527ad0a4f7f644", GitObjectIDType.SHA1);
+
+        GitOptions.OverrideForThread(new OptionOverrides() { StrictInputValidation = false });
+        try
+        {
+            Assert.NotNull(this.Repository!.References.Create(newHead, in id, false));
+
+            Assert.NotNull(this.Repository.References.Lookup(newHead));
+        }
+        finally
+        {
+            GitOptions.OverrideForThread(null);
+        }
+    }
+
+    private sealed class OptionOverrides : GitOptions.IOverride
+    {
+        public bool? StrictSymbolicReferenceCreation { get; set; }
+        public bool? StrictInputValidation { get; set; }
+        public bool? StrictGitDirectoryValidation { get; set; }
+    }
+}

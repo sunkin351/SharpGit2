@@ -902,7 +902,7 @@ public sealed partial class GitRepository : IDisposable
 
         public GitObjectID NameToId(string referenceName)
         {
-            return parentRepository.ReferenceNameToID(referenceName);
+            return parentRepository.ReferenceNameToID(referenceName, true);
         }
 
         public IEnumerator<GitReference> GetEnumerator()

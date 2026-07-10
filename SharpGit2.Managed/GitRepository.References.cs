@@ -210,10 +210,17 @@ public partial class GitRepository
         return false;
     }
 
-    internal GitObjectID ReferenceNameToID(string referenceName)
+    internal GitObjectID ReferenceNameToID(string referenceName, bool throwIfNotFound)
     {
-        var reference = this.ReferenceLookupResolved(referenceName)
-            ?? throw new GitReferenceException("Reference name was not found, or did not resolve to an ID (it was unborn)!");
+        var reference = this.ReferenceLookupResolved(referenceName);
+
+        if (reference == null)
+        {
+            if (throwIfNotFound)
+                throw new GitReferenceException("Reference name was not found, or did not resolve to an ID (it was unborn)!");
+
+            return default(GitObjectID) with { IdType = this.ObjectIdType };
+        }
 
         Debug.Assert(reference.ReferenceType == GitReferenceType.Direct);
 
@@ -264,7 +271,7 @@ public partial class GitRepository
         string? oldTarget = null)
     {
         string normalized = GitReference.ReferenceNormalizeForRepo(this, referenceName, true);
-        string normalizedTarget = GitReference.ReferenceNormalizeForRepo(this, symbolicTarget, true);
+        string normalizedTarget = GitReference.ReferenceNormalizeForRepo(this, symbolicTarget, GitOptions.StrictSymbolicReferenceCreation);
 
         var reference = new GitReference(normalized, normalizedTarget);
 

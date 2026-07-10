@@ -97,9 +97,9 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type);
 
     GitOdbPrefixResult TryReadPrefix(
-        in GitObjectID prefix,
-        ushort prefixLen,
-        out GitObjectID id,
+        in GitObjectID prefixId,
+        ushort prefixLength,
+        out GitObjectID foundId,
         IBufferWriter<byte> destination,
         out GitObjectType type);
 
@@ -126,7 +126,7 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
 
     bool Exists(in GitObjectID id);
 
-    GitOdbPrefixResult ExistsPrefix(in GitObjectID prefixId, ushort prefixLen, out GitObjectID id);
+    GitOdbPrefixResult ExistsPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId);
 
     /// <summary>
     /// A backend with a refreshing mechanism exposes it through this member.

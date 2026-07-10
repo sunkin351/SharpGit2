@@ -92,7 +92,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     internal uint BadObjectCount;
     internal ImmutableArray<GitObjectID> BadObjectIDs = ImmutableArray<GitObjectID>.Empty;
 
-    internal GitObjectIDType OidType;
+    internal readonly GitObjectIDType OidType;
     internal readonly ushort OidHexSize;
     internal readonly ushort OidSize;
     internal bool PackLocal, PackKeep, HasCache;

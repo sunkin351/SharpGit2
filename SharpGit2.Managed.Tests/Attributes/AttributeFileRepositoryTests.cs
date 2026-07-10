@@ -2,12 +2,12 @@ using SharpGit2.Managed.Attributes;
 
 namespace SharpGit2.Managed.Tests.Attributes;
 
-public class AttributeFileTests
+public class AttributeFileRepositoryTests : SharpGit2BasicTests
 {
     [Fact]
     public void SimpleRead()
     {
-        var filePath = Path.GetFullPath("Resources/Attributes/attr0");
+        var filePath = Fixture("attr/attr0");
         
         var file = GitAttributeFile.LoadStandalone(filePath);
         
@@ -28,7 +28,7 @@ public class AttributeFileTests
     [Fact]
     public void MatchVariants()
     {
-        var filePath = Path.GetFullPath("Resources/Attributes/attr1");
+        var filePath = Fixture("attr/attr1");
         
         var file = GitAttributeFile.LoadStandalone(filePath);
         
@@ -83,7 +83,7 @@ public class AttributeFileTests
     [Fact]
     public void AssignVariants()
     {
-        var file = GitAttributeFile.LoadStandalone(Path.GetFullPath("Resources/Attributes/attr2"));
+        var file = GitAttributeFile.LoadStandalone(Fixture("attr/attr2"));
         
         CheckOneAssignment(file, 0, "pat0", "simple", GitAttributeValue.True);
         CheckOneAssignment(file, 1, "pat1", "neg", GitAttributeValue.False);
@@ -169,7 +169,7 @@ public class AttributeFileTests
     [Fact]
     public void CheckAttributesExample()
     {
-        var file = GitAttributeFile.LoadStandalone(Path.GetFullPath("Resources/Attributes/attr3"));
+        var file = GitAttributeFile.LoadStandalone(Fixture("attr/attr3"));
         
         AssertExamples(file);
     }
@@ -177,7 +177,7 @@ public class AttributeFileTests
     [Fact]
     public void Whitespace()
     {
-        var file = GitAttributeFile.LoadStandalone(Path.GetFullPath("Resources/Attributes/attr4"));
+        var file = GitAttributeFile.LoadStandalone(Fixture("attr/attr4"));
         
         AssertExamples(file);
     }

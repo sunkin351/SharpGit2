@@ -294,6 +294,9 @@ public sealed class GitWorktree
 
     private static bool IsWorktreeDirectory(string directory)
     {
+        if (string.IsNullOrEmpty(directory))
+            return false;
+
         return File.Exists(Path.Combine(directory, Constants.CommonDirFile))
             && File.Exists(Path.Combine(directory, Constants.GitDirFile))
             && File.Exists(Path.Combine(directory, Constants.GitHeadFile));

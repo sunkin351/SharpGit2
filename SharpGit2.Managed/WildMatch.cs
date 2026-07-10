@@ -17,6 +17,7 @@ internal static class WildMatch
         AbortToStarStar = -2
     }
 
+    [Flags]
     private enum SpecialCharacterType
     {
         Space = 0x01,

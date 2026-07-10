@@ -2,12 +2,13 @@
 
 namespace SharpGit2.Managed.Tests;
 
-public class ConfigParsingTests
+public class ParsingTests
 {
     [Fact]
     public void SimpleTest()
     {
-        using var reader = new StringReader("""
+        using var reader = new StringReader(
+            """
             [core "hwnw"]
             eof = true # this is a test comment
             my-var = xkcd ; this is another comment
@@ -19,10 +20,10 @@ public class ConfigParsingTests
 
         using var parser = new GitConfigParser(reader, "./internal.config");
 
-        var data = new Dictionary<string, Dictionary<string, string?>>()
+        var data = new Dictionary<string, Dictionary<string, string?>>
         {
-            { "core.hwnw", new() { { "eof", "true" }, { "my-var", "xkcd" } } },
-            { "core", new() { { "worktree", "C:/XKCD/Hello-World" } } }
+            { "core.hwnw", new Dictionary<string, string?> { { "eof", "true" }, { "my-var", "xkcd" } } },
+            { "core", new Dictionary<string, string?> { { "worktree", "C:/XKCD/Hello-World" } } }
         };
 
         var callbacks = new SimpleTest_Callbacks(data);
@@ -40,20 +41,21 @@ public class ConfigParsingTests
 
         public SimpleTest_Callbacks(Dictionary<string, Dictionary<string, string?>> expected)
         {
-            _expected = expected;
+            this._expected = expected;
         }
 
         public void Clear()
         {
-            _encountered.Clear();
-            lastSection = null;
+            this._encountered.Clear();
+            this.lastSection = null;
         }
 
         public void AssertAllEncountered()
         {
-            foreach (var key in _expected.SelectMany(x => (IEnumerable<string>)[x.Key, .. x.Value.Keys.Select(y => $"{x.Key}.{y}")]))
+            foreach (string key in this._expected.SelectMany(x => (IEnumerable<string>)
+                         [x.Key, .. x.Value.Keys.Select(y => $"{x.Key}.{y}")]))
             {
-                Assert.Contains(key, _encountered);
+                Assert.Contains(key, this._encountered);
             }
         }
 
@@ -67,22 +69,27 @@ public class ConfigParsingTests
 
         public void OnSection(GitConfigParser parser, string currentSection, ReadOnlySpan<char> line)
         {
-            Assert.Contains(currentSection, _expected);
+            Assert.Contains(currentSection, this._expected);
 
-            _encountered.Add(currentSection);
-            lastSection = currentSection;
+            this._encountered.Add(currentSection);
+            this.lastSection = currentSection;
         }
 
-        public void OnVariable(GitConfigParser parser, string currentSection, string variableName, string? variableValue, ReadOnlySpan<char> line)
+        public void OnVariable(
+            GitConfigParser parser,
+            string? currentSection,
+            string variableName,
+            string? variableValue,
+            ReadOnlySpan<char> line)
         {
-            Assert.Contains(currentSection, _encountered);
-            Assert.Equal(lastSection, currentSection);
-            Assert.True(_expected.TryGetValue(currentSection, out var x));
+            Assert.Contains(currentSection, this._encountered!);
+            Assert.Equal(this.lastSection, currentSection);
+            Assert.True(this._expected.TryGetValue(currentSection!, out var x));
 
             Assert.Contains(variableName, x);
             Assert.Equal(x[variableName], variableValue);
 
-            Assert.True(_encountered.Add($"{currentSection}.{variableName}"));
+            Assert.True(this._encountered.Add($"{currentSection}.{variableName}"));
         }
     }
 

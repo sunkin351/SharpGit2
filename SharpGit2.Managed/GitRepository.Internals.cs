@@ -1898,7 +1898,18 @@ public sealed partial class GitRepository
 
     internal bool IsValidObjectId(in GitObjectID oid, GitObjectType type)
     {
-        throw new NotImplementedException();
+        if (!GitOptions.StrictInputValidation)
+            return true;
+
+        if (this.ObjectDatabase.TryReadHeader(in oid, out _, out var actualType))
+        {
+            if (type != GitObjectType.Any && actualType != type)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal IEnumerable<GitRepository> EnumerateWorktreesInternal()

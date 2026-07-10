@@ -904,7 +904,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             return;
         }
 
-        GitObjectID old_id = oldId ?? repo.References.NameToId(reference.ReferenceName),
+        GitObjectID old_id = oldId ?? repo.ReferenceNameToID(reference.ReferenceName, false),
             new_id = default;
 
         if (newId.HasValue)
@@ -963,7 +963,10 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     {
         Span<char> span = stackalloc char[128];
 
-        bool success = oid_old.TryFormat(span, out int written);
+        int written;
+        bool success;
+
+        success = oid_old.TryFormat(span, out written);
         Debug.Assert(success);
 
         writer.Write(span.Slice(0, written));
@@ -1533,7 +1536,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         var referenceName = fileContent.Slice(Constants.GitSymRef.Length);
 
-        if (!GitReference.IsReferenceNameValid(referenceName, GitReferenceFormat.Normal)) // Sanity check
+        if (GitOptions.StrictGitDirectoryValidation && !GitReference.IsReferenceNameValid(referenceName, GitReferenceFormat.Normal)) // Sanity check
         {
             ThrowCorruptedLooseReference(filename);
         }
@@ -1678,7 +1681,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         }
         else
         {
-            var oid = LooseParseObjectID(referenceName, fileContent, this._objectIdType);
+            var oid = LooseParseObjectID(referenceName, fileContent.TrimEnd('\n'), this._objectIdType);
 
             return new GitReference(referenceName, oid, null);
         }
@@ -1789,8 +1792,6 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         public void InsertOrUpdate(PackRef value)
         {
-            Debug.Assert(this.Lock.IsWriteLockHeld);
-
             this.Keys.Add(value.Name);
             this.Map[value.Name] = value;
         }

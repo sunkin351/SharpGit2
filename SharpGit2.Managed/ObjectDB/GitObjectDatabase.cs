@@ -56,9 +56,6 @@ public sealed class GitObjectDatabase : IDisposable
 {
     internal static bool StrictHashVerification { get; set; } = true;
 
-    internal static int LoosePriority { get; set; } = 1;
-    internal static int PackedPriority { get; set; } = 2;
-
     private readonly Lock Lock = new();
 
     internal readonly GitObjectIDType Options_OID_Type;
@@ -147,12 +144,12 @@ public sealed class GitObjectDatabase : IDisposable
         var looseBackend = LooseBackend(
             objectsDir,
             new GitObjectDatabaseLooseBackendOptions { Flags = looseFlags, ObjectIdType = this.Options_OID_Type });
-        this.AddBackendInternal(looseBackend, LoosePriority, asAlternates, inode);
+        this.AddBackendInternal(looseBackend, GitOptions.LooseDatabasePriority, asAlternates, inode);
 
         var packBackend = PackBackend(
             objectsDir,
             new GitObjectDatabasePackBackendOptions { ObjectIdType = this.Options_OID_Type });
-        this.AddBackendInternal(packBackend, PackedPriority, asAlternates, inode);
+        this.AddBackendInternal(packBackend, GitOptions.PackedDatabasePriority, asAlternates, inode);
 
         lock (this.Lock)
         {
