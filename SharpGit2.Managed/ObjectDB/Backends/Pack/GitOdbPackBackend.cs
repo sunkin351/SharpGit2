@@ -134,10 +134,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
             return false;
         }
         
-        var raw = entry.PackFile.Unpack(ref entry.Offset);
-        
-        destination.Write(raw.Data.AsSpan());
-        type = raw.Type;
+        type = entry.PackFile.Unpack(entry.Offset, destination);
         return true;
     }
 
@@ -182,22 +179,8 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
             return result;
         }
 
-        var raw = entry!.PackFile.Unpack(ref entry.Offset);
-
-        if (destination is ArrayPoolBufferWriter<byte> or ArrayBufferWriter<byte>)
-        {
-            // Force the underlying array of these types to be as big as it needs to be off the bat
-            var data = raw.Data;
-            data.AsSpan().CopyTo(destination.GetSpan(data.Length));
-            destination.Advance(data.Length);
-        }
-        else
-        {
-            destination.Write(raw.Data.AsSpan());
-        }
-
+        type = entry.PackFile.Unpack(entry.Offset, destination);
         foundId = entry.Id;
-        type = raw.Type;
         return GitOdbPrefixResult.Found;
     }
 
@@ -252,20 +235,19 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
         var result = this.TryFindPackEntry(in prefixId, prefixLength, out var entry);
 
-        if (result != GitOdbPrefixResult.Found)
+        if (result == GitOdbPrefixResult.Found)
+        {
+            (size, type) = entry!.PackFile.ResolveHeader(entry.Offset);
+            foundId = entry.Id;
+        }
+        else
         {
             foundId = default;
             size = 0;
             type = default;
-            return result;
         }
 
-        var raw = entry!.PackFile.Unpack(ref entry.Offset);
-
-        foundId = entry.Id;
-        size = raw.Data.Length;
-        type = raw.Type;
-        return GitOdbPrefixResult.Found;
+        return result;
     }
 
     public bool TryReadStream(in GitObjectID id, out GitObjectType type, out Stream stream)

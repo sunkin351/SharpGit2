@@ -349,7 +349,7 @@ public sealed partial class GitRepository
 
     internal ImmutableArray<string> GetReservedNames(bool include_ntfs)
     {
-        if (OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindowsVersionAtLeast(6, 1))
         {
             if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1))
             {
@@ -1903,10 +1903,7 @@ public sealed partial class GitRepository
 
         if (this.ObjectDatabase.TryReadHeader(in oid, out _, out var actualType))
         {
-            if (type != GitObjectType.Any && actualType != type)
-            {
-                return true;
-            }
+            return type == GitObjectType.Any || type == actualType;
         }
 
         return false;

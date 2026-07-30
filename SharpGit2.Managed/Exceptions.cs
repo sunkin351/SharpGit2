@@ -124,3 +124,14 @@ public class GitHashCollisionException : Git2Exception
     {
     }
 }
+
+public class GitIndexerException : Git2Exception
+{
+    public GitIndexerException(string message) : base(message)
+    {
+    }
+
+    public GitIndexerException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}

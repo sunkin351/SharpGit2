@@ -8,8 +8,6 @@ using System.IO.Compression;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 
-using CommunityToolkit.HighPerformance.Buffers;
-
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
@@ -27,7 +25,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
         path = Path.GetFullPath(path);
 
-        var name = Name(path);
+        string name = Name(path);
 
         lock (CacheLock)
         {
@@ -101,7 +99,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     internal DateTime ModifiedTime;
     internal Dictionary<GitObjectID, GitPackEntry> IndexCache = new();
 
-    internal GitPackCache Bases;
+    internal readonly GitPackCache Bases;
 
     internal DateTime LastFreshen;
 
@@ -187,6 +185,25 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                 this.indexAccessor.Dispose();
                 this.indexAccessor = null;
                 GitMetrics.RemoveMappedAllocation(capacity);
+            }
+
+            if (deletePackFile)
+            {
+                try
+                {
+                    File.Delete(this.PackName);
+                }
+                catch (FileNotFoundException)
+                {
+                }
+
+                try
+                {
+                    File.Delete(Path.ChangeExtension(this.PackName, ".idx"));
+                }
+                catch (FileNotFoundException)
+                {
+                }
             }
         }
     }
@@ -347,12 +364,14 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         }
     }
 
-    public GitRawObject Unpack(ref long objectOffset)
+    public GitObjectType Unpack(long objectOffset, IBufferWriter<byte> writer)
     {
         this.Open();
 
         ValueCollections.ValueStack<PackChainElement> chain = new(64);
         GitPackCacheEntry? cached = null;
+        ZLibStream? baseStream = null;
+
         try
         {
             long currentPosition = objectOffset;
@@ -362,20 +381,9 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                 throw new GitObjectDatabaseException("Unable to unpack object!");
             }
 
-            GitRawObject obj = new();
-            GitObjectType baseType;
-            PackChainElement element = default;
-
-            if (cached != null)
-            {
-                obj = cached.Raw;
-                baseType = obj.Type;
-            }
-            else
-            {
-                element = chain.Pop();
-                baseType = element.Type;
-            }
+            var element = chain.Pop();
+            var baseType = element.Type;
+            long size = element.Size;
 
             switch (baseType)
             {
@@ -383,15 +391,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                 case GitObjectType.Tree:
                 case GitObjectType.Blob:
                 case GitObjectType.Tag:
-                    if (cached == null)
-                    {
-                        currentPosition = element.Offset;
-
-                        obj = this.UnpackCompressed(ref currentPosition, element.Size, element.Type);
-
-                        baseType = element.Type;
-                    }
-
+                    baseStream = this.UnpackCompressed(element.Offset);
                     break;
                 case GitObjectType.Offset_Delta or GitObjectType.REF_Delta:
                     throw new GitObjectDatabaseException("Pack Dependency Chain ends in a delta!");
@@ -399,50 +399,55 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                     throw new GitObjectDatabaseException("Invalid Pack File type in header!");
             }
 
-            if (cached != null && chain.Count == 1)
+            if (chain.Count > 0)
             {
-                Interlocked.Decrement(ref cached.RefCount);
-                return obj;
-            }
+                using var deltaMerger = new GitDelta.Merger();
 
-            bool save = chain.Count > 0;
-
-            while (chain.TryPop(out element))
-            {
-                currentPosition = element.Offset;
-                GitRawObject delta, @base;
-
-                delta = this.UnpackCompressed(ref currentPosition, element.Size, element.Type);
-
-                @base = obj;
-
-                using (var destination = new ArrayPoolBufferWriter<byte>())
+                if (chain.TryPop(out element))
                 {
-                    GitDelta.Apply(@base.Data.AsSpan(), delta.Data.AsSpan(), destination);
+                    this.AddCompressedDelta(deltaMerger, element.Offset, element.Size);
 
-                    obj = new GitRawObject() { Type = baseType, Data = [..destination.WrittenSpan] };
+                    if (deltaMerger.ExpectedInputSize != size)
+                    {
+                        throw new InvalidDataException("Delta input size does not match expected base size!");
+                    }
+
+                    while (chain.TryPop(out element))
+                    {
+                        this.AddCompressedDelta(deltaMerger, element.Offset, element.Size);
+                    }
                 }
 
-                if (cached == null)
-                {
-                    _ = this.Bases.Add(element.BaseKey, obj);
-                }
-                else
-                {
-                    Interlocked.Decrement(ref cached.RefCount);
-                    cached = null;
-                }
+                deltaMerger.Apply(baseStream, writer);
             }
-
-            if (save)
+            else
             {
-                objectOffset = currentPosition;
+                long totalRead = 0;
+                int read;
+                while ((read = baseStream.Read(writer.GetSpan(256))) > 0)
+                {
+                    totalRead += read;
+                    if (totalRead > size)
+                    {
+                        throw new GitObjectDatabaseException(
+                            "Pack object uncompressed size does not match recorded size! (Potential file corruption)");
+                    }
+
+                    writer.Advance(read);
+                }
+
+                if (totalRead != size)
+                {
+                    throw new GitObjectDatabaseException(
+                        "Pack object uncompressed size does not match recorded size! (Potential file corruption)");
+                }
             }
 
-            return obj;
+            return baseType;
         }
         finally
         {
+            baseStream?.Dispose();
             chain.Dispose();
 
             if (cached != null)
@@ -453,44 +458,30 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         }
     }
 
-    private GitRawObject UnpackCompressed(ref long currentPosition, long elementSize, GitObjectType elementType)
+    private void AddCompressedDelta(GitDelta.Merger merger, long currentPosition, long elementSize)
     {
-        int size = checked((int)(ulong)elementSize);
+        using var zstream = this.UnpackCompressed(currentPosition);
 
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(checked(size + 1));
-        try
+        merger.AddDelta(zstream);
+
+        if (merger.LastDeltaByteSize != elementSize)
         {
-            var view = this.packAccessor!;
-
-            var mappedStream = new UnmanagedMemoryStream(
-                view.SafeMemoryMappedViewHandle,
-                currentPosition,
-                view.Capacity - currentPosition,
-                FileAccess.Read);
-
-            using (var zstream = new ZLibStream(mappedStream, CompressionMode.Decompress, leaveOpen: true))
-            {
-                int read = zstream.ReadAtLeast(buffer, size + 1, false);
-
-                if (read != elementSize)
-                {
-                    throw new GitObjectDatabaseException(
-                        "Pack object uncompressed size does not match recorded size! (Potential file corruption)");
-                }
-
-                currentPosition += mappedStream.Position - Utilities.GetExcessRead(zstream);
-            }
-
-            return new GitRawObject()
-            {
-                Data = [..buffer.AsSpan(0, size)],
-                Type = elementType
-            };
+            throw new GitObjectDatabaseException(
+                "Pack object uncompressed size does not match recorded size! (Potential file corruption)");
         }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
+    }
+
+    private ZLibStream UnpackCompressed(long currentPosition)
+    {
+        var view = this.packAccessor!;
+
+        var mappedStream = new UnmanagedMemoryStream(
+            view.SafeMemoryMappedViewHandle,
+            currentPosition,
+            view.Capacity - currentPosition,
+            FileAccess.Read);
+
+        return new ZLibStream(mappedStream, CompressionMode.Decompress);
     }
 
     public Stream OpenStream(long position)
@@ -519,11 +510,14 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
             var input = new ReadOnlySpan<byte>(
                 rawPointer + view.PointerOffset + cp,
-                (int)Math.Clamp(view.Capacity - cp, 0, int.MaxValue));
+                (int)Math.Clamp(view.Capacity - cp - this.OidSize, 0, int.MaxValue));
 
-            (int used, long size, var type) = UnpackHeaderOne(input);
+            if (!TryParseObjectHeader(input, out int consumed, out var type, out long size))
+            {
+                throw new GitObjectDatabaseException("Pack file was truncated!");
+            }
 
-            currentPosition = cp + used;
+            currentPosition = cp + consumed;
 
             return (size, type);
         }
@@ -531,35 +525,6 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         {
             view.SafeMemoryMappedViewHandle.ReleasePointer();
         }
-    }
-
-    private static (int used, long size, GitObjectType type) UnpackHeaderOne(ReadOnlySpan<byte> view)
-    {
-        byte c = view[0];
-        var type = (GitObjectType)((c >> 4) & 0b0111);
-        long size = c & 0b1111;
-        int shift = 4;
-
-        int used = 1;
-
-        while ((c & 0x80) != 0)
-        {
-            if (view.Length <= used)
-            {
-                throw new GitObjectDatabaseException("Buffer too small!");
-            }
-
-            if (shift >= sizeof(long) * 8)
-            {
-                throw new GitObjectDatabaseException("Corrupted Packfile!");
-            }
-
-            c = view[used++];
-            size += (c & 0x7f) << shift;
-            shift += 7;
-        }
-
-        return (used, size, type);
     }
 
     public (long size, GitObjectType type) ResolveHeader(long offset)
@@ -1233,5 +1198,48 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         public uint Version => BitConverter.IsLittleEndian
             ? BinaryPrimitives.ReverseEndianness(this._version)
             : this._version;
+    }
+
+    internal static bool TryParseObjectHeader(ReadOnlySpan<byte> data, out int consumed, out GitObjectType type, out long objectSize)
+    {
+        if (data.IsEmpty)
+        {
+            consumed = 0;
+            type = default;
+            objectSize = 0;
+            return false;
+        }
+
+        byte c = data[0];
+        type = (GitObjectType)((c >> 4) & 0b0111);
+
+        long size = c & 0b1111;
+        int shift = 4;
+
+        int used = 1;
+
+        while ((c & 0x80) != 0)
+        {
+            if (data.Length <= used)
+            {
+                consumed = 0;
+                objectSize = 0;
+                type = default;
+                return false;
+            }
+
+            if (shift >= sizeof(long) * 8)
+            {
+                throw new GitObjectDatabaseException("Corrupted Packfile!");
+            }
+
+            c = data[used++];
+            size |= (long)(c & 0x7f) << shift;
+            shift += 7;
+        }
+
+        consumed = used;
+        objectSize = size;
+        return true;
     }
 }

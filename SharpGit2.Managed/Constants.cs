@@ -83,7 +83,7 @@ internal static class Constants
     public const uint PackIdxSignature = 0xff744f63; // "\377tOc"
     public const int PackVersion = 2;
 
-    public static bool PackVersionOk(int version)
+    public static bool SupportedPackVersion(int version)
     {
         return version == PackVersion;
     }

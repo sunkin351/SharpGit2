@@ -1,7 +1,9 @@
 ﻿using System.Buffers;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
+using System.IO.Hashing;
 using System.Numerics;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -535,10 +537,10 @@ internal static partial class Utilities
     {
         None = 0,
         Utf8,
-        Utf16LE,
-        Utf16BE,
-        Utf32LE,
-        Utf32BE
+        Utf16LittleEndian,
+        Utf16BigEndian,
+        Utf32LittleEndian,
+        Utf32BigEndian
     }
 
     public static ByteOrderMark DetectByteOrderMark(ReadOnlySpan<byte> data, out int byteCount)
@@ -555,7 +557,7 @@ internal static partial class Utilities
                 if (data.Length >= 4 && data[1] == 0 && data[2] == 0xFE && data[3] == 0xFF)
                 {
                     byteCount = 4;
-                    return ByteOrderMark.Utf32BE;
+                    return ByteOrderMark.Utf32BigEndian;
                 }
 
                 break;
@@ -571,7 +573,7 @@ internal static partial class Utilities
                 if (data[1] == 0xFF)
                 {
                     byteCount = 2;
-                    return ByteOrderMark.Utf16BE;
+                    return ByteOrderMark.Utf16BigEndian;
                 }
 
                 break;
@@ -581,12 +583,12 @@ internal static partial class Utilities
                     if (data.Length >= 4 && data[2] == 0 && data[3] == 0)
                     {
                         byteCount = 4;
-                        return ByteOrderMark.Utf32LE;
+                        return ByteOrderMark.Utf32LittleEndian;
                     }
                     else
                     {
                         byteCount = 2;
-                        return ByteOrderMark.Utf16LE;
+                        return ByteOrderMark.Utf16LittleEndian;
                     }
                 }
 
@@ -1174,7 +1176,7 @@ internal static partial class Utilities
         }
         else
         {
-            for (var i = 0; i < data.Length; ++i)
+            for (int i = 0; i < data.Length; ++i)
             {
                 byte c = data[i];
 
@@ -1210,7 +1212,7 @@ internal static partial class Utilities
         // As it stands, this will likely only be a little faster than the original
         // because it's able to skip over CR that isn't followed by LF
         int idx = input.IndexOf("\r\n"u8);
-        var written0 = 0;
+        int written0 = 0;
 
         while (idx >= 0)
         {
@@ -1438,7 +1440,7 @@ internal static partial class Utilities
 
         var resultArray = new TTo[collection.Length];
 
-        for (var i = 0; i < collection.Length; ++i)
+        for (int i = 0; i < collection.Length; ++i)
         {
             resultArray[i] = func(collection[i]);
         }
@@ -1607,5 +1609,50 @@ internal static partial class Utilities
 
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_deflateStream")]
         static extern ref readonly DeflateStream GetDeflate(ZLibStream stream);
+    }
+
+    public static void Reset(this IncrementalHash hash)
+    {
+        Span<byte> tmp = stackalloc byte[hash.HashLengthInBytes];
+
+        _ = hash.GetHashAndReset(tmp);
+    }
+
+    /// <summary>
+    /// Get a CRC32 hash of data from a stream, with a bounded length.
+    /// </summary>
+    /// <param name="stream">The stream to read from</param>
+    /// <param name="amount">The number of bytes to read</param>
+    /// <returns>The computed CRC32 hash</returns>
+    public static uint GetCrc32ForStream(Stream stream, long amount)
+    {
+        byte[] array = ArrayPool<byte>.Shared.Rent(1024);
+        try
+        {
+            // Recent developments in the .NET JIT allow this class to be stack allocated as an optimization,
+            // so no caching in a field is necessary. (Internally, this class is expected to be a single uint field.)
+            var hasher = new Crc32();
+
+            Span<byte> buffer = array;
+
+            while (amount > 0)
+            {
+                int read = stream.Read(amount < buffer.Length ? buffer[..(int)amount] : buffer);
+
+                if (read == 0)
+                    throw new EndOfStreamException();
+
+                hasher.Append(buffer[..read]);
+
+                Debug.Assert(read <= amount);
+                amount -= read;
+            }
+
+            return hasher.GetCurrentHashAsUInt32();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(array);
+        }
     }
 }

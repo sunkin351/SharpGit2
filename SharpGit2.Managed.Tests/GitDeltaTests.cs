@@ -9,42 +9,49 @@ public class GitDeltaTests
     {
         ReadOnlySpan<byte> data = [0xff, 0xff, 0xff, 0x7f];
 
-        uint value = checked((uint)GitDelta.HeaderSize(ref data));
+        uint value = checked((uint)GitDelta.HeaderSize(data, out int consumed));
         
         Assert.Equal(0x0fffffffu, value);
-        Assert.Equal(0, data.Length);
+        Assert.Equal(data.Length, consumed);
 
         Assert.Throws<InvalidDataException>(() =>
         {
             ReadOnlySpan<byte> data2 = [0xff, 0xff, 0xff, 0xff];
 
-            return GitDelta.HeaderSize(ref data2);
+            return GitDelta.HeaderSize(data2, out _);
         });
 
         data = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
         
-        Assert.Equal(ulong.MaxValue, GitDelta.HeaderSize(ref data));
-        Assert.Equal(0, data.Length);
+        Assert.Equal(ulong.MaxValue, GitDelta.HeaderSize(data, out consumed));
+        Assert.Equal(data.Length, consumed);
         
         Assert.Throws<InvalidDataException>(() =>
         {
             ReadOnlySpan<byte> data2 = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02];
 
-            return GitDelta.HeaderSize(ref data2);
+            return GitDelta.HeaderSize(data2, out _);
         });
     }
 
     [Fact]
     public void ReadAtOffset()
     {
+        byte[] delta = [0x10, 0x10, 0xff, 0xff, 0xff, 0xff, 0xff, 0x10, 0x00, 0x00];
         Assert.Throws<InvalidDataException>(() =>
         {
             Span<byte> @base = stackalloc byte[16];
-            Span<byte> delta = [0x10, 0x10, 0xff, 0xff, 0xff, 0xff, 0xff, 0x10, 0x00, 0x00];
 
             using var destination = new ArrayPoolBufferWriter<byte>();
 
             GitDelta.Apply(@base, delta, destination);
+        });
+
+        Assert.Throws<InvalidDataException>(() =>
+        {
+            using var merger = new GitDelta.Merger();
+
+            merger.AddDelta(delta);
         });
     }
 

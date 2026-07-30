@@ -523,7 +523,7 @@ internal static partial class FileSystemHelpers
     [ThreadStatic]
     private static FileStreamOptions? _makeTemporary_Options;
 
-    public static void MakeTemporary(ref string filename, UnixFileMode mode)
+    public static FileStream MakeAndOpenTemporary(ref string filename, UnixFileMode mode, FileOptions fileOptions = FileOptions.None)
     {
         var options = _makeTemporary_Options ??= new FileStreamOptions()
         {
@@ -531,6 +531,8 @@ internal static partial class FileSystemHelpers
             Access = FileAccess.ReadWrite,
             Share = FileShare.None
         };
+
+        options.Options = fileOptions;
 
         if (!OperatingSystem.IsWindows())
         {
@@ -556,9 +558,56 @@ internal static partial class FileSystemHelpers
                 string tpath = builder.ToString();
 
                 var stream = new FileStream(tpath, options);
-                stream.Dispose();
 
                 filename = tpath;
+                return stream;
+            }
+            catch (IOException e) when (e.FileAlreadyExists)
+            {
+            }
+        }
+
+        throw new Git2Exception($"Failed to create temporary file! Filename: '{builder}'");
+    }
+
+    public static void MakeTemporary(ref string filename, UnixFileMode mode)
+    {
+        var options = _makeTemporary_Options ??= new FileStreamOptions()
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.ReadWrite,
+            Share = FileShare.None
+        };
+
+        options.Options = FileOptions.None;
+
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = mode;
+        }
+
+        Span<char> rand = stackalloc char[16];
+        string name = filename;
+
+        var builder = new StringBuilder(name, name.Length + 6 + 16).Append("_git2_");
+        int length = builder.Length;
+
+        int tries = 32;
+        while (tries-- > 0)
+        {
+            Random.Shared.GetHexString(rand, true);
+
+            builder.Length = length;
+            builder.Append(rand);
+
+            try
+            {
+                string fullPath = builder.ToString();
+
+                var stream = new FileStream(fullPath, options);
+                stream.Dispose();
+
+                filename = fullPath;
                 return;
             }
             catch (IOException e) when (e.FileAlreadyExists)

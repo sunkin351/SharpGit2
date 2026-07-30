@@ -543,9 +543,9 @@ internal static class GitPath
         {
             bool allow = false;
 
-            if (repo is not null && !repo.TryConfigMapLookup(GitConfigMapItem.LongPaths, out allow))
+            if (repo is not null)
             {
-                allow = false;
+                allow = repo.ConfigMapLookup(GitConfigMapItem.LongPaths) != 0;
             }
 
             if (allow)

@@ -5,6 +5,8 @@ using System.Runtime.CompilerServices;
 
 using JetBrains.Annotations;
 
+using Microsoft.IO;
+
 using SharpGit2.Managed.Attributes;
 using SharpGit2.Managed.Config;
 using SharpGit2.Managed.Index;
@@ -146,6 +148,8 @@ public struct GitRepositoryInitOptions
 [PublicAPI]
 public sealed partial class GitRepository : IDisposable
 {
+    internal static readonly RecyclableMemoryStreamManager StreamManager = new();
+
     public static GitRepository Open(string repoPath)
     {
         return Open(repoPath, GitRepositoryOpenFlags.NoSearch, null);
