@@ -79,6 +79,8 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
 
     internal GitObject(in GitObjectID oid, GitRepository repository)
     {
+        Debug.Assert(oid.IdType == repository.ObjectIdType);
+
         this.Oid = oid;
         this.Repository = repository;
     }
@@ -162,11 +164,12 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
 
         Debug.Assert(unchecked((uint)length <= (uint)GitObjectID.MaxHexSize));
 
-        if (length < GitObjectID.MaxHexSize)
+        int maxHexSize = this.Oid.IdType.HexSize;
+        if (length < maxHexSize)
         {
             var database = repository.ObjectDatabase;
 
-            for (; length < GitObjectID.MaxHexSize; ++length)
+            for (; length < maxHexSize; ++length)
             {
 #if DEBUG
                 var result = database.ExistsPrefix(in this.Oid, unchecked((ushort)length), out var foundId);
@@ -217,7 +220,7 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
             and not GitObjectType.Blob
             and not GitObjectType.Tag)
         {
-            throw new ArgumentOutOfRangeException(nameof(objectType));
+            throw new ArgumentOutOfRangeException(nameof(objectType), objectType, "Invalid object type");
         }
 
         ArgumentNullException.ThrowIfNull(repository);

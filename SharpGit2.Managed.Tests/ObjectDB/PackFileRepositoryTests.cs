@@ -1,3 +1,5 @@
+using CommunityToolkit.HighPerformance.Buffers;
+
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.ObjectDB.Backends.Pack;
 
@@ -9,17 +11,20 @@ public class PackFileRepositoryTests : SharpGit2BasicTests
     public void GeneralTestCase()
     {
         using var pack = GitPackFile.GetPack(
-            Fixture("testrepo.git/objects/pack/pack-d85f5d483273108c9d8dd0e4728ccf0b2982423a.idx"),
+            Fixture("testrepo.git/objects/pack/pack-a81e489679b7d3418f9ab594bda8ceb37dd4c695.idx"),
             GitObjectIDType.SHA1);
 
         pack.Open();
 
-        var id = GitObjectID.Parse(PackBackendRepositoryTests.PackedObjects[0]);
+        using var destination = new ArrayPoolBufferWriter<byte>();
 
-        Assert.Equal(GitOdbPrefixResult.Found, pack.FindEntry(in id, 40, out var entry));
+        foreach (var id in pack)
+        {
+            Assert.Equal(GitOdbPrefixResult.Found, pack.FindEntry(in id, 40, out var entry));
 
-        long currentPosition = entry.Offset;
+            _ = pack.Unpack(entry.Offset, destination);
 
-        _ = pack.Unpack(ref currentPosition);
+            destination.FastClear();
+        }
     }
 }

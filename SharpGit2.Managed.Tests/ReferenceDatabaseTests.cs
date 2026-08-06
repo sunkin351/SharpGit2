@@ -15,7 +15,7 @@ public class ReferenceDatabaseTests
     [Fact]
     public void ReferenceLogSerializationTest()
     {
-        GitObjectID oldId = default, newId = default;
+        GitObjectID oldId = default(GitObjectID) with { IdType = GitObjectIDType.SHA1 }, newId = oldId;
         GitSignature signature = new GitSignature("John Doe", "johndoe@unknown.com", DateTimeOffset.Now);
         
         Random.Shared.NextBytes(oldId.Id);

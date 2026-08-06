@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Collections;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -81,18 +82,18 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     {
         get
         {
-            var baseCapabilities = GitOdbBackendSupportedOperations.Freshen
-               | GitOdbBackendSupportedOperations.Exists
-               | GitOdbBackendSupportedOperations.ExistsPrefix
-               | GitOdbBackendSupportedOperations.ReadPrefix
-               //| GitOdbBackendSupportedOperations.ReadStream
-               //| GitOdbBackendSupportedOperations.Write
-               //| GitOdbBackendSupportedOperations.WriteStream
-               ;
+            const GitOdbBackendSupportedOperations baseCapabilities
+                = GitOdbBackendSupportedOperations.Freshen
+                  | GitOdbBackendSupportedOperations.Exists
+                  | GitOdbBackendSupportedOperations.ExistsPrefix
+                  | GitOdbBackendSupportedOperations.ReadPrefix
+                  | GitOdbBackendSupportedOperations.ReadStream;
 
             return this.packFolder == null
                 ? baseCapabilities
-                : baseCapabilities | GitOdbBackendSupportedOperations.Refresh | GitOdbBackendSupportedOperations.WriteMultiPackIndex;
+                : baseCapabilities | GitOdbBackendSupportedOperations.Refresh
+                                   | GitOdbBackendSupportedOperations.WritePack
+                                   | GitOdbBackendSupportedOperations.WriteMultiPackIndex;
         }
     }
 
@@ -250,7 +251,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         return result;
     }
 
-    public bool TryReadStream(in GitObjectID id, out GitObjectType type, out Stream stream)
+    public bool TryReadStream(in GitObjectID id, out GitObjectType type, [NotNullWhen(true)] out Stream? stream)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
@@ -259,16 +260,12 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
     public void Write(in GitObjectID id, ReadOnlySpan<byte> objectData, GitObjectType type)
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
-
-        throw new NotImplementedException();
+        throw new NotSupportedException();
     }
 
     public GitOdbStream WriteStream(long sizeHint, GitObjectType type)
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
-
-        throw new NotImplementedException();
+        throw new NotSupportedException();
     }
 
     public bool Exists(in GitObjectID id)

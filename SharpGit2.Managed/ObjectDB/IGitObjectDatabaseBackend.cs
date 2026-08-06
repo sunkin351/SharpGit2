@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 
 using JetBrains.Annotations;
 
@@ -112,7 +113,7 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
         out long size,
         out GitObjectType type);
 
-    bool TryReadStream(in GitObjectID id, out GitObjectType type, out Stream stream);
+    bool TryReadStream(in GitObjectID id, out GitObjectType type, [NotNullWhen(true)] out Stream? stream);
 
     /// <summary>
     /// Writes an object into the backend. The caller has already calculated its id, which is passed in.

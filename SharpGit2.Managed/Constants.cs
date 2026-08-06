@@ -28,6 +28,7 @@ internal static class Constants
 
     public const string ObjectsDir = "objects/";
     public const UnixFileMode ObjectsDirMode = FileModeAllPermissions;
+    public const UnixFileMode ObjectsFileMode = (UnixFileMode)(4 * 64 + 4 * 8 + 4); // 0444
 
     public const string RefsDir = "refs/";
     public const string RefsHeadsDir = RefsDir + "heads/";

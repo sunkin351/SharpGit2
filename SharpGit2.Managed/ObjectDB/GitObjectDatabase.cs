@@ -60,11 +60,12 @@ public sealed class GitObjectDatabase : IDisposable
 
     internal readonly GitObjectIDType Options_OID_Type;
 
-    private readonly List<BackendInternal> _backends = [];
+    private readonly List<BackendInternal> backends = [];
 
-    private readonly GitCache _ownCache = new();
-    private GitCommitGraph? _cgraph;
-    private bool _doFsync;
+    private readonly GitCache ownCache = new();
+    private GitCommitGraph? commitGraph;
+    private bool doFsync;
+    private bool disposed;
 
     public GitObjectDatabase(GitObjectIDType type = GitObjectIDType.Default)
     {
@@ -80,7 +81,20 @@ public sealed class GitObjectDatabase : IDisposable
 
     public void Dispose()
     {
-        throw new NotImplementedException();
+        if (Interlocked.Exchange(ref this.disposed, true))
+            return;
+
+        lock (this.Lock)
+        {
+            foreach (ref var backend in CollectionsMarshal.AsSpan(this.backends))
+            {
+                backend.Backend.Dispose();
+            }
+
+            this.backends.Clear();
+        }
+
+        this.commitGraph = null;
     }
 
     public void AddDiskAlternate(string alt)
@@ -123,11 +137,11 @@ public sealed class GitObjectDatabase : IDisposable
 
             lock (this.Lock)
             {
-                int count = this._backends.Count;
+                int count = this.backends.Count;
 
                 for (int i = 0; i < count; ++i)
                 {
-                    if (this._backends[i].DiskINode == inode)
+                    if (this.backends[i].DiskINode == inode)
                     {
                         return; // backend has already been added
                     }
@@ -136,7 +150,7 @@ public sealed class GitObjectDatabase : IDisposable
         }
 
         GitObjectDatabaseLooseBackendFlags looseFlags = default;
-        if (this._doFsync)
+        if (this.doFsync)
         {
             looseFlags |= GitObjectDatabaseLooseBackendFlags.FSync;
         }
@@ -153,7 +167,7 @@ public sealed class GitObjectDatabase : IDisposable
 
         lock (this.Lock)
         {
-            this._cgraph ??= new GitCommitGraph(objectsDir, false, this.Options_OID_Type);
+            this.commitGraph ??= new GitCommitGraph(objectsDir, false, this.Options_OID_Type);
         }
 
         this.LoadAlternates(objectsDir, alternateDepth);
@@ -182,11 +196,32 @@ public sealed class GitObjectDatabase : IDisposable
 
         lock (this.Lock)
         {
-            this._backends.Add(bi);
-            this._backends.Sort();
+            this.backends.Add(bi);
+            this.backends.Sort();
 
             backend.Database = this;
         }
+    }
+
+    public bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type)
+    {
+        if (id.IsZero)
+        {
+            type = default;
+            return false;
+        }
+
+        if (!this.TryReadOne(in id, destination, out type, false))
+        {
+            this.Refresh();
+
+            if (!this.TryReadOne(in id, destination, out type, true))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public GitOdbObject? Read(in GitObjectID id)
@@ -196,18 +231,20 @@ public sealed class GitObjectDatabase : IDisposable
             return null;
         }
 
-        var obj = this.ReadOne(in id, false);
-        if (obj is null)
+        if (!this.TryReadOne(in id, false, out var obj))
         {
             this.Refresh();
 
-            obj = this.ReadOne(in id, true);
+            if (!this.TryReadOne(in id, true, out obj))
+            {
+                return null;
+            }
         }
 
         return obj;
     }
 
-    private GitOdbObject? ReadOne(in GitObjectID id, bool onlyRefreshed)
+    private bool TryReadOne(in GitObjectID id, bool onlyRefreshed, out GitOdbObject? obj)
     {
         GitRawObject rawObject = default;
 
@@ -219,9 +256,9 @@ public sealed class GitObjectDatabase : IDisposable
         {
             lock (this.Lock)
             {
-                for (int i = 0; i < _backends.Count; ++i)
+                for (int i = 0; i < this.backends.Count; ++i)
                 {
-                    var backend = this._backends[i].Backend;
+                    var backend = this.backends[i].Backend;
 
                     if (backend.TryRead(in id, buffer, out var objectType))
                     {
@@ -234,7 +271,8 @@ public sealed class GitObjectDatabase : IDisposable
 
             if (!found)
             {
-                return null;
+                obj = null;
+                return false;
             }
         }
 
@@ -250,7 +288,82 @@ public sealed class GitObjectDatabase : IDisposable
 
         rawObject.Data = [..buffer.WrittenSpan];
 
-        return new GitOdbObject(in id, in rawObject);
+        obj = new GitOdbObject(in id, in rawObject);
+        return true;
+    }
+
+    private bool TryReadOne(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type, bool onlyRefreshed)
+    {
+        type = default;
+
+        GitRawObject rawObject = default;
+
+        bool found = !onlyRefreshed && ReadHardcoded(ref rawObject, in id);
+
+        if (!found)
+        {
+            if (StrictHashVerification)
+            {
+                using var buffer = new ArrayPoolBufferWriter<byte>();
+
+                lock (this.Lock)
+                {
+                    for (int i = 0; i < this.backends.Count; ++i)
+                    {
+                        var backend = this.backends[i].Backend;
+
+                        if (backend.TryRead(in id, buffer, out type))
+                        {
+                            found = true;
+                            break;
+                        }
+
+                        if (buffer.WrittenCount > 0)
+                        {
+                            throw new InvalidOperationException(
+                                "A Object Database Backend wrote to the buffer writer before returning that it did not find the object.");
+                        }
+                    }
+                }
+
+                if (!found)
+                {
+                    type = default;
+                    return false;
+                }
+
+                var hashedId = Hash(buffer.WrittenSpan, type, this.Options_OID_Type);
+
+                if (!GitObjectID.Equals(in id, in hashedId))
+                {
+                    throw ExceptionForIdMismatch(in id, in hashedId);
+                }
+            }
+            else
+            {
+                lock (this.Lock)
+                {
+                    for (int i = 0; i < this.backends.Count; ++i)
+                    {
+                        var backend = this.backends[i].Backend;
+
+                        if (backend.TryRead(in id, destination, out type))
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!found)
+                {
+                    type = default;
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     public GitOdbPrefixResult ReadPrefix(in GitObjectID id, ushort prefixLength, out GitOdbObject? odbObject)
@@ -296,7 +409,7 @@ public sealed class GitObjectDatabase : IDisposable
             GitObjectType foundType = default;
             ImmutableArray<byte> foundData = default;
 
-            foreach (ref readonly var backendInternal in CollectionsMarshal.AsSpan(this._backends))
+            foreach (ref readonly var backendInternal in CollectionsMarshal.AsSpan(this.backends))
             {
                 var supportedOperations = backendInternal.SupportedOperations;
                 if (onlyRefreshed && (supportedOperations & GitOdbBackendSupportedOperations.Refresh) == 0)
@@ -466,7 +579,7 @@ public sealed class GitObjectDatabase : IDisposable
 
         lock (this.Lock)
         {
-            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this._backends))
+            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this.backends))
             {
                 var supportedOperations = backend.SupportedOperations;
 
@@ -559,7 +672,7 @@ public sealed class GitObjectDatabase : IDisposable
     {
         lock (this.Lock)
         {
-            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this._backends))
+            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this.backends))
             {
                 if ((backend.SupportedOperations & GitOdbBackendSupportedOperations.Refresh) != 0)
                 {
@@ -567,7 +680,7 @@ public sealed class GitObjectDatabase : IDisposable
                 }
             }
 
-            this._cgraph?.Refresh();
+            this.commitGraph?.Refresh();
         }
     }
 
@@ -576,7 +689,7 @@ public sealed class GitObjectDatabase : IDisposable
         IGitObjectDatabaseBackend[] backends;
         lock (this.Lock)
         {
-            backends = this._backends.Select(x => x.Backend).ToArray();
+            backends = this.backends.Select(x => x.Backend).ToArray();
         }
 
         // The original implementation didn't bother ensuring uniqueness
@@ -600,7 +713,7 @@ public sealed class GitObjectDatabase : IDisposable
 
         lock (this.Lock)
         {
-            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this._backends))
+            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this.backends))
             {
                 if ((backend.SupportedOperations & GitOdbBackendSupportedOperations.Write) == 0)
                 {
@@ -644,7 +757,7 @@ public sealed class GitObjectDatabase : IDisposable
         GitOdbStream? stream = null;
         lock (this.Lock)
         {
-            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this._backends))
+            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this.backends))
             {
                 // We don't write to alternates
                 if (backend.IsAlternate)
@@ -697,7 +810,7 @@ public sealed class GitObjectDatabase : IDisposable
     {
         lock (this.Lock)
         {
-            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this._backends))
+            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this.backends))
             {
                 if ((backend.SupportedOperations & GitOdbBackendSupportedOperations.ReadStream) != 0)
                 {
@@ -718,7 +831,7 @@ public sealed class GitObjectDatabase : IDisposable
 
         lock (this.Lock)
         {
-            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this._backends))
+            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this.backends))
             {
                 if (backend.IsAlternate)
                 {
@@ -749,7 +862,7 @@ public sealed class GitObjectDatabase : IDisposable
 
         lock (this.Lock)
         {
-            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this._backends))
+            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this.backends))
             {
                 if (backend.IsAlternate)
                 {
@@ -775,7 +888,7 @@ public sealed class GitObjectDatabase : IDisposable
         throw ExceptionForUnsupportedOperation(exceptions, nameof(this.WriteMultiPackIndex));
     }
 
-    public int BackendCount => this._backends.Count;
+    public int BackendCount => this.backends.Count;
 
     public IGitObjectDatabaseBackend this[int index]
     {
@@ -783,7 +896,7 @@ public sealed class GitObjectDatabase : IDisposable
         {
             lock (this.Lock)
             {
-                return this._backends[index].Backend;
+                return this.backends[index].Backend;
             }
         }
     }
@@ -792,7 +905,7 @@ public sealed class GitObjectDatabase : IDisposable
     {
         lock (this.Lock)
         {
-            this._cgraph = graph;
+            this.commitGraph = graph;
         }
     }
 
@@ -800,7 +913,7 @@ public sealed class GitObjectDatabase : IDisposable
     {
         lock (this.Lock)
         {
-            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this._backends))
+            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this.backends))
             {
                 var supportedOperations = backend.SupportedOperations;
 
@@ -824,7 +937,7 @@ public sealed class GitObjectDatabase : IDisposable
     {
         lock (this.Lock)
         {
-            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this._backends))
+            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this.backends))
             {
                 var supportedOperations = backend.SupportedOperations;
                 if (onlyRefreshed && (supportedOperations & GitOdbBackendSupportedOperations.Refresh) == 0)
@@ -862,7 +975,7 @@ public sealed class GitObjectDatabase : IDisposable
 
         lock (this.Lock)
         {
-            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this._backends))
+            foreach (ref readonly var backend in CollectionsMarshal.AsSpan(this.backends))
             {
                 var supportedOperations = backend.SupportedOperations;
                 if (onlyRefreshed && (supportedOperations & GitOdbBackendSupportedOperations.Refresh) == 0)
@@ -893,7 +1006,7 @@ public sealed class GitObjectDatabase : IDisposable
             GitObjectType.Tree => "tree"u8,
             GitObjectType.Blob => "blob"u8,
             GitObjectType.Tag => "tag"u8,
-            _ => throw new GitObjectDatabaseException("Invalid object type!")
+            _ => throw new GitObjectDatabaseException($"Invalid object type! ({type})")
         };
 
         if (typeString.TryCopyTo(header) && (uint)typeString.Length < (uint)header.Length)
@@ -930,7 +1043,7 @@ public sealed class GitObjectDatabase : IDisposable
     {
         lock (this.Lock)
         {
-            return this._cgraph?.GetFile();
+            return this.commitGraph?.GetFile();
         }
     }
 

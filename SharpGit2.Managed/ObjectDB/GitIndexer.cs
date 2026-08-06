@@ -182,9 +182,7 @@ public sealed class GitIndexer : IDisposable
         var flags = this.oidType switch
         {
             GitObjectIDType.SHA1 => GitFileBuffer.Flags.HashSHA1,
-#if GIT_EXPERIMENTAL_SHA256
             GitObjectIDType.SHA256 => GitFileBuffer.Flags.HashSHA256,
-#endif
             _ => throw new UnreachableException()
         };
 

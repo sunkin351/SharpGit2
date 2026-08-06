@@ -278,7 +278,7 @@ internal static class GitDelta
         private List<Instruction>? instructionBuffer;
         private byte[]? insertData;
 
-        private bool Initialized = false;
+        private bool Initialized;
 
         public int LastDeltaByteSize { get; private set; }
 
@@ -330,20 +330,22 @@ internal static class GitDelta
                     offsetArray = ArrayPool<long>.Shared.Rent(originalInstructions.Count);
                     Span<long> offsets = offsetArray.AsSpan(0, originalInstructions.Count);
 
-                    long offset = 0;
+                    long outputLength = 0;
                     for (int i = 0; i < originalInstructions.Count; ++i)
                     {
-                        offsets[i] = offset;
+                        offsets[i] = outputLength;
 
-                        offset += originalInstructions[i].Length;
+                        outputLength += originalInstructions[i].Length;
                     }
 
-                    Debug.Assert(offset == this.ExpectedOutputSize);
+                    Debug.Assert(outputLength == this.ExpectedOutputSize);
 
                     var instructionList = this.instructionBuffer ?? new List<Instruction>(32);
                     long actualOutputSize = 0;
 
-                    while (TryReadInstruction(ref buffer, ref insertDataBuilder, offset, out var instruction))
+                    insertDataBuilder = new InsertDataBuilder(this.insertData.Length);
+
+                    while (TryReadInstruction(ref buffer, ref insertDataBuilder, outputLength, out var instruction))
                     {
                         actualOutputSize += instruction.Length;
 
@@ -367,6 +369,8 @@ internal static class GitDelta
                         }
 
                         int startAt = checked((int)(instructionOffset - offsets[index]));
+                        Debug.Assert(startAt >= 0);
+
                         var currentInstruction = originalInstructions[index];
 
                         if (startAt + instruction.Length > currentInstruction.Length)
@@ -748,8 +752,6 @@ internal static class GitDelta
                     this.ApplyToSeekableStream(tmpInputStream, output);
                 }
             }
-
-            return;
         }
 
         public void Apply(Stream inputStream, Stream outputStream)
@@ -833,10 +835,9 @@ internal static class GitDelta
         {
             Debug.Assert(inputStream.CanRead);
             long inputOffset = 0, outputWritten = 0;
-            long dataToSkip;
             int read;
 
-            Span<byte> stackBuffer = stackalloc byte[256];
+            Span<byte> stackBuffer = stackalloc byte[512];
 
             foreach (ref readonly var instruction in CollectionsMarshal.AsSpan(this.currentInstructions))
             {
@@ -849,8 +850,8 @@ internal static class GitDelta
 
                         if (offset > inputOffset)
                         {
-                            dataToSkip = offset - inputOffset;
-                            while (dataToSkip > 0 && (read = inputStream.Read(stackBuffer[..(int)Math.Min(stackBuffer.Length, dataToSkip)])) > 0)
+                            long dataToSkip = offset - inputOffset;
+                            while (dataToSkip > 0 && (read = inputStream.Read(stackBuffer.Length > dataToSkip ? stackBuffer[..(int)dataToSkip] : stackBuffer)) > 0)
                             {
                                 Debug.Assert(read <= dataToSkip);
 
@@ -872,7 +873,9 @@ internal static class GitDelta
                             read = inputStream.Read(buffer[..int.Min(buffer.Length, length)]);
 
                             if (read <= 0)
-                                break;
+                            {
+                                ThrowDeltaInputSizeMismatch();
+                            }
 
                             Debug.Assert(read <= length);
 
@@ -881,11 +884,6 @@ internal static class GitDelta
                             length -= read;
                             inputOffset += read;
                             outputWritten += read;
-                        }
-
-                        if (length > 0)
-                        {
-                            ThrowDeltaInputSizeMismatch();
                         }
 
                         break;
@@ -902,6 +900,22 @@ internal static class GitDelta
             }
 
             Debug.Assert(outputWritten == this.ExpectedOutputSize);
+
+            long skip = this.ExpectedInputSize - inputOffset;
+            while ((read = inputStream.Read(stackBuffer)) > 0)
+            {
+                skip -= read;
+
+                if (skip < 0)
+                {
+                    ThrowDeltaInputSizeMismatch();
+                }
+            }
+
+            if (skip != 0)
+            {
+                ThrowDeltaInputSizeMismatch();
+            }
         }
 
         private void ApplyToUnseekableStream(Stream inputStream, Stream outputStream)
@@ -1006,8 +1020,6 @@ internal static class GitDelta
             {
                 ArrayPool<byte>.Shared.Return(bufferArray);
             }
-
-            return;
         }
 
         private void ApplyToSeekableStream(Stream inputStream, Stream outputStream)

@@ -99,15 +99,6 @@ internal static partial class FileSystemHelpers
         {
             CreateDirectoryInternal<UnixFileSystem>(path, mode, options);
         }
-
-        // if (OperatingSystem.IsWindows())
-        // {
-        //     Directory.CreateDirectory(path); // Ignore file mode on windows, instead of throwing an exception
-        // }
-        // else
-        // {
-        //     Directory.CreateDirectory(path, mode);
-        // }
     }
 
     public static void CreateDirectoryRelative(
@@ -116,6 +107,11 @@ internal static partial class FileSystemHelpers
         UnixFileMode mode,
         DirectoryCreateOptions options = DirectoryCreateOptions.Default)
     {
+        if (!Path.Exists(basePath))
+        {
+            throw new DirectoryNotFoundException("Base path does not exist!");
+        }
+
         string path = Path.GetFullPath(relative, basePath);
 
         if (OperatingSystem.IsWindows())
@@ -447,21 +443,17 @@ internal static partial class FileSystemHelpers
 
         for (int tries = 32; tries > 0; --tries)
         {
-            var rand = unchecked((ulong)Random.Shared.NextInt64());
+            ulong rand = unchecked((ulong)Random.Shared.NextInt64());
 
-            var pathtmp = $"{filename}_git2_{rand:X}";
+            string pathtmp = $"{filename}_git2_{rand:X}";
             path = pathtmp;
 
             try
             {
                 return new FileStream(pathtmp, streamOptions);
             }
-            catch (IOException e)
+            catch (IOException e) when (e.FileAlreadyExists)
             {
-                if (e is DirectoryNotFoundException)
-                {
-                    throw;
-                }
             }
         }
 

@@ -1,5 +1,7 @@
-﻿using System.Diagnostics;
+﻿using System.Buffers;
+using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace SharpGit2.Managed;
@@ -230,6 +232,55 @@ public readonly partial struct GitSignature : ISpanFormattable, IEquatable<GitSi
         return false;
     }
 
+    public readonly bool TryFormat(
+        Span<byte> utf8Destination,
+        out int charsWritten,
+        ReadOnlySpan<char> format = default,
+        IFormatProvider? provider = null)
+    {
+        if (!Encoding.UTF8.TryGetBytes(this.Name, utf8Destination, out int totalWritten))
+        {
+            goto error_buffer_too_small;
+        }
+
+        if (totalWritten + 2 >= utf8Destination.Length)
+        {
+            goto error_buffer_too_small;
+        }
+
+        utf8Destination[totalWritten++] = (byte)' ';
+        utf8Destination[totalWritten++] = (byte)'<';
+
+        if (!Encoding.UTF8.TryGetBytes(this.Email, utf8Destination.Slice(totalWritten), out int written))
+        {
+            goto error_buffer_too_small;
+        }
+
+        totalWritten += written;
+
+        if (totalWritten + 1 > utf8Destination.Length)
+        {
+            goto error_buffer_too_small;
+        }
+
+        utf8Destination[totalWritten++] = (byte)'>';
+
+        bool includeTimeCode = format is "tc";
+
+        if (includeTimeCode)
+        {
+
+        }
+
+
+        charsWritten = totalWritten;
+        return true;
+
+    error_buffer_too_small:
+        charsWritten = 0;
+        return false;
+    }
+
     public string ToString(bool includeTimecode)
     {
         if (!this.IsValid)
@@ -282,5 +333,51 @@ public readonly partial struct GitSignature : ISpanFormattable, IEquatable<GitSi
     public override int GetHashCode()
     {
         return HashCode.Combine(this.Name, this.Email, this.When);
+    }
+
+    internal readonly void WriteToBuffer(ReadOnlySpan<byte> header, IBufferWriter<byte> destination)
+    {
+        destination.Write(header);
+
+        Encoding.UTF8.GetBytes(this.Name, destination);
+        " <"u8.CopyTo(destination.GetSpan(2));
+        destination.Advance(2);
+
+        Encoding.UTF8.GetBytes(this.Email, destination);
+        "> "u8.CopyTo(destination.GetSpan(2));
+        destination.Advance(2);
+
+        int offset = this.When.TotalOffsetMinutes;
+        bool negative = false;
+
+        if (offset < 0)
+        {
+            negative = true;
+            offset = -offset;
+        }
+
+        (int hours, int minutes) = Math.DivRem(offset, 60);
+
+        Debug.Assert((uint)hours < 100 && (uint)minutes < 100);
+
+        var span = destination.GetSpan(32);
+        bool success = this.When.ToUnixTimeSeconds().TryFormat(span, out int written);
+        Debug.Assert(success);
+
+        span[written++] = (byte)' ';
+        destination.Advance(written + 1);
+
+        span = destination.GetSpan(6);
+
+        span[0] = negative ? (byte)'-' : (byte)'+';
+        success = hours.TryFormat(span[1..], out written, "00");
+        Debug.Assert(success && written == 2);
+
+        success = minutes.TryFormat(span[3..], out written, "00");
+        Debug.Assert(success && written == 2);
+
+        span[5] = (byte)'\n';
+
+        destination.Advance(6);
     }
 }

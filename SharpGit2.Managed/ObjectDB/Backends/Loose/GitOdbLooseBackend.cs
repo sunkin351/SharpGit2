@@ -5,7 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using System.IO.Enumeration;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 
 using SharpGit2.Managed.Internal;
 
@@ -16,10 +16,24 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     private GitObjectDatabaseLooseBackendOptions options;
     private readonly ushort oidHexSize;
     private readonly string objectsDirectory;
+    private bool disposed;
 
     public GitOdbLooseBackend(string objectsDir, in GitObjectDatabaseLooseBackendOptions options)
     {
         this.options = options;
+
+        if (this.options.CompressionLevel < 0)
+            this.options.CompressionLevel = 1;
+
+        if (this.options.DirectoryMode == 0)
+            this.options.DirectoryMode = Constants.ObjectsDirMode;
+
+        if (this.options.FileMode == 0)
+            this.options.FileMode = Constants.ObjectsFileMode;
+
+        if (this.options.ObjectIdType == 0)
+            this.options.ObjectIdType = GitObjectIDType.Default;
+
         this.objectsDirectory = objectsDir;
 
         this.oidHexSize = (ushort)options.ObjectIdType.HexSize;
@@ -28,7 +42,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     
     public void Dispose()
     {
-        throw new NotImplementedException();
+        this.disposed = true;
     }
 
     private static readonly SearchValues<char> _hexDigits = SearchValues.Create("0123456789abcdefABCDEF");
@@ -46,6 +60,8 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
 
     public IEnumerator<GitObjectID> GetEnumerator()
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         var transformCallback = this.transform ??= (ref entry) =>
         {
             Span<char> nameBuffer = stackalloc char[GitObjectID.MaxHexSize];
@@ -98,13 +114,15 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
                  | GitOdbBackendSupportedOperations.Exists
                  | GitOdbBackendSupportedOperations.ExistsPrefix
                  | GitOdbBackendSupportedOperations.ReadPrefix
-                 //| GitOdbBackendSupportedOperations.ReadStream
+                 | GitOdbBackendSupportedOperations.ReadStream
                  | GitOdbBackendSupportedOperations.ReadHeader;
         }
     }
 
     public bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         string? location = this.FindObject(in id);
 
         if (location == null)
@@ -113,12 +131,22 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
             return false;
         }
 
-        type = ReadLooseFromFile(location, destination);
-        return true;
+        try
+        {
+            type = ReadLooseFromFile(location, destination);
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            type = default;
+            return false;
+        }
     }
 
     public GitOdbPrefixResult TryReadPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId, IBufferWriter<byte> destination, out GitObjectType type)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         var result = this.FindObjectWithPrefix(in prefixId, prefixLength, out foundId, out string? location);
 
         if (result != GitOdbPrefixResult.Found)
@@ -129,12 +157,23 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
 
         Debug.Assert(location != null);
 
-        type = ReadLooseFromFile(location, destination);
-        return GitOdbPrefixResult.Found;
+        try
+        {
+            type = ReadLooseFromFile(location, destination);
+            return GitOdbPrefixResult.Found;
+        }
+        catch (FileNotFoundException)
+        {
+            foundId = default;
+            type = default;
+            return GitOdbPrefixResult.NotFound;
+        }
     }
 
     public bool TryReadHeader(in GitObjectID id, out long size, out GitObjectType type)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         string? location = this.FindObject(in id);
 
         if (location == null)
@@ -144,12 +183,23 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
             return false;
         }
 
-        (type, size) = ReadHeader(location);
-        return true;
+        try
+        {
+            (type, size) = ReadHeader(location);
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            size = 0;
+            type = default;
+            return false;
+        }
     }
 
     public GitOdbPrefixResult TryReadHeaderPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId, out long size, out GitObjectType type)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         var result = this.FindObjectWithPrefix(in prefixId, prefixLength, out foundId, out string? location);
 
         if (result != GitOdbPrefixResult.Found)
@@ -160,33 +210,91 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         }
 
         Debug.Assert(location != null);
-
-        (type, size) = ReadHeader(location);
-        return GitOdbPrefixResult.Found;
+        try
+        {
+            (type, size) = ReadHeader(location);
+            return GitOdbPrefixResult.Found;
+        }
+        catch (FileNotFoundException)
+        {
+            foundId = default;
+            size = 0;
+            type = default;
+            return GitOdbPrefixResult.NotFound;
+        }
     }
 
-    public bool TryReadStream(in GitObjectID id, out GitObjectType type, out Stream stream)
+    public bool TryReadStream(in GitObjectID id, out GitObjectType type, [NotNullWhen(true)] out Stream? stream)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        string? location = this.FindObject(in id);
+
+        if (location == null)
+        {
+            type = default;
+            stream = null;
+            return false;
+        }
+
+        try
+        {
+            var baseStream = ReadLooseStreamFromFile(location, out type, out long expectedSize);
+
+            stream = new SizeEnforcedReadStream(baseStream, expectedSize);
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            type = default;
+            stream = null;
+            return false;
+        }
     }
 
     public void Write(in GitObjectID id, ReadOnlySpan<byte> objectData, GitObjectType type)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        var flags = GitFileBuffer.Flags.Temporary;
+
+        if ((this.options.Flags & GitObjectDatabaseLooseBackendFlags.FSync) != 0 || GitRepository.FSyncGitDir)
+            flags |= GitFileBuffer.Flags.FSync;
+
+        using var fileBuffer = new GitFileBuffer(
+            Path.Combine(this.objectsDirectory, "tmp_object"),
+            flags,
+            this.options.FileMode,
+            new ZLibCompressionOptions() { CompressionLevel = this.options.CompressionLevel });
+
+        Span<byte> buffer = stackalloc byte[32];
+
+        int written = GitObjectDatabase.FormatObjectHeader(buffer, objectData.Length, type);
+
+        fileBuffer.Write(buffer[..written]);
+        fileBuffer.Write(objectData);
+
+        fileBuffer.Commit(this.GetObjectFileName(in id));
     }
 
     public GitOdbStream WriteStream(long sizeHint, GitObjectType type)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        return new LooseWriteStream(this, sizeHint, type);
     }
 
     public bool Exists(in GitObjectID id)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         return this.FindObject(in id) != null;
     }
 
     public GitOdbPrefixResult ExistsPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         return this.FindObjectWithPrefix(in prefixId, prefixLength, out foundId, out _);
     }
 
@@ -196,16 +304,18 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
 
     public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback progressCallback)
     {
-        throw new NotImplementedException();
+        throw new NotSupportedException();
     }
 
     public void WriteMultiPackIndex()
     {
-        throw new NotImplementedException();
+        throw new NotSupportedException();
     }
 
     public bool Freshen(in GitObjectID id)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         string? location = this.FindObject(in id);
 
         if (location == null)
@@ -304,6 +414,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
             ThrowInvalidHeader();
         }
 
+        int originalLength = data.Length;
         int used = typeNameLength + 1;
 
         data = data.Slice(used);
@@ -320,7 +431,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         }
 
         consumed = used + sizeLen + 1;
-        Debug.Assert(consumed <= data.Length);
+        Debug.Assert(consumed <= originalLength);
 
         return (type, checked((long)size));
     }
@@ -406,85 +517,83 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
 
         uint w = ((uint)data[0] << 8) | data[1];
 
-        return (data[0] & 0x8F) == 0x08 && w % 31 != 0;
+        return (data[0] & 0x8F) == 0x08 && w % 31 == 0;
     }
 
-    private static GitRawObject ReadLoosePacklike(FileStream stream)
+    private static Stream ReadLooseStreamFromFile(string location, out GitObjectType type, out long expectedSize)
     {
-        Span<byte> buffer = stackalloc byte[32];
-
-        int read = stream.ReadAtLeast(buffer, buffer.Length, false);
-
-        var header = ParseHeaderPacklike(buffer[..read], out int consumed);
-
-        Debug.Assert(Enum.IsDefined(header.type) && header.size >= 0);
-
-        if (header.size > int.MaxValue)
-            throw new NotImplementedException("Support for large objects (more than or equal to 2GB) is not yet implemented.");
-
-        stream.Position = consumed;
-
-        using var zstream = new ZLibStream(stream, CompressionMode.Decompress);
-
-        var array = new byte[(int)header.size];
+        var stream = new FileStream(location, FileMode.Open, FileAccess.Read, FileShare.Read);
 
         try
         {
-            zstream.ReadExactly(array);
+            Span<byte> buffer = stackalloc byte[32];
 
-            InlineArray4<byte> testBuffer = default;
-            if (zstream.Read(testBuffer) > 0)
+            int read = stream.ReadAtLeast(buffer, buffer.Length, false);
+            int consumed;
+
+            if (IsZlibCompressedData(buffer[..read])) // Only reads the first 2 bytes
             {
+                stream.Position = 0;
 
+                var decompressor = new ZLibStream(stream, CompressionMode.Decompress);
+                try
+                {
+                    read = 0;
+
+                    int byteValue;
+                    while ((byteValue = decompressor.ReadByte()) > 0)
+                    {
+                        if ((uint)read < (uint)buffer.Length)
+                        {
+                            buffer[read++] = (byte)byteValue;
+                        }
+                        else
+                        {
+                           ThrowHeaderTooLong();
+                        }
+                    }
+
+                    if (byteValue < 0)
+                    {
+                        throw new EndOfStreamException();
+                    }
+
+                    if ((uint)read < (uint)buffer.Length)
+                        ThrowHeaderTooLong();
+
+                    buffer[read++] = 0;
+
+                    Debug.Assert(byteValue == 0);
+
+                    ReadOnlySpan<byte> header = buffer[..read];
+
+                    (type, expectedSize) = ParseHeader(header, out consumed);
+
+                    return decompressor;
+                }
+                catch
+                {
+                    decompressor.Dispose();
+                    throw;
+                }
             }
+
+            (type, expectedSize) = ParseHeaderPacklike(buffer[..read], out consumed);
+
+            stream.Position = consumed;
+
+            return new ZLibStream(stream, CompressionMode.Decompress);
         }
-        catch (EndOfStreamException e)
+        catch
         {
-            throw new InvalidDataException("Header reported size does not match object actual decompressed size!", e);
+            stream.Dispose();
+            throw;
         }
 
-        return new GitRawObject() { Data = ImmutableCollectionsMarshal.AsImmutableArray(array), Type = header.type };
-    }
-
-    private static GitRawObject ReadLooseStandard(FileStream stream)
-    {
-        using var zstream = new ZLibStream(stream, CompressionMode.Decompress);
-
-        Span<byte> buffer = stackalloc byte[32];
-
-        int read = zstream.ReadAtLeast(buffer, 32, false);
-
-        var header = ParseHeader(buffer.Slice(0, read), out int consumed);
-
-        Debug.Assert(Enum.IsDefined(header.type) && header.size >= 0);
-
-        if ((ulong)header.size > int.MaxValue)
-            throw new NotImplementedException("Support for large objects (more than or equal to 2GB) is not yet implemented.");
-
-        var array = new byte[(int)header.size];
-
-        buffer.Slice(consumed, read - consumed).CopyTo(array);
-
-        if (read - consumed < array.Length)
+        static void ThrowHeaderTooLong()
         {
-            try
-            {
-                zstream.ReadExactly(array.AsSpan(read - consumed));
-            }
-            catch (EndOfStreamException e)
-            {
-                throw new InvalidDataException("Header reported size does not match object actual decompressed size!", e);
-            }
-
-            InlineArray4<byte> tmpBuffer = default;
-
-            if (zstream.Read(tmpBuffer) > 0)
-            {
-                throw new InvalidDataException("Header reported size does not match object actual decompressed size!");
-            }
+            throw new InvalidDataException("Invalid object header! (header too long)");
         }
-
-        return new GitRawObject() { Data = ImmutableCollectionsMarshal.AsImmutableArray(array), Type = header.type };
     }
 
     private static (GitObjectType type, long size) ReadHeader(string location)
@@ -518,8 +627,6 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         return Path.Exists(location) ? location : null;
     }
 
-
-
     private GitOdbPrefixResult FindObjectWithPrefix(in GitObjectID id, ushort prefixLength, out GitObjectID out_id, out string? location)
     {
         out_id = default;
@@ -539,8 +646,8 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         }
 
         using (var enumerator = Directory.EnumerateFiles(
-                   containingFolder,
-                   string.Concat(hex[2..prefixLength], "*")).GetEnumerator())
+           containingFolder,
+           string.Concat(hex[2..prefixLength], "*")).GetEnumerator())
         {
             if (!enumerator.MoveNext())
             {
@@ -557,12 +664,85 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         }
 
         out_id.Id[0] = id.Id[0];
-        var result = Convert.FromHexString(Path.GetFileName(location.AsSpan()), ((Span<byte>)out_id.Id).Slice(1), out int consumed, out int written);
+        var result = Convert.FromHexString(
+            Path.GetFileName(location.AsSpan()),
+            ((Span<byte>)out_id.Id).Slice(1),
+            out int consumed,
+            out int written);
 
         Debug.Assert(result == OperationStatus.Done
                      && consumed == this.options.ObjectIdType.HexSize - 2
                      && written == this.options.ObjectIdType.HashSize - 1);
 
         return GitOdbPrefixResult.Found;
+    }
+
+    private sealed class LooseWriteStream : GitOdbStream
+    {
+        private readonly GitFileBuffer streamDestination;
+        private bool disposed;
+
+        public LooseWriteStream(GitOdbLooseBackend backend, long expectedSize, GitObjectType type) : base(backend, GitOdbStreamType.WriteOnly)
+        {
+            bool fsync = (backend.options.Flags & GitObjectDatabaseLooseBackendFlags.FSync) != 0 || GitRepository.FSyncGitDir;
+
+            this.streamDestination = new GitFileBuffer(
+                Path.Combine(backend.objectsDirectory, "object_tmp"),
+                GitFileBuffer.Flags.Temporary | (fsync ? GitFileBuffer.Flags.FSync : 0),
+                backend.options.FileMode,
+                new ZLibCompressionOptions()
+                {
+                    CompressionLevel = backend.options.CompressionLevel,
+                    CompressionStrategy = ZLibCompressionStrategy.Default
+                });
+
+            try
+            {
+                Span<byte> headerBuffer = stackalloc byte[32];
+                int written = GitObjectDatabase.FormatObjectHeader(headerBuffer, expectedSize, type);
+
+                this.streamDestination.Write(headerBuffer[..written]);
+
+                var oidType = backend.options.ObjectIdType;
+
+                this.PostInitialize(IncrementalHash.CreateHash(oidType.GetHashAlgorithmName()), expectedSize, oidType);
+            }
+            catch
+            {
+                this.streamDestination.Dispose();
+                throw;
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (this.disposed)
+                return;
+
+            this.disposed = true;
+
+            if (disposing)
+            {
+                this.streamDestination.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        internal override void FinalizeWriteInternal(in GitObjectID id)
+        {
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+
+            string path = ((GitOdbLooseBackend)this.Backend).GetObjectFileName(in id);
+
+            this.streamDestination.Commit(path);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+            this.streamDestination.Write(buffer);
+            this.HashContext!.AppendData(buffer);
+        }
     }
 }

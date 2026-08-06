@@ -39,6 +39,7 @@ public abstract class GitOdbStream : Stream
     {
         ArgumentNullException.ThrowIfNull(hash);
         ArgumentOutOfRangeException.ThrowIfNegative(declaredSize);
+        ArgumentOutOfRangeException.ThrowIfNotEqual(hash.HashLengthInBytes, oidType.HashSize);
 
         this.HashContext = hash;
         this.DeclaredSize = declaredSize;

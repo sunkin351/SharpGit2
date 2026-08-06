@@ -77,8 +77,6 @@ public class PackBackendRepositoryTests : SharpGit2RepositoryTestBase
         Assert.Superset(expectedSet, actualSet);
     }
 
-    public static IEnumerable<object[]> Objects => PackedObjects.Select(x => new object[] { x });
-
     public static readonly ImmutableArray<string> PackedObjects = [
         "0266163a49e280c4f5ed1e08facd36a2bd716bcf",
         "53fc32d17276939fc79ed05badaef2db09990016",
@@ -207,4 +205,6 @@ public class PackBackendRepositoryTests : SharpGit2RepositoryTestBase
         "b196a807b323f2748ffc6b1d42cd0812d04c9a40",
         "b1bb1d888f0c5e19278536d49fa77db035fac7ae"
     ];
+
+    public static readonly TheoryData<string> Objects = new(PackedObjects.Select(x => new TheoryDataRow<string>(x)));
 }

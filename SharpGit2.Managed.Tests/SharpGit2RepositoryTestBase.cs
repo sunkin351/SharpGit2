@@ -14,7 +14,7 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
     public static readonly string TemporaryDirectory = BuildTempdirPath();
 
     private string? TestSandboxPath;
-    protected GitRepository? Repository { get; private set; }
+    protected GitRepository? Repository { get; set; }
 
     public void Dispose()
     {
@@ -256,7 +256,7 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
         // Unlike the original implementation, we don't follow symlinks to find the real path. 
         tempPath = Path.GetFullPath(tempPath);
 
-        tempPath = Path.Combine(tempPath, "clar_tmp_XXXXXX");
+        tempPath = Path.Combine(tempPath, "SharpGit2_XUnitTemp");
 
         if (OperatingSystem.IsWindows())
         {
@@ -275,7 +275,7 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
         string? tempPath;
         if (OperatingSystem.IsWindows())
         {
-            tempPath = Environment.GetEnvironmentVariable("CLAR_TMP");
+            tempPath = Environment.GetEnvironmentVariable("XUNIT_TMP");
 
             if (!string.IsNullOrEmpty(tempPath) && Directory.Exists(tempPath))
             {
@@ -290,7 +290,7 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
         }
         else
         {
-            ReadOnlySpan<string> environmentVars = ["CLAR_TMP", "TMPDIR", "TMP", "TEMP", "USERPROFILE"];
+            ReadOnlySpan<string> environmentVars = ["XUNIT_TMP", "TMPDIR", "TMP", "TEMP", "USERPROFILE"];
 
             foreach (string variable in environmentVars)
             {

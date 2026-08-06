@@ -337,26 +337,28 @@ internal static partial class Utilities
     {
         public int HashSize
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => type switch
             {
                 GitObjectIDType.SHA1 => SHA1.HashSizeInBytes,
-#if GIT_EXPERIMENTAL_SHA256
                 GitObjectIDType.SHA256 => SHA256.HashSizeInBytes,
-#endif
                 _ => throw new ArgumentOutOfRangeException(nameof(type))
             };
         }
 
-        public int HexSize => type.HashSize * 2;
+        public int HexSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => type.HashSize * 2;
+        }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public HashAlgorithmName GetHashAlgorithmName()
         {
             return type switch
             {
                 GitObjectIDType.SHA1 => HashAlgorithmName.SHA1,
-#if GIT_EXPERIMENTAL_SHA256
                 GitObjectIDType.SHA256 => HashAlgorithmName.SHA256,
-#endif
                 _ => throw new ArgumentOutOfRangeException(nameof(type))
             };
         }

@@ -19,9 +19,7 @@ public abstract class GitObjectDatabaseStream : Stream
         this.HashContext = type switch
         {
             GitObjectIDType.SHA1 => IncrementalHash.CreateHash(HashAlgorithmName.SHA1),
-#if GIT_EXPERIMENTAL_SHA256
             GitObjectIDType.SHA256 => IncrementalHash.CreateHash(HashAlgorithmName.SHA256),
-#endif
         };
 
         this.DeclaredSize = declaredSize;

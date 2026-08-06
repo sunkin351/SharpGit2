@@ -226,9 +226,7 @@ internal sealed class GitGrafts
             int size = type switch
             {
                 GitObjectIDType.SHA1 => SHA1.HashSizeInBytes,
-#if GIT_EXPERIMENTAL_SHA256
                 GitObjectIDType.SHA256 => SHA256.HashSizeInBytes,
-#endif
                 _ => throw new ArgumentOutOfRangeException(nameof(type))
             };
 

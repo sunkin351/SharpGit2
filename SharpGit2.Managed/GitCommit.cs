@@ -1,5 +1,7 @@
-﻿using System.Collections.Immutable;
+﻿using System.Buffers;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 
 using JetBrains.Annotations;
 
@@ -44,5 +46,49 @@ public sealed class GitCommit : GitObject
     {
         peeledObject = this.GetTree();
         return true;
+    }
+
+    internal static void WriteCommitData(
+        IBufferWriter<byte> destination,
+        GitSignature author,
+        GitSignature committer,
+        string? message,
+        Encoding messageEncoding,
+        in GitObjectID tree,
+        ReadOnlySpan<GitObjectID> parents)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+
+        WriteOidHeader(destination, "tree "u8, in tree);
+
+        for (int i = 0; i < parents.Length; ++i)
+        {
+            WriteOidHeader(destination, "parent "u8, in parents[i]);
+        }
+
+        author.WriteToBuffer("author "u8, destination);
+        committer.WriteToBuffer("committer "u8, destination);
+
+        if (message != null && !string.Equals(messageEncoding.WebName, "utf-8", StringComparison.OrdinalIgnoreCase))
+        {
+            destination.Write("encoding "u8);
+
+            Encoding.UTF8.GetBytes(messageEncoding.WebName, destination);
+
+            var span = destination.GetSpan(2);
+            span[1] = (byte)'\n'; // Reverse order to allow the JIT to skip the second bounds check
+            span[0] = (byte)'\n';
+            destination.Advance(2);
+        }
+        else
+        {
+            destination.GetSpan(1)[0] = (byte)'\n';
+            destination.Advance(1);
+        }
+
+        if (message != null)
+        {
+            messageEncoding.GetBytes(message, destination);
+        }
     }
 }

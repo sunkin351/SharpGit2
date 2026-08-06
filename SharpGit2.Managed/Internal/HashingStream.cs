@@ -4,17 +4,22 @@ namespace SharpGit2.Managed.Internal;
 
 /// <summary>
 /// A stream that automatically hashes the data as it's being streamed in.
-/// This type doubles as a stream that won't dispose the wrapped stream if <see cref="_hash"/> is null. 
+/// This type doubles as a stream that won't dispose the wrapped stream if <see cref="hash"/> is null.
 /// </summary>
+/// <remarks>
+/// This object does not own the <see cref="IncrementalHash"/> instance passed into the constructor, and will not dispose of it.
+/// </remarks>
 internal sealed class HashingStream : Stream
 {
-    private readonly Stream _stream;
-    private readonly IncrementalHash? _hash;
+    private readonly Stream stream;
+    private readonly IncrementalHash? hash;
+    private readonly bool leaveOpen;
 
-    public HashingStream(Stream stream, IncrementalHash? hashctx)
+    public HashingStream(Stream stream, IncrementalHash? hashctx, bool leaveOpen = false)
     {
-        this._stream = stream;
-        this._hash = hashctx;
+        this.stream = stream;
+        this.hash = hashctx;
+        this.leaveOpen = leaveOpen;
     }
 
     public override bool CanRead => false;
@@ -33,7 +38,7 @@ internal sealed class HashingStream : Stream
 
     public override void Flush()
     {
-        this._stream.Flush();
+        this.stream.Flush();
     }
 
     public override int Read(byte[] buffer, int offset, int count)
@@ -53,14 +58,14 @@ internal sealed class HashingStream : Stream
 
     public override void Write(byte[] buffer, int offset, int count)
     {
-        this._stream.Write(buffer, offset, count);
-        this._hash?.AppendData(buffer.AsSpan(offset, count));
+        this.stream.Write(buffer, offset, count);
+        this.hash?.AppendData(buffer.AsSpan(offset, count));
     }
 
     public override void Write(ReadOnlySpan<byte> buffer)
     {
-        this._stream.Write(buffer);
-        this._hash?.AppendData(buffer);
+        this.stream.Write(buffer);
+        this.hash?.AppendData(buffer);
     }
 
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
@@ -70,9 +75,9 @@ internal sealed class HashingStream : Stream
             return Task.FromCanceled(cancellationToken);
         }
 
-        var task = this._stream.WriteAsync(buffer, offset, count, cancellationToken);
+        var task = this.stream.WriteAsync(buffer, offset, count, cancellationToken);
 
-        this._hash?.AppendData(buffer, offset, count);
+        this.hash?.AppendData(buffer, offset, count);
 
         return task;
     }
@@ -84,18 +89,20 @@ internal sealed class HashingStream : Stream
             return ValueTask.FromCanceled(cancellationToken);
         }
 
-        var task = this._stream.WriteAsync(buffer, cancellationToken);
+        var task = this.stream.WriteAsync(buffer, cancellationToken);
 
-        this._hash?.AppendData(buffer.Span);
+        this.hash?.AppendData(buffer.Span);
 
         return task;
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing && this._stream is not FileStream)
+        if (disposing && !this.leaveOpen)
         {
-            this._stream.Dispose();
+            this.stream.Dispose();
+
+            // We do not own the IncrementalHash instance, so we don't dispose it.
         }
     }
 }

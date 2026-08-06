@@ -254,7 +254,7 @@ public sealed partial class GitReference : IComparable<GitReference>
             throw new Git2Exception("Cannot retrieve reference target!", e);
         }
 
-        if (targetType == GitObjectType.Any && target is not { ObjectType: GitObjectType.Tag })
+        if (targetType == GitObjectType.Any && target is not GitTag)
         {
             return target;
         }
@@ -262,8 +262,6 @@ public sealed partial class GitReference : IComparable<GitReference>
         {
             return target.Peel(targetType);
         }
-
-        throw new NotImplementedException();
 
         static void ThrowPeelError(GitReference reference, string message)
         {
@@ -285,17 +283,12 @@ public sealed partial class GitReference : IComparable<GitReference>
             return GitSignature.Now(name, email);
         }
 
-        if (GitSignature.Default(repo) is GitSignature signature)
-        {
-            return signature;
-        }
-
-        return GitSignature.Now("unknown", "unknown");
+        return GitSignature.Default(repo) ?? GitSignature.Now("unknown", "unknown");
     }
 
     public static bool IsReferenceNameValid(string referenceName)
     {
-        return IsReferenceNameValid((ReadOnlySpan<char>)referenceName);
+        return IsReferenceNameValid((ReadOnlySpan<char>)referenceName, GitReferenceFormat.AllowOneLevel);
     }
 
     public static bool IsReferenceNameValid(ReadOnlySpan<char> referenceName)
@@ -490,9 +483,8 @@ public sealed partial class GitReference : IComparable<GitReference>
                 if (IsAllCapsAndUnderscore(referenceName[segments[0]]))
                 {
                     if (throwIfInvalid)
-
-                        // TODO: Figure out what to say here
                     {
+                        // TODO: Figure out what to say here
                         ThrowInvalidSpec(GenericErrorMessage);
                     }
 
@@ -530,7 +522,6 @@ public sealed partial class GitReference : IComparable<GitReference>
                 if (buffer is not null)
                 {
                     Span<char> span;
-                    int written;
 
                     if (writtenToBuilder)
                     {
