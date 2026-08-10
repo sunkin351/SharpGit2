@@ -959,10 +959,38 @@ public sealed partial class GitRepository : IDisposable
             throw new NotImplementedException();
         }
 
-        IEnumerator IEnumerable.GetEnumerator()
+        IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+    }
+
+    public TagCollection Tags => new(this);
+
+    [PublicAPI]
+    public readonly struct TagCollection(GitRepository parentRepository) : IEnumerable<string>
+    {
+        public GitReference Create(
+            string tagName,
+            GitObject target,
+            GitSignature tagger,
+            string? message,
+            bool allowReferenceOverwrite)
         {
-            return this.GetEnumerator();
+            return parentRepository.TagCreate(tagName, target, tagger, message, allowReferenceOverwrite, true);
         }
+
+        public GitReference CreateLightweight(
+            string tagName,
+            GitObject target,
+            GitSignature tagger,
+            bool allowReferenceOverwrite)
+        {
+            return parentRepository.TagCreate(tagName, target, tagger, null, allowReferenceOverwrite, false);
+        }
+
+        public void Delete(string tagName) => parentRepository.TagDelete(tagName);
+
+        public IEnumerator<string> GetEnumerator() => parentRepository.EnumerateTags().GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
     }
 
     public WorktreeCollection Worktrees => new(this);

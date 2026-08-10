@@ -65,6 +65,17 @@ public class GitReferenceException : Git2Exception
     }
 }
 
+public class GitReferenceExistsException : GitReferenceException
+{
+    public GitReferenceExistsException(string message) : base(message)
+    {
+    }
+
+    public GitReferenceExistsException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
 public class GitObjectDatabaseException : Git2Exception
 {
     public GitObjectDatabaseException(string message) : base(message)

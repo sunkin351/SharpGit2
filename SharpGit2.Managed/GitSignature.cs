@@ -144,6 +144,22 @@ public readonly partial struct GitSignature : ISpanFormattable, IEquatable<GitSi
         return false;
     }
 
+    public static bool TryParse(ReadOnlySpan<byte> utf8Value, out GitSignature signature)
+    {
+        char[] array = ArrayPool<char>.Shared.Rent(Encoding.UTF8.GetMaxCharCount(utf8Value.Length));
+
+        try
+        {
+            int length = Encoding.UTF8.GetChars(utf8Value, array);
+
+            return TryParse(array.AsSpan(0, length), out signature);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(array);
+        }
+    }
+
     [GeneratedRegex("^[^<>]+<[^<>]+>( ?[0-9]+( +[+-][0-9]{4})?)?$")]
     private static partial Regex GetSignatureRegex();
 

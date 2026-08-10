@@ -2,6 +2,8 @@
 
 using BitFaster.Caching.Lru;
 
+using SharpGit2.Managed.ObjectDB.Backends.Pack;
+
 namespace SharpGit2.Managed.Cache;
 
 internal enum GitCacheStore
@@ -144,7 +146,7 @@ internal sealed class GitCache
         Tree = 1 << (int)GitObjectType.Tree,
         Blob = 1 << (int)GitObjectType.Blob,
         Tag = 1 << (int)GitObjectType.Tag,
-        OffsetDelta = 1 << (int)GitObjectType.Offset_Delta,
-        REFDelta = 1 << (int)GitObjectType.REF_Delta
+        OffsetDelta = 1 << (int)GitPackFile.Offset_Delta_Object,
+        REFDelta = 1 << (int)GitPackFile.REF_Delta_Object
     }
 }

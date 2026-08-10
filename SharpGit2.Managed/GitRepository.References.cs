@@ -152,7 +152,7 @@ public partial class GitRepository
     {
         var commit = this.LookupCommit(in id);
         var reflogMessage =
-            $"{operation ?? "commit"}{commit.Parents.Length switch { 0 => " (initial)", 1 => "", _ => " (merge)" }}: {commit.Summary}";
+            $"{operation ?? "commit"}{commit.Parents.Length switch { 0 => " (initial)", 1 => "", _ => " (merge)" }}: {commit.Message}";
 
         var who = commit.Committer;
 

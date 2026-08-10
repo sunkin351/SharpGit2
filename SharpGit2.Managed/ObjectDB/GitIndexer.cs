@@ -20,7 +20,8 @@ namespace SharpGit2.Managed.ObjectDB;
 [SuppressMessage("ReSharper", "LocalVariableHidesMember")]
 public sealed class GitIndexer : IDisposable
 {
-    internal static uint MaxObjects = int.MaxValue;
+    private const GitObjectType Offset_Delta_Object = GitPackFile.Offset_Delta_Object,
+        REF_Delta_Object = GitPackFile.REF_Delta_Object;
 
     private FileStream packStream;
 
@@ -148,9 +149,9 @@ public sealed class GitIndexer : IDisposable
             this.objectCount = BinaryPrimitives.ReverseEndianness(this.packHeader.HeaderEntries);
             this.readPackPosition = Unsafe.SizeOf<GitPackHeader>();
 
-            uint totalObjects = this.objectCount <= MaxObjects ? this.objectCount : throw new GitIndexerException("Too many objects!");
+            Debug.Assert(GitOptions.MaxPackObjects <= int.MaxValue);
 
-            Debug.Assert(MaxObjects <= int.MaxValue);
+            uint totalObjects = this.objectCount <= GitOptions.MaxPackObjects ? this.objectCount : throw new GitIndexerException("Too many objects!");
 
             this.objects.EnsureCapacity(int.CreateSaturating(totalObjects));
             this.deltas.EnsureCapacity((int)(totalObjects / 2));
@@ -322,7 +323,7 @@ public sealed class GitIndexer : IDisposable
 
         switch (type)
         {
-            case GitObjectType.REF_Delta:
+            case REF_Delta_Object:
             {
                 long newPosition = packStream.Position + (consumed + this.oidType.HashSize - read);
 
@@ -332,7 +333,7 @@ public sealed class GitIndexer : IDisposable
                 packStream.Position = newPosition;
                 break;
             }
-            case GitObjectType.Offset_Delta:
+            case Offset_Delta_Object:
             {
                 ReadOnlySpan<byte> input = buffer.Slice(consumed, 16);
                 int idx;
@@ -385,7 +386,7 @@ public sealed class GitIndexer : IDisposable
 
             using var zstream = new ZLibStream(packStream, CompressionMode.Decompress, leaveOpen: true);
 
-            if (type is GitObjectType.Offset_Delta or GitObjectType.REF_Delta)
+            if (type is Offset_Delta_Object or REF_Delta_Object)
             {
                 while ((read = zstream.Read(buffer)) > 0)
                 {
@@ -419,7 +420,7 @@ public sealed class GitIndexer : IDisposable
         packStream.Position = position;
         uint crc = Utilities.GetCrc32ForStream(packStream, nextPosition - position);
 
-        if (type is GitObjectType.Offset_Delta or GitObjectType.REF_Delta)
+        if (type is Offset_Delta_Object or REF_Delta_Object)
         {
             this.deltas.Add(new DeltaInfo() { Offset = this.readPackPosition, Crc32 = crc });
         }

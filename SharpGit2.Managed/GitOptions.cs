@@ -167,4 +167,15 @@ public static class GitOptions
         get => _testOverrides?.StrictGitDirectoryValidation ?? field;
         set;
     } = true;
+
+    public static int RepositoryObjectCacheSize
+    {
+        get;
+        private set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+
+            field = value;
+        }
+    } = 1024;
 }

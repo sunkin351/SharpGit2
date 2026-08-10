@@ -74,6 +74,16 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     internal const int PackVersion = 2;
     internal const uint PackIdxSignature = 0xff744f63;
 
+    /// <summary>
+    /// A delta, base is given by an offset
+    /// </summary>
+    internal const GitObjectType Offset_Delta_Object = (GitObjectType)6;
+
+    /// <summary>
+    /// A delta, base is given by object id
+    /// </summary>
+    internal const GitObjectType REF_Delta_Object = (GitObjectType)7;
+
     internal static bool DisablePackKeepFileChecks { get; set; } = false;
 
     public string PackName { get; }
@@ -393,7 +403,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                 case GitObjectType.Tag:
                     baseStream = this.UnpackCompressed(element.Offset);
                     break;
-                case GitObjectType.Offset_Delta or GitObjectType.REF_Delta:
+                case Offset_Delta_Object or REF_Delta_Object:
                     throw new GitObjectDatabaseException("Pack Dependency Chain ends in a delta!");
                 default:
                     throw new GitObjectDatabaseException("Invalid Pack File type in header!");
@@ -536,7 +546,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         (long size, var type) = this.UnpackHeader(ref currentPosition);
 
         long resultSize;
-        if (type is GitObjectType.Offset_Delta or GitObjectType.REF_Delta)
+        if (type is Offset_Delta_Object or REF_Delta_Object)
         {
             long baseOffset = this.GetDeltaBase(ref currentPosition, type, offset);
 
@@ -550,7 +560,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                 currentPosition = baseOffset;
                 (_, type) = this.UnpackHeader(ref currentPosition);
 
-                if (type is GitObjectType.Offset_Delta or GitObjectType.REF_Delta)
+                if (type is Offset_Delta_Object or REF_Delta_Object)
                 {
                     baseOffset = this.GetDeltaBase(ref currentPosition, type, baseOffset);
                     continue;
@@ -584,7 +594,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
             long cp = currentPosition;
             long baseOffset;
 
-            if (type == GitObjectType.Offset_Delta)
+            if (type == Offset_Delta_Object)
             {
                 byte c = rawPointer[cp++];
                 ulong unsignedBaseOffset = (uint)c & 127;
@@ -617,7 +627,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                 baseOffset = (long)((ulong)deltaObjectOffset - unsignedBaseOffset);
                 currentPosition = cp;
             }
-            else if (type == GitObjectType.REF_Delta)
+            else if (type == REF_Delta_Object)
             {
                 var baseOid = new GitObjectID(this.OidType, new ReadOnlySpan<byte>(rawPointer, this.OidSize));
 
@@ -1147,7 +1157,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
                 (element.Size, element.Type) = this.UnpackHeader(ref element.Offset);
 
-                if (element.Type is not GitObjectType.Offset_Delta and not GitObjectType.REF_Delta)
+                if (element.Type is not Offset_Delta_Object and not REF_Delta_Object)
                 {
                     chain.Push(element);
                     break;

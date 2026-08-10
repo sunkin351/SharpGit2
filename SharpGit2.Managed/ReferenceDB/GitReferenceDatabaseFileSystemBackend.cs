@@ -1325,11 +1325,9 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         var obj = this._repository.Objects.Lookup(in packref.Oid);
 
-        if (obj.ObjectType == GitObjectType.Tag)
+        if (obj is GitTag tag)
         {
-            var tag = (GitTag)obj;
-
-            packref.Peel = tag.Target;
+            packref.Peel = tag.TargetId;
             packref.Flags |= PackRefFlags.HasPeel;
         }
     }

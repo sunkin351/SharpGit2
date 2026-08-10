@@ -42,16 +42,6 @@ public enum GitObjectType : short
     /// An annotated tag object
     /// </summary>
     Tag = 4,
-
-    /// <summary>
-    /// A delta, base is given by an offset
-    /// </summary>
-    Offset_Delta = 6,
-
-    /// <summary>
-    /// A delta, base is given by object id
-    /// </summary>
-    REF_Delta = 7
 }
 
 internal interface ICacheableObject
