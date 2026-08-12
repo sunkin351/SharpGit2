@@ -31,12 +31,12 @@ public sealed class GitTag : GitObject
 
     public GitObject GetTarget()
     {
-        return this.Repository.LookupObject(in this.target, this.TargetType) ?? throw new GitInternalException("Git Tag target not found in repository!");
+        return this.Repository.Objects.Lookup(in this.target, this.TargetType) ?? throw new GitInternalException("Git Tag target not found in repository!");
     }
 
     protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
     {
-        peeledObject = this.Repository.LookupObject(in this.TargetId)!;
+        peeledObject = this.GetTarget();
         return true;
     }
 

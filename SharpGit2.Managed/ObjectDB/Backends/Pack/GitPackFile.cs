@@ -306,7 +306,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                         {
                             rawPointer += initialOffset + i * (nuint)(this.OidSize + 4);
 
-                            offset = BitConverter.IsLittleEndian ? BinaryPrimitives.ReverseEndianness(*(uint*)rawPointer) : *(uint*)rawPointer;
+                            offset = Utilities.ReadUInt32BigEndianFromPointer(rawPointer);
                             id = new GitObjectID(this.OidType, new ReadOnlySpan<byte>(rawPointer + 4, this.OidSize));
                         }
                         finally
@@ -338,9 +338,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                         {
                             id = new GitObjectID(this.OidType, new ReadOnlySpan<byte>(rawPointer + idTable + (nuint)i * this.OidSize, this.OidSize));
 
-                            int offset32 = *(int*)(rawPointer + offsetTable + (nuint)i * 4);
-                            if (BitConverter.IsLittleEndian)
-                                offset32 = BinaryPrimitives.ReverseEndianness(offset32);
+                            int offset32 = Utilities.ReadInt32BigEndianFromPointer(rawPointer + offsetTable + (nuint)i * 4);
 
                             if (offset32 >= 0)
                             {
@@ -353,9 +351,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                                 if (largeOffsetTable + (nuint)index * sizeof(long) >= upperBound)
                                     throw new InvalidDataException("Pack Index data was corrupted! (Has an out of bounds read)");
 
-                                offset = ((long*)(rawPointer + largeOffsetTable))[index];
-                                if (BitConverter.IsLittleEndian)
-                                    offset = BinaryPrimitives.ReverseEndianness(offset);
+                                offset = (long)Utilities.ReadUInt64BigEndianFromPointer(rawPointer + largeOffsetTable + (nuint)index * sizeof(long));
                             }
                         }
                         finally
@@ -803,18 +799,12 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                     version = 1;
                 }
 
-                ReadOnlySpan<uint> index = new(
-                    rawPointer + (version > 1 ? sizeof(PackIndexHeader) : 0),
-                    256);
+                uint* index = (uint*)(rawPointer + (version > 1 ? sizeof(PackIndexHeader) : 0));
 
                 uint nr = 0;
-                for (int i = 0; i < index.Length; ++i)
+                for (int i = 0; i < 256; ++i)
                 {
-                    uint n = index[i];
-                    if (BitConverter.IsLittleEndian)
-                    {
-                        n = BinaryPrimitives.ReverseEndianness(n);
-                    }
+                    uint n = Utilities.ReadUInt32BigEndianFromPointer(index + i);
 
                     if (n < nr)
                     {
@@ -1016,14 +1006,8 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
                 index += 4 * 256;
 
-                uint hi = level1_ofs[shortOid.Id[0]];
-                uint lo = shortOid.Id[0] == 0 ? 0 : level1_ofs[shortOid.Id[0] - 1];
-
-                if (BitConverter.IsLittleEndian)
-                {
-                    hi = BinaryPrimitives.ReverseEndianness(hi);
-                    lo = BinaryPrimitives.ReverseEndianness(lo);
-                }
+                uint hi = Utilities.ReadUInt32BigEndianFromPointer(level1_ofs + shortOid.Id[0]);
+                uint lo = shortOid.Id[0] == 0 ? 0 : Utilities.ReadUInt32BigEndianFromPointer(level1_ofs + (shortOid.Id[0] - 1));
 
                 int oidSize = this.OidSize;
 

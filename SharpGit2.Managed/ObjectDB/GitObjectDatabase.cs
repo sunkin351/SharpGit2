@@ -17,6 +17,8 @@ using SharpGit2.Managed.Internal;
 
 using Mono.Unix.Native;
 
+using SharpGit2.Managed.Config;
+
 namespace SharpGit2.Managed.ObjectDB;
 
 internal enum GitObjectDatabaseCapabilities
@@ -54,6 +56,20 @@ public struct GitRawObject
 [PublicAPI]
 public sealed class GitObjectDatabase : IDisposable
 {
+    public GitRepository Repository
+    {
+        get;
+        internal set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+
+            if (field != null)
+                throw new InvalidOperationException("Repository has already been set for this object!");
+
+            field = value;
+        }
+    }
+
     internal static bool StrictHashVerification { get; set; } = true;
 
     private readonly Lock Lock = new();
@@ -109,7 +125,17 @@ public sealed class GitObjectDatabase : IDisposable
 
     internal void SetCaps(GitObjectDatabaseCapabilities caps)
     {
-        throw new NotImplementedException();
+        if (caps == GitObjectDatabaseCapabilities.FromOwner)
+        {
+            var repo = this.Repository;
+
+            if (repo == null!)
+            {
+                throw new GitObjectDatabaseException("Cannot access repository to set ODB Capabilities!");
+            }
+
+            this.doFsync = repo.ConfigMapLookup(GitConfigMapItem.FSyncObjectFiles) != 0;
+        }
     }
 
     internal void AddDefaultBackends(string objectsDir, bool asAlternates, int alternateDepth)

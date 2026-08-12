@@ -116,7 +116,7 @@ internal sealed class GitAttributeFile
             case SourceType.Commit:
                 return !GitObjectID.Equals(
                     in this.cache_data_oid,
-                    in repo.LookupCommit(in source.CommitId)!.GetTree().ObjectID);
+                    in repo.Objects.LookupCommit(in source.CommitId)!.GetTree().ObjectID);
 
             default:
                 throw new InvalidOperationException($"Invalid file source {this.SourceInstance.Type}");
@@ -234,7 +234,7 @@ internal sealed class GitAttributeFile
 
             case SourceType.Index:
                 id = AttributeFileOidFromIndex(repo, entry.Path);
-                blob = repo.LookupBlob(in id);
+                blob = repo.Objects.LookupBlob(in id);
 
                 goto from_blob;
 
@@ -281,7 +281,7 @@ internal sealed class GitAttributeFile
             }
 
             case SourceType.Commit:
-                tree = repo.LookupCommit(in source.CommitId).GetTree();
+                tree = repo.Objects.LookupCommit(in source.CommitId).GetTree();
                 goto from_tree;
 
             case SourceType.Head:
@@ -289,7 +289,7 @@ internal sealed class GitAttributeFile
 
             from_tree:
                 id = tree.Oid;
-                blob = repo.LookupBlob(tree.GetEntryByPath(entry.Path).Oid);
+                blob = repo.Objects.LookupBlob(tree.GetEntryByPath(entry.Path).Oid);
 
             from_blob:
                 if (blob.RawSize > Constants.MaxAttributeFileSize)

@@ -186,7 +186,7 @@ public sealed partial class GitRepository
     public GitObjectDatabase ObjectDatabase
     {
         get => this._odbField ?? this.ObjectDatabaseLazyInit();
-        private set
+        internal set
         {
             Debug.Assert(value != null);
 
@@ -199,6 +199,7 @@ public sealed partial class GitRepository
     {
         string odb_path = this.GetObjectDatabasePath();
         var odb = new GitObjectDatabase(this.ObjectIdType);
+        odb.Repository = this;
 
         this.GetObjectDatabaseAlternates(odb);
 
@@ -213,7 +214,7 @@ public sealed partial class GitRepository
     public GitReferenceDatabase ReferenceDatabase
     {
         get => this._refdbField ?? this.ReferenceDatabaseLazyInit();
-        private set
+        internal set
         {
             Debug.Assert(value != null);
 
@@ -234,7 +235,7 @@ public sealed partial class GitRepository
     public GitConfig Config
     {
         get => this._configField ?? this.ConfigLazyInit();
-        private set
+        internal set
         {
             Debug.Assert(value != null);
 

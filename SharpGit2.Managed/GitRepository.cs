@@ -504,36 +504,11 @@ public sealed partial class GitRepository : IDisposable
         return this.References.LookupResolved(head.SymbolicTarget!, -1);
     }
 
-    public bool IsHeadUnborn => this.GetHead() == null; // TODO: Optimize this to be cheaper
+    public bool IsHeadUnborn => this.GetHead() == null; // TODO: Optimize this to be cheaper (`this.GetHead()` allocates, among other things)
 
     public GitReference? GetHeadForWorktree(string worktreeName)
     {
         throw new NotImplementedException();
-    }
-
-    public GitObject? LookupObject(in GitObjectID oid, GitObjectType type = GitObjectType.Any)
-    {
-        throw new NotImplementedException();
-    }
-
-    public GitBlob? LookupBlob(in GitObjectID oid)
-    {
-        return (GitBlob?)this.LookupObject(in oid, GitObjectType.Blob);
-    }
-
-    public GitCommit? LookupCommit(in GitObjectID oid)
-    {
-        return (GitCommit?)this.LookupObject(in oid, GitObjectType.Commit);
-    }
-
-    public GitReference? LookupReference(string referenceName)
-    {
-        throw new NotImplementedException();
-    }
-
-    public GitReference? LookupReferenceResolved(string referenceName, int maxNesting)
-    {
-        return this.References.LookupResolved(referenceName, maxNesting);
     }
 
     public GitIndex? GetIndex()

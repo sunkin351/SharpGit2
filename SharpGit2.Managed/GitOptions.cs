@@ -127,12 +127,26 @@ public static class GitOptions
         set;
     } = false;
 
+    /// <summary>
+    /// The max number of objects SharpGit2 will accept in an incoming Pack file.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">If set to anything above <see cref="Int32.MaxValue"/></exception>
     public static uint MaxPackObjects
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
         get => _testOverrides?.MaxPackObjects ?? field;
-        set;
-    } = uint.MaxValue;
+        set
+        {
+            if (value > int.MaxValue)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(value),
+                    $"Due to .NET ecosystem limitations, (specifically it using `int` for all BCL collection `.Count` properties,) we cannot support values above `int.MaxValue` ({int.MaxValue}) at this time.");
+            }
+
+            field = value;
+        }
+    } = int.MaxValue;
 
     public static bool DisablePackKeepFileChecks
     {

@@ -34,6 +34,8 @@ public sealed class GitCommit : GitObject
 
     public ref readonly GitObjectID TreeId => ref this.tree;
 
+    public DateTimeOffset CommitTime => this.Committer.When;
+
     public GitTree GetTree()
     {
         return this.Repository.Objects.LookupTree(in this.tree);

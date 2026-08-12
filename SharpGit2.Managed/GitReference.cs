@@ -46,10 +46,10 @@ public sealed partial class GitReference : IComparable<GitReference>
 
     public string? SymbolicTarget { get; }
 
-    private readonly GitObjectID _directTarget;
-    internal readonly GitObjectID _peel;
+    private readonly GitObjectID directTarget;
+    internal readonly GitObjectID peel;
 
-    public ref readonly GitObjectID DirectTarget => ref this._directTarget;
+    public ref readonly GitObjectID DirectTarget => ref this.directTarget;
 
     public bool IsBranch => ReferenceNameIsBranch(this.ReferenceName);
 
@@ -73,8 +73,8 @@ public sealed partial class GitReference : IComparable<GitReference>
 
         this.ReferenceName = referenceName;
         this.ReferenceType = GitReferenceType.Direct;
-        this._directTarget = target;
-        this._peel = peel.GetValueOrDefault();
+        this.directTarget = target;
+        this.peel = peel.GetValueOrDefault();
         this.Database = database;
     }
 
@@ -121,7 +121,7 @@ public sealed partial class GitReference : IComparable<GitReference>
     {
         return this.ReferenceType switch
         {
-            GitReferenceType.Direct => new GitReference(referenceName, this._directTarget, this._peel, this.Database),
+            GitReferenceType.Direct => new GitReference(referenceName, this.directTarget, this.peel, this.Database),
             GitReferenceType.Symbolic => new GitReference(referenceName, this.SymbolicTarget!, this.Database),
             _ => throw new InvalidOperationException("Invalid reference type!")
         };
@@ -170,7 +170,7 @@ public sealed partial class GitReference : IComparable<GitReference>
             this.ReferenceName,
             in target,
             true,
-            in this._directTarget,
+            in this.directTarget,
             logMessage);
     }
 
@@ -240,13 +240,13 @@ public sealed partial class GitReference : IComparable<GitReference>
         // So the peeled value is only used when it isn't zero and the target isn't a tag.
         try
         {
-            if (targetType != GitObjectType.Tag && !this._peel.IsZero)
+            if (targetType != GitObjectType.Tag && !resolved.peel.IsZero)
             {
-                target = this.Owner.LookupObject(in this._peel);
+                target = this.Owner.Objects.Lookup(in resolved.peel);
             }
             else
             {
-                target = this.Owner.LookupObject(in this._directTarget);
+                target = this.Owner.Objects.Lookup(in resolved.directTarget);
             }
         }
         catch (Exception e)

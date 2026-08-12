@@ -1,4 +1,5 @@
 ﻿using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -1656,5 +1657,38 @@ internal static partial class Utilities
         {
             ArrayPool<byte>.Shared.Return(array);
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static unsafe int ReadInt32BigEndianFromPointer(void* pointer)
+    {
+        int value = Unsafe.ReadUnaligned<int>(pointer);
+
+        if (BitConverter.IsLittleEndian)
+            value = BinaryPrimitives.ReverseEndianness(value);
+
+        return value;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static unsafe uint ReadUInt32BigEndianFromPointer(void* pointer)
+    {
+        uint value = Unsafe.ReadUnaligned<uint>(pointer);
+
+        if (BitConverter.IsLittleEndian)
+            value = BinaryPrimitives.ReverseEndianness(value);
+
+        return value;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static unsafe ulong ReadUInt64BigEndianFromPointer(void* pointer)
+    {
+        ulong value = Unsafe.ReadUnaligned<ulong>(pointer);
+
+        if (BitConverter.IsLittleEndian)
+            value = BinaryPrimitives.ReverseEndianness(value);
+
+        return value;
     }
 }

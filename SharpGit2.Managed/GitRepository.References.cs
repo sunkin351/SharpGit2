@@ -150,7 +150,7 @@ public partial class GitRepository
         in GitObjectID id,
         string? operation)
     {
-        var commit = this.LookupCommit(in id);
+        var commit = (GitCommit)this.ObjectLookup(in id, GitObjectType.Commit);
         var reflogMessage =
             $"{operation ?? "commit"}{commit.Parents.Length switch { 0 => " (initial)", 1 => "", _ => " (merge)" }}: {commit.Message}";
 
