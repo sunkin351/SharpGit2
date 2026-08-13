@@ -704,7 +704,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         return GitOdbPrefixResult.Found;
     }
 
-    [MemberNotNull(nameof(this.indexAccessor), nameof(this.packAccessor))]
+    [MemberNotNull(nameof(indexAccessor), nameof(packAccessor))]
     internal void Open()
     {
         if (this.indexAccessor != null && this.packAccessor != null)
@@ -716,7 +716,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         }
     }
 
-    [MemberNotNull(nameof(this.indexAccessor), nameof(this.packAccessor))]
+    [MemberNotNull(nameof(indexAccessor), nameof(packAccessor))]
     private void OpenLocked()
     {
         if (this.indexAccessor == null)
@@ -730,7 +730,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         }
     }
 
-    [MemberNotNull(nameof(this.indexAccessor))]
+    [MemberNotNull(nameof(indexAccessor))]
     private unsafe void IndexOpen()
     {
         Debug.Assert(this.indexAccessor == null);
@@ -876,7 +876,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         this.indexAccessor = map;
     }
 
-    [MemberNotNull(nameof(this.packAccessor))]
+    [MemberNotNull(nameof(packAccessor))]
     private void PackOpen()
     {
         Debug.Assert(this.indexAccessor != null);
