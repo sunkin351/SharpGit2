@@ -1,4 +1,6 @@
-﻿using System.Security.Cryptography;
+﻿using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Security.Cryptography;
 
 namespace SharpGit2.Managed.Tests;
 
@@ -33,4 +35,24 @@ public class GitObjectIDTests
         
         Assert.True(GitObjectID.Equals(in id0, in id1));
     }
+
+    [Fact]
+    public void ParseLengthTest()
+    {
+        var data = new string('0', 64);
+
+        _ = GitObjectID.Parse(data, GitObjectIDType.SHA256);
+
+        Assert.True(GitObjectID.TryParse(data, out _, GitObjectIDType.SHA256));
+        Assert.True(GitObjectID.TryParse(data.AsSpan(0, 40), out _, GitObjectIDType.SHA1));
+    }
+
+    [Fact]
+    public void CopyPrefixLength()
+    {
+        var id = GitObjectID.Parse(new string('1', 64), GitObjectIDType.SHA256);
+        GitObjectID.CopyPrefix(in id, 64);
+    }
+
+
 }
