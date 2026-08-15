@@ -1,12 +1,10 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 
-using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.ObjectDB.Backends.Pack;
 
@@ -91,11 +89,23 @@ internal sealed class GitCommitGraphFile : IDisposable
             return;
 
         this.disposed = true;
+        
+        this.Close();
+    }
+
+    public void Close()
+    {
         this.graphMap?.Dispose();
+        this.graphMap = null;
     }
 
     internal void Validate()
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        if (this.graphMap == null)
+            return;
+        
         int checksumSize = this.oidType.HashSize;
 
         if (this.graphMap.Capacity < checksumSize)
@@ -134,6 +144,8 @@ internal sealed class GitCommitGraphFile : IDisposable
 
     internal unsafe GitOdbPrefixResult TryFindPrefixEntry(in GitObjectID prefixId, ushort prefixLength, out GitCommitGraph.Entry? entry)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         int oidSize = this.oidType.HashSize;
         int hexSize = this.oidType.HexSize;
 
@@ -196,9 +208,30 @@ internal sealed class GitCommitGraphFile : IDisposable
         }
     }
 
-    internal GitCommitGraph.Entry EntryParent(GitCommitGraph.Entry entry, int n)
+    internal unsafe GitCommitGraph.Entry EntryParent(GitCommitGraph.Entry entry, uint n)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(n, (uint)entry.ParentCount);
+
+        var handle = this.graphMap.SafeMemoryMappedViewHandle;
+
+        byte* pointer = null;
+        handle.AcquirePointer(ref pointer);
+
+        try
+        {
+            uint parentIndex = n == 0 || (n == 1 && entry.ParentCount == 2)
+                ? (uint)entry.ParentIndices[(int)n]
+                : Utilities.ReadUInt32BigEndianFromPointer(
+                    (uint*)(pointer + this.extraEdgeListOffset) + entry.ExtraParentsIndex + n - 1) & 0x7fffffff;
+            
+            return this.GetByIndex(pointer, parentIndex);
+        }
+        finally
+        {
+            handle.ReleasePointer();
+        }
     }
 
     private unsafe GitCommitGraph.Entry GetByIndex(byte* pointer, uint index)
