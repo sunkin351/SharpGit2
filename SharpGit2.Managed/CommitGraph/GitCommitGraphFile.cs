@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -19,18 +20,52 @@ namespace SharpGit2.Managed.CommitGraph;
 /// <br/><br/>
 /// The format was added in git 2.19.
 /// </remarks>
+[SuppressMessage("ReSharper", "CommentTypo")]
 internal sealed class GitCommitGraphFile : IDisposable
 {
-    internal const uint CGSignature = 0x43475048; // "CGPH"
+    /// <summary>
+    /// Commit Graph signature, "CGPH"
+    /// </summary>
+    internal const uint CGSignature = 0x43475048;
     internal const int Version = 1;
     internal const int ObjectIdVersion = 1;
 
-    internal const uint OidFanoutId = 0x4f494446; // "OIDF"
-    internal const uint OidLookupId = 0x4f49444c; // "OIDL"
-    internal const uint CommitDataId = 0x43444154; // "CDAT"
-    internal const uint ExtraEdgeListId = 0x45444745; // "EDGE"
-    internal const uint BloomFilterIndexId = 0x42494458; // "BIDX"
-    internal const uint BloomFilterDataId = 0x42444154; // "BDAT"
+    /// <summary>
+    /// "OIDF"
+    /// </summary>
+    internal const uint OidFanoutId = 0x4f494446;
+    /// <summary>
+    /// "OIDL"
+    /// </summary>
+    internal const uint OidLookupId = 0x4f49444c;
+    /// <summary>
+    /// "CDAT"
+    /// </summary>
+    internal const uint CommitDataId = 0x43444154;
+    /// <summary>
+    /// "EDGE"
+    /// </summary>
+    internal const uint ExtraEdgeListId = 0x45444745;
+    /// <summary>
+    /// "BIDX"
+    /// </summary>
+    internal const uint BloomFilterIndexId = 0x42494458;
+    /// <summary>
+    /// "BDAT"
+    /// </summary>
+    internal const uint BloomFilterDataId = 0x42444154;
+    /// <summary>
+    /// "GDA2"
+    /// </summary>
+    internal const uint GenerationDataId = 0x47444132;
+    /// <summary>
+    /// "GDO2"
+    /// </summary>
+    internal const uint GenerationDataOverflowId = 0x47444F32;
+    /// <summary>
+    /// "BASE"
+    /// </summary>
+    internal const uint BaseGraphsListId = 0x42415345;
 
     private MemoryMappedViewAccessor? graphMap;
 
@@ -368,7 +403,7 @@ internal sealed class GitCommitGraphFile : IDisposable
                 OidLookupId => oidLookupIndex,
                 CommitDataId => commitDataIndex,
                 ExtraEdgeListId => extraEdgeListIndex,
-                BloomFilterDataId or BloomFilterIndexId => unsupportedIndex,
+                BloomFilterDataId or BloomFilterIndexId or GenerationDataId or GenerationDataOverflowId or BaseGraphsListId => unsupportedIndex,
                 _ => throw new GitObjectDatabaseException("Invalid commit graph file: Unrecognized chunk ID!")
             };
 
@@ -542,7 +577,7 @@ internal sealed class GitCommitGraphFile : IDisposable
         public uint Length;
     }
 
-    private class PackedCommit
+    internal sealed class PackedCommit
     {
         public uint Index;
         public GitObjectID CommitId;

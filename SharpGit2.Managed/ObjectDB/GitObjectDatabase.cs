@@ -53,6 +53,9 @@ public struct GitRawObject
     }
 }
 
+/// <summary>
+/// An object database stores the objects (commits, trees, blobs, tags, etc.) for a repository.
+/// </summary>
 [PublicAPI]
 public sealed class GitObjectDatabase : IDisposable
 {

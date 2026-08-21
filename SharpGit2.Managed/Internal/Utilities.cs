@@ -506,10 +506,16 @@ internal static partial class Utilities
         }
     }
 
+    [InlineArray(SHA1.HashSizeInBytes)]
+    internal struct SHA1HashField
+    {
+        public byte element;
+    }
+
     [InlineArray(SHA256.HashSizeInBytes)]
     internal struct SHA256HashField
     {
-        public byte _element;
+        public byte element;
     }
 
     internal static readonly ConcurrentLfu<string, Regex> RegexCache = new(256);

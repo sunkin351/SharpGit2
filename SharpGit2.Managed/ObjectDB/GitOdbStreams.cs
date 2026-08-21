@@ -12,6 +12,9 @@ public enum GitOdbStreamType
     ReadWrite = ReadOnly | WriteOnly
 }
 
+/// <summary>
+/// A stream that reads from or writes to the <see cref="GitObjectDatabase"/>. Only reads or writes one object at a time.
+/// </summary>
 [PublicAPI]
 public abstract class GitOdbStream : Stream
 {

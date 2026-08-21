@@ -74,7 +74,7 @@ public enum GitOdbPrefixResult
 }
 
 /// <summary>
-/// An interface for custom backends
+/// An interface for official and custom backends in the <see cref="GitObjectDatabase"/>.
 /// </summary>
 [PublicAPI]
 public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposable

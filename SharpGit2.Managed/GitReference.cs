@@ -114,7 +114,7 @@ public sealed partial class GitReference : IComparable<GitReference>
 
         return type1 == GitReferenceType.Symbolic
             ? this.SymbolicTarget.CompareTo(other.SymbolicTarget, StringComparison.InvariantCulture)
-            : this.DirectTarget.CompareTo(other.DirectTarget);
+            : GitObjectID.CompareTo(in this.DirectTarget, in other.DirectTarget);
     }
 
     internal GitReference WithReferenceName(string referenceName)

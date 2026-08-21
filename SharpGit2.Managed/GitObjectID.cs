@@ -18,7 +18,6 @@ public enum GitObjectIDType : byte
 }
 
 [PublicAPI]
-[StructLayout(LayoutKind.Sequential)]
 public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
 {
     internal const int SHA1HexSize = SHA1.HashSizeInBytes * 2;
@@ -193,24 +192,52 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         return Convert.TryToHexStringLower(idSpan, utf8Destination, out bytesWritten);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly int CompareTo(GitObjectID other)
     {
-        if (this.Type < other.Type)
+        return CompareTo(in this, in other);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int CompareTo(in GitObjectID left, in GitObjectID right)
+    {
+        if (left.Type < right.Type)
             return -1;
 
-        if (this.Type > other.Type)
+        if (left.Type > right.Type)
             return 1;
 
-        if (this.Type is GitObjectIDType.SHA1 or GitObjectIDType.SHA256)
+        if (left.Type is GitObjectIDType.SHA1 or GitObjectIDType.SHA256)
         {
-            // Let's assume any bytes beyond the end of an SHA1 hash are garbage, and ignore them
-            int size = this.Type.HashSize;
+            if (Vector256.IsHardwareAccelerated)
+            {
+                var lVec = Vector256.Create<byte>(left.Id);
+                var rVec = Vector256.Create<byte>(right.Id);
 
-            var left = ((ReadOnlySpan<byte>)this.Id)[..size];
-            var right = ((ReadOnlySpan<byte>)other.Id)[..size];
+                if (left.Type == GitObjectIDType.SHA1)
+                {
+                    // Let's assume any bytes beyond the end of an SHA1 hash are garbage, and ignore them
+                    var sha1Mask = Vector256.Create(uint.MaxValue, uint.MaxValue, uint.MaxValue, uint.MaxValue, uint.MaxValue, 0, 0, 0).AsByte();
+                    lVec &= sha1Mask;
+                    rVec &= sha1Mask;
+                }
 
-            return left.SequenceCompareTo(right);
+                if (lVec != rVec)
+                {
+                    int idx = Vector256.IndexOfWhereAllBitsSet(~Vector256.Equals(lVec, rVec));
+
+                    return left.Id[idx] - right.Id[idx];
+                }
+            }
+            else
+            {
+                // Let's assume any bytes beyond the end of an SHA1 hash are garbage, and ignore them
+                int size = left.Type.HashSize;
+
+                var lSpan = ((ReadOnlySpan<byte>)left.Id)[..size];
+                var rSpan = ((ReadOnlySpan<byte>)right.Id)[..size];
+
+                return lSpan.SequenceCompareTo(rSpan);
+            }
         }
 
         return 0;
@@ -412,6 +439,7 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static GitObjectID CopyPrefix(in GitObjectID id, ushort prefixLength)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, 64);
@@ -419,36 +447,23 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
         Unsafe.SkipInit(out GitObjectID result);
 
-        if (Vector256.IsHardwareAccelerated)
+        // Vector256 has the software fallback of 2 Vector128's.
+        if (Vector256.IsHardwareAccelerated || Vector128.IsHardwareAccelerated)
         {
-            Debug.Assert(Unsafe.SizeOf<IdByteArray>() == Unsafe.SizeOf<Vector256<byte>>());
+            result.Type = default;
+
             ref readonly byte maskSource = ref MemoryMarshal.GetReference(CopyPrefixMaskData);
 
-            var data = Vector256.LoadUnsafe(ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in id.Id)));
+            var data = Vector256.Create<byte>(id.Id);
 
             data &= Vector256.LoadUnsafe(in maskSource, (nuint)prefixLength * 32);
 
-            data.StoreUnsafe(ref Unsafe.As<IdByteArray, byte>(ref result.Id));
-        }
-        else if (Vector128.IsHardwareAccelerated)
-        {
-            Debug.Assert(Unsafe.SizeOf<IdByteArray>() == Unsafe.SizeOf<Vector128<byte>>() * 2);
-
-            ref byte source = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in id.Id));
-            ref readonly byte maskSource = ref MemoryMarshal.GetReference(CopyPrefixMaskData);
-
-            var first = Vector128.LoadUnsafe(ref source, 0);
-            var second = Vector128.LoadUnsafe(ref source, 16);
-
-            first &= Vector128.LoadUnsafe(in maskSource, (nuint)prefixLength * 32);
-            second &= Vector128.LoadUnsafe(in maskSource, (nuint)prefixLength * 32 + 16);
-
-            ref byte dest = ref Unsafe.As<IdByteArray, byte>(ref result.Id);
-            first.StoreUnsafe(ref dest, 0);
-            second.StoreUnsafe(ref dest, 16);
+            data.CopyTo(result.Id);
         }
         else
         {
+            result = default;
+
             int bytes = prefixLength / 2;
             ((ReadOnlySpan<byte>)id.Id).Slice(0, bytes).CopyTo(result.Id);
 
