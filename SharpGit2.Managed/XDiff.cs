@@ -693,7 +693,7 @@ internal static class XDiff
 
     private struct HistogramContext
     {
-        private ValueList<HistogramRecord> _recordObjects;
+        private GitValueList<HistogramRecord> _recordObjects;
         private int[]? _records, _lineMap;
         private int[]? _nextPtrs;
         private int _tableBits;
@@ -2222,7 +2222,7 @@ internal static class XDiff
 
     private struct XDiffFile
     {
-        public ValueList<XRecord> Records;
+        public GitValueList<XRecord> Records;
         public int DStart, DLength;
         public byte[] RChange;
         public int[]? RIndex;
@@ -3196,7 +3196,7 @@ internal static class XDiff
 
         public static void HashLines<TChar>(
             ReadOnlySpan<TChar> fileData,
-            ref ValueList<XRecord> lines,
+            ref GitValueList<XRecord> lines,
             XDiffFlags flags)
             where TChar : struct, INumberBase<TChar>
         {
@@ -3238,7 +3238,7 @@ internal static class XDiff
 
         private static void HashLines<TChar, THashImpl>(
             ReadOnlySpan<TChar> fileData,
-            ref ValueList<XRecord> lineRecords)
+            ref GitValueList<XRecord> lineRecords)
             where TChar : struct, INumberBase<TChar>
             where THashImpl : IHashImpl<TChar>
         {
@@ -3498,7 +3498,7 @@ internal static class XDiff
     private struct LineClassifier
     {
         public int[] _hashLookup;
-        private ValueList<LineClass> _rcrecs;
+        private GitValueList<LineClass> _rcrecs;
         public int _hbits;
 
         public LineClassifier(int size)

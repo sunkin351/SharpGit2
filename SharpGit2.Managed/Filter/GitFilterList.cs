@@ -86,7 +86,7 @@ public sealed class GitFilterList
         return GitFilterRegistry.LoadFilterList(repo, blob, path, mode, session);
     }
 
-    private ValueList<GitFilterEntry> Filters = new();
+    private GitValueList<GitFilterEntry> Filters = new();
     private GitFilterSource Source;
     private string? Path;
 

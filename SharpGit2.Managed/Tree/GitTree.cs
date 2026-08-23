@@ -25,7 +25,7 @@ public sealed class GitTree : GitObject
 
     private GitOdbObject _odbObject;
     private Dictionary<string, GitTreeEntry>? _nameLookup;
-    private ValueList<GitTreeEntry> _entryList = new();
+    private GitValueList<GitTreeEntry> _entryList = new();
 
     internal override GitObjectType ObjectType => GitObjectType.Tree;
 

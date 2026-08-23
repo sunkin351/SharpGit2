@@ -50,7 +50,7 @@ internal sealed class GitAttributeFile
     public readonly Lock Lock = new();
     public Entry? EntryInstance;
     public Source SourceInstance;
-    public ValueList<GitAttributeRule> Rules = new();
+    public GitValueList<GitAttributeRule> Rules = new();
     public bool NonExistant;
     public int SessionKey;
 

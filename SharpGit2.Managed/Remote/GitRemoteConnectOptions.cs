@@ -1,0 +1,72 @@
+using System.Collections.Immutable;
+
+using JetBrains.Annotations;
+
+namespace SharpGit2.Managed.Remote;
+
+[PublicAPI]
+public struct GitRemoteConnectOptions
+{
+    public IGitRemoteCallbacks? Callbacks { get; set; }
+
+    public GitRemoteRedirectType FollowRedirects { get; set; }
+
+    public ImmutableArray<string> CustomHeaders { get; set; }
+
+    public GitProxyOptions ProxyOptions;
+
+    internal readonly GitRemoteConnectOptions Normalize(GitRepository? repository)
+    {
+        ValidateCustomHeaders(this.CustomHeaders.AsSpan());
+
+        if (this.FollowRedirects == 0)
+        {
+            string? value = repository?.Config.GetString("http.followRedirects");
+
+            GitRemoteRedirectType redirectType;
+            if (value == null || string.Equals(value, "initial", StringComparison.OrdinalIgnoreCase))
+            {
+                redirectType = GitRemoteRedirectType.Initial;
+            }
+            else
+            {
+                redirectType = bool.TryParse(value, out bool b)
+                    ? (b ? GitRemoteRedirectType.All : GitRemoteRedirectType.None)
+                    : throw new GitConfigException($"Invalid configuration setting '{value}' for 'http.followRedirects'!");
+            }
+
+            return this with { FollowRedirects = redirectType };
+        }
+
+        return this;
+    }
+
+    private static readonly string[] ForbiddenHeaders = [
+        "User-Agent",
+        "Host",
+        "Accept",
+        "Content-Type",
+        "Transfer-Encoding",
+        "Content-Length",
+    ];
+
+    internal static void ValidateCustomHeaders(ReadOnlySpan<string> customHeaders)
+    {
+        foreach (string header in customHeaders)
+        {
+            if (string.IsNullOrEmpty(header) || header.ContainsAny('\r', '\n'))
+            {
+                throw new GitNetException($"Custom HTTP header '{header}' is malformed!");
+            }
+
+            string[] forbiddenHeaders = ForbiddenHeaders;
+            for (int i = 0; i < forbiddenHeaders.Length; i++)
+            {
+                if (header.StartsWith(forbiddenHeaders[i]))
+                {
+                    throw new GitNetException($"Custom HTTP header '{header}' is already set by SharpGit2!");
+                }
+            }
+        }
+    }
+}

@@ -11,6 +11,7 @@ using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.Managed.Remote;
 using SharpGit2.Managed.Submodule;
 using SharpGit2.Managed.Tree;
 using SharpGit2.Managed.Worktree;

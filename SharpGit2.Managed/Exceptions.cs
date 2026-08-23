@@ -146,3 +146,15 @@ public class GitIndexerException : Git2Exception
     {
     }
 }
+
+public class GitNetException
+    : Git2Exception
+{
+    public GitNetException(string message) : base(message)
+    {
+    }
+
+    public GitNetException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}

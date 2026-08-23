@@ -14,7 +14,7 @@ internal class GitConfigSnapshotBackend
     private IGitConfigBackend Source;
     private readonly Lock _lock = new();
     private readonly Dictionary<string, ConfigMapEntryHead<GitConfigEntry>> _nameLookup = new();
-    private ValueList<GitConfigEntry> _entries = new();
+    private GitValueList<GitConfigEntry> _entries = new();
 
     private volatile bool _disposed = false;
 

@@ -1,11 +1,17 @@
+using System.Buffers;
+using System.Collections;
+using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Enumeration;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 
 using Mono.Unix.Native;
 
 using SharpGit2.Managed.Internal;
+using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed.Tests;
 
@@ -75,7 +81,7 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
             FileSystemRename(sourcePath, destination);
         }
 
-        var repo = GitRepository.Open(this.TestSandboxPath);
+        var repo = GitRepository.Open(this.TestSandboxPath, this.TestSandboxPath.EndsWith(".git") ? GitRepositoryOpenFlags.Bare : default);
 
         repo.ReinitFilesystem(false);
 
@@ -330,5 +336,209 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
         string refPath = Path.Join(reference.Owner.RepositoryPath, reference.ReferenceName);
 
         return !File.Exists(refPath);
+    }
+
+    protected static IGitObjectDatabaseBackend BuildFakeBackend(IEnumerable<KeyValuePair<GitObjectID, ImmutableArray<byte>>> fakeObjects, bool supportRefresh)
+    {
+        return new FakeBackend(fakeObjects, supportRefresh);
+    }
+
+    public sealed class FakeBackend : IGitObjectDatabaseBackend
+    {
+        private readonly Dictionary<GitObjectID, ImmutableArray<byte>> objects;
+        private readonly List<GitObjectID> ids;
+        private readonly bool supportRefresh;
+
+        public int ReadPrefixCalls { get; private set; }
+        public int ExistsCalls { get; private set; }
+        public int ExistsPrefixCalls { get; private set; }
+        public int RefreshCalls { get; private set; }
+
+
+        public FakeBackend(IEnumerable<KeyValuePair<GitObjectID, ImmutableArray<byte>>> objects, bool supportRefresh)
+        {
+            this.objects = new Dictionary<GitObjectID, ImmutableArray<byte>>(objects);
+
+            this.ids = [.. this.objects.Keys];
+            this.ids.Sort();
+
+            this.supportRefresh = supportRefresh;
+        }
+
+        public IEnumerator<GitObjectID> GetEnumerator()
+        {
+            return this.objects.Keys.GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+
+        public void Dispose()
+        {
+        }
+
+        public GitObjectDatabase Database { get; set; }
+
+        public GitOdbBackendSupportedOperations SupportedOperations
+        {
+            get
+            {
+                var capabilities = GitOdbBackendSupportedOperations.ReadHeader
+                                   | GitOdbBackendSupportedOperations.ReadPrefix
+                                   | GitOdbBackendSupportedOperations.Exists
+                                   | GitOdbBackendSupportedOperations.ExistsPrefix;
+
+                if (this.supportRefresh)
+                    capabilities |= GitOdbBackendSupportedOperations.Refresh;
+
+                return capabilities;
+            }
+        }
+
+        public bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type)
+        {
+            if (this.objects.TryGetValue(id, out var value))
+            {
+                destination.Write(value.AsSpan());
+                type = GitObjectType.Blob;
+                return true;
+            }
+
+            type = default;
+            return false;
+        }
+
+        public GitOdbPrefixResult TryReadPrefix(
+            in GitObjectID prefixId,
+            ushort prefixLength,
+            out GitObjectID foundId,
+            IBufferWriter<byte> destination,
+            out GitObjectType type)
+        {
+            var result = this.TryFindPrefix(prefixId, prefixLength, out foundId);
+
+            if (result == GitOdbPrefixResult.Found)
+            {
+                bool success = this.TryRead(in foundId, destination, out type);
+                Debug.Assert(success);
+            }
+            else
+            {
+                type = default;
+            }
+
+            return result;
+        }
+
+        public bool TryReadHeader(in GitObjectID id, out long size, out GitObjectType type)
+        {
+            if (this.objects.TryGetValue(id, out var value))
+            {
+                size = value.Length;
+                type = GitObjectType.Blob;
+                return true;
+            }
+
+            size = 0;
+            type = default;
+            return false;
+        }
+
+        public GitOdbPrefixResult TryReadHeaderPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId, out long size, out GitObjectType type)
+        {
+            var result = this.TryFindPrefix(in prefixId, prefixLength, out foundId);
+
+            if (result == GitOdbPrefixResult.Found)
+            {
+                bool success = this.TryReadHeader(in foundId, out size, out type);
+                Debug.Assert(success);
+            }
+            else
+            {
+                size = 0;
+                type = default;
+            }
+
+            return result;
+        }
+
+        public bool TryReadStream(in GitObjectID id, out GitObjectType type, [NotNullWhen(true)] out Stream? stream)
+        {
+            throw new NotSupportedException();
+        }
+
+        public void Write(in GitObjectID id, ReadOnlySpan<byte> objectData, GitObjectType type)
+        {
+            throw new NotSupportedException();
+        }
+
+        public GitOdbStream WriteStream(long sizeHint, GitObjectType type)
+        {
+            throw new NotSupportedException();
+        }
+
+        public bool Exists(in GitObjectID id)
+        {
+            this.ExistsCalls += 1;
+            return this.objects.ContainsKey(id);
+        }
+
+        public GitOdbPrefixResult ExistsPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId)
+        {
+            this.ExistsPrefixCalls += 1;
+
+            return this.TryFindPrefix(in prefixId, prefixLength, out foundId);
+        }
+
+        public void Refresh()
+        {
+            this.RefreshCalls += 1;
+        }
+
+        public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback progressCallback)
+        {
+            throw new NotSupportedException();
+        }
+
+        public void WriteMultiPackIndex()
+        {
+            throw new NotSupportedException();
+        }
+
+        public bool Freshen(in GitObjectID id)
+        {
+            throw new NotSupportedException();
+        }
+
+        private GitOdbPrefixResult TryFindPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId)
+        {
+            foundId = default;
+
+            var span = CollectionsMarshal.AsSpan(this.ids);
+
+            int idx = span.BinarySearch(GitObjectID.CopyPrefix(in prefixId, prefixLength));
+
+            if (idx < 0)
+            {
+                idx = ~idx;
+
+                if (idx >= span.Length)
+                {
+                    return GitOdbPrefixResult.NotFound;
+                }
+            }
+
+            if (GitObjectID.RawEqualsCompare(in prefixId, span[idx].Id, prefixLength))
+            {
+                if (idx + 1 >= span.Length || !GitObjectID.RawEqualsCompare(in prefixId, span[idx + 1].Id, prefixLength))
+                {
+                    foundId = span[idx];
+                    return GitOdbPrefixResult.Found;
+                }
+
+                return GitOdbPrefixResult.Ambiguous;
+            }
+
+            return GitOdbPrefixResult.NotFound;
+        }
     }
 }

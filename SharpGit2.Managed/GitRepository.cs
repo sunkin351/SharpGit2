@@ -10,6 +10,7 @@ using Microsoft.IO;
 using SharpGit2.Managed.Attributes;
 using SharpGit2.Managed.Config;
 using SharpGit2.Managed.Index;
+using SharpGit2.Managed.Remote;
 using SharpGit2.Managed.Submodule;
 using SharpGit2.Managed.Tree;
 using SharpGit2.Managed.Worktree;
@@ -986,6 +987,42 @@ public sealed partial class GitRepository : IDisposable
         public GitWorktree Add(string name, string path, in GitWorktreeAddOptions options)
         {
             return parentRepository.WorktreeAdd(name, path, in options);
+        }
+    }
+
+    [PublicAPI]
+    public readonly struct RemoteCollection(GitRepository parentRepository) : IEnumerable<GitRemote>
+    {
+        public IEnumerator<GitRemote> GetEnumerator()
+        {
+            return parentRepository.RemoteEnumerate().GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+
+        public IEnumerable<string> EnumerateNames()
+        {
+            return parentRepository.RemoteEnumerateNames();
+        }
+
+        public GitRemote? Lookup(string name)
+        {
+            return parentRepository.RemoteLookup(name);
+        }
+
+        public void SetUrl(string remote, string url)
+        {
+            parentRepository.RemoteSetUrl(remote, url);
+        }
+
+        public void SetPushUrl(string remote, string url)
+        {
+            parentRepository.RemoteSetPushUrl(remote, url);
+        }
+
+        public void AddFetch(string remote, string refSpec)
+        {
+            parentRepository.RemoteAddFetch(remote, refSpec);
         }
     }
 }

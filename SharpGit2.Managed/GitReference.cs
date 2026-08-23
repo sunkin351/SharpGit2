@@ -221,12 +221,12 @@ public sealed partial class GitReference : IComparable<GitReference>
         return newRef;
     }
 
-    public GitReference Resolve()
+    public GitReference? Resolve()
     {
         return this.ReferenceType switch
         {
             GitReferenceType.Direct => this, // Git Reference objects should be immutable
-            GitReferenceType.Symbolic => this.Owner.References.LookupResolved(this.SymbolicTarget!)!,
+            GitReferenceType.Symbolic => this.Owner.References.LookupResolved(this.SymbolicTarget!),
             _ => throw new InvalidOperationException("Invalid Reference!")
         };
     }

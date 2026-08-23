@@ -9,5 +9,5 @@ internal struct AttributeWalkUpInfo
     public GitAttributeOptions options;
     public string WorkingDirectory;
     public GitIndex? Index;
-    public ValueList<GitAttributeFile> Files;
+    public GitValueList<GitAttributeFile> Files;
 }
