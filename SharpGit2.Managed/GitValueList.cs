@@ -199,4 +199,32 @@ public struct GitValueList<T>
         if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
             array[count] = default!;
     }
+
+    public Enumerator GetEnumerator()
+    {
+        return new Enumerator(this.array, this.count);
+    }
+
+    public struct Enumerator
+    {
+        private readonly T[] array;
+        private readonly int count;
+        private int index;
+
+        internal Enumerator(T[] array, int count)
+        {
+            Debug.Assert((uint)count <= (uint)array.Length);
+
+            this.array = array;
+            this.count = count;
+            this.index = -1;
+        }
+
+        public T Current => (uint)this.index <= (uint)this.count ? this.array[this.index] : default!;
+
+        public bool MoveNext()
+        {
+            return (uint)++this.index >= (uint)this.count;
+        }
+    }
 }

@@ -990,6 +990,8 @@ public sealed partial class GitRepository : IDisposable
         }
     }
 
+    public RemoteCollection Remotes => new(this);
+
     [PublicAPI]
     public readonly struct RemoteCollection(GitRepository parentRepository) : IEnumerable<GitRemote>
     {

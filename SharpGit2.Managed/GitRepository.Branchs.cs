@@ -136,7 +136,7 @@ public partial class GitRepository
         {
             var remote = this.RemoteLookup(remoteName);
 
-            return remote?.MatchingRefspec(mergeName)?.Transform(mergeName);
+            return remote?.MatchingRefspec(mergeName)?.TryTransform(mergeName, out string? name) == true ? name : null;
         }
         else
         {

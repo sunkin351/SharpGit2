@@ -153,9 +153,23 @@ public sealed partial class GitReference
         }
         else
         {
-            var remote = owner.RemoteLookup(remoteName);
+            using var remote = owner.RemoteLookup(remoteName);
 
-            mergeRefSpec = remote?.MatchingDestinationRefSpec(upstream.ReferenceName)?.Transform(upstream.ReferenceName);
+            if (remote == null)
+                throw new GitConfigException($"Remote for upstream branch '{branchName}' could not be found!");
+
+            var refSpec = remote.MatchingDestinationRefSpec(upstream.ReferenceName);
+
+            if (refSpec == null)
+            {
+                throw new Git2Exception("Upstream reference name did not match any destination reference Spec!");
+            }
+
+            if (!refSpec.TryTransformReverse(upstream.ReferenceName, out mergeRefSpec!))
+            {
+                // TODO: Need a descriptive message for this exception
+                throw new Git2Exception("");
+            }
         }
 
         config.Set($"branch.{shortName}.merge", mergeRefSpec);

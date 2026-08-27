@@ -47,4 +47,6 @@ public interface IGitRemoteCallbacks
     /// <param name="current">The number of objects done so far.</param>
     /// <param name="total">The total number of objects</param>
     void PackProgress(int stage, uint current, uint total);
+
+    void RemoteReady(GitRemote gitRemote, GitDirection direction);
 }
