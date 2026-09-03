@@ -53,7 +53,7 @@ public enum GitRemoteCreateFlags
     SkipInsteadOf = 1 << 0,
 
     /// <summary>
-    /// Don't build a fetch-spec from the name is none is set
+    /// Don't build a fetch-spec from the name if none is set
     /// </summary>
     SkipDefaultFetchSpec = 1 << 1
 }

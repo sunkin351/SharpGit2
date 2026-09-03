@@ -71,7 +71,7 @@ public sealed class GitTree : GitObject
 
         if (!entry.IsTree)
         {
-            throw new Git2Exception($"The path up to '{name}' exists, but is not a tree!");
+            throw new GitTreeException($"The path up to '{name}' exists, but is not a tree!");
         }
 
         var nextPath = path[(idx + 1)..];
@@ -84,7 +84,7 @@ public sealed class GitTree : GitObject
         return this.Repository.Objects.LookupTree(in entry.Oid).GetEntryByPath(nextPath, originalPath);
 
     EntryDoesNotExist:
-        throw new Git2Exception($"The path '{originalPath}' does not exist in the given tree!");
+        throw new GitTreeException($"The path '{originalPath}' does not exist in the given tree!");
     }
 
     public void Walk(GitTreeWalkMode mode, Func<string, GitTreeEntry, int> callback)
@@ -587,7 +587,7 @@ public sealed class GitTree : GitObject
     {
         const GitPath.ValidationFlags flags =
             GitPath.ValidationFlags.RejectTraversal | GitPath.ValidationFlags.RejectDotGit | GitPath.ValidationFlags.RejectSlash;
-        
+
         return !string.IsNullOrEmpty(filename)
             && GitPath.PathStringIsValid(repo, filename, 0, flags);
     }
@@ -635,7 +635,7 @@ public sealed class GitTree : GitObject
         InlineArray8<TreeStackEntry> initialStackBuffer = default;
 
         using var stack = ValueStack<TreeStackEntry>.FromBuffer(initialStackBuffer);
-        
+
         stack.Push(new TreeStackEntry()
         {
             Builder = new Builder(repository, baseline),
@@ -678,7 +678,7 @@ public sealed class GitTree : GitObject
 
                 if (entry != null && entry.Type != GitObjectType.Tree)
                 {
-                    throw new Git2Exception("D/F conflict when updating tree!");
+                    throw new GitTreeException("D/F conflict when updating tree!");
                 }
 
                 var nextTree = (GitTree)repository.ObjectLookup(in entry.Oid, GitObjectType.Tree);
@@ -703,7 +703,7 @@ public sealed class GitTree : GitObject
 
                     if (entry != null && entry.Type != ObjectTypeFromFilemode(update.FileMode))
                     {
-                        throw new Git2Exception(
+                        throw new GitTreeException(
                             $"Cannot replace '{entry.Type}' with '{ObjectTypeFromFilemode(update.FileMode)}' at '{update.Path}'");
                     }
 
@@ -720,7 +720,7 @@ public sealed class GitTree : GitObject
                     break;
                 }
                 default:
-                    throw new Git2Exception("Unknown action for update!");
+                    throw new ArgumentException("Unknown action for update!");
             }
         }
 
@@ -752,7 +752,7 @@ public sealed class GitTree : GitObject
 
                 if (toReplace != null && toReplace.Type != GitObjectType.Tree)
                 {
-                    throw new Git2Exception("D/F conflict when updating tree!");
+                    throw new GitTreeException("D/F conflict when updating tree!");
                 }
             }
 

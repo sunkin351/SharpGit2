@@ -1,4 +1,7 @@
-using SharpGit2.Managed.Config;
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Text.RegularExpressions;
+
 using SharpGit2.Managed.RefSpec;
 using SharpGit2.Managed.Remote;
 
@@ -16,9 +19,60 @@ public partial class GitRepository
         throw new NotImplementedException();
     }
 
-    internal GitRemote? RemoteLookup(string remoteName)
+    internal bool RemoteExists(string name)
+    {
+        if (!GitRemote.RemoteNameIsValid(name))
+        {
+            return false;
+        }
+
+        return this.Config.EnumerateRegex($@"^remote\.{Regex.Escape(name)}\.(push)?url$").Any();
+    }
+
+    internal GitRemote RemoteCreate(string remoteName, Uri url, string? refSpec, GitRemoteCreateFlags flags)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(remoteName);
+
+        return GitRemote.Create(this, remoteName, url, refSpec, flags);
+    }
+
+    internal GitRemote RemoteCreateAnonymous(Uri url)
+    {
+        return GitRemote.Create(this, null, url, null, default);
+    }
+
+    /// <summary>
+    /// Lookup a repository remote by name
+    /// </summary>
+    /// <param name="remoteName">The name of the remote</param>
+    /// <returns>A new remote object containing all the information related to the remote known by <paramref name="remoteName"/></returns>
+    /// <exception cref="GitRemoteNotFoundException"></exception>
+    internal GitRemote RemoteLookup(string remoteName)
     {
         GitRemote.ThrowIfInvalidRemoteName(remoteName);
+
+        if (!this.RemoteTryLookupInternal(remoteName, out var remote))
+        {
+            throw new GitRemoteNotFoundException($"A remote with the name '{remoteName}' could not be found!");
+        }
+
+        return remote;
+    }
+
+    internal bool RemoteTryLookup(string remoteName, [NotNullWhen(true)] out GitRemote? remote)
+    {
+        if (!GitRemote.RemoteNameIsValid(remoteName))
+        {
+            remote = null;
+            return false;
+        }
+
+        return this.RemoteTryLookupInternal(remoteName, out remote);
+    }
+
+    private bool RemoteTryLookupInternal(string remoteName, [NotNullWhen(true)] out GitRemote? remote)
+    {
+        Debug.Assert(GitRemote.RemoteNameIsValid(remoteName));
 
         using var config = this.Config.CreateSnapshot();
 
@@ -31,8 +85,8 @@ public partial class GitRepository
         {
             optionalSettingFound = true;
 
-            fetchUrl = RemoteApplyInsteadOf(config, url, GitDirection.Fetch, true);
-            pushUrl = RemoteApplyInsteadOf(config, url, GitDirection.Push, false);
+            fetchUrl = GitRemote.ApplyInsteadOf(config, url, GitDirection.Fetch, true);
+            pushUrl = GitRemote.ApplyInsteadOf(config, url, GitDirection.Push, false);
         }
 
         url = config.GetString($"remote.{remoteName}.pushurl");
@@ -41,117 +95,112 @@ public partial class GitRepository
         {
             optionalSettingFound = true;
 
-            pushUrl = RemoteApplyInsteadOf(config, url, GitDirection.Fetch, true);
+            pushUrl = GitRemote.ApplyInsteadOf(config, url, GitDirection.Fetch, true);
         }
 
         if (!optionalSettingFound)
         {
-            return null;
+            remote = null;
+            return false;
         }
 
-        var tagOpts = config.GetString($"remote.{remoteName}.tagopt");
-        var autoTagOpt = GitRemoteAutoTagOption.Auto;
+        string? tagOpts = config.GetString($"remote.{remoteName}.tagopt");
 
-        if (tagOpts == "--no-tags")
+        var autoTagOpt = tagOpts switch
         {
-            autoTagOpt = GitRemoteAutoTagOption.None;
-        }
-        else if (tagOpts == "--tags")
+            "--no-tags" => GitRemoteAutoTagOption.None,
+            "--tags" => GitRemoteAutoTagOption.All,
+            _ => GitRemoteAutoTagOption.Auto
+        };
+
+        Uri? fetchUri = null, pushUri = null;
+        if (fetchUrl != null && !Uri.TryCreate(fetchUrl, UriKind.Absolute, out fetchUri))
         {
-            autoTagOpt = GitRemoteAutoTagOption.All;
+            throw new GitConfigException("Could not parse remote fetch url!");
         }
 
-        GitRemote remote;
-        try
+        if (pushUrl != null && !Uri.TryCreate(pushUrl, UriKind.Absolute, out pushUri))
         {
-            remote = new GitRemote(this, remoteName, fetchUrl == null ? null : new Uri(fetchUrl), pushUrl == null ? null : new Uri(pushUrl), autoTagOpt);
+            throw new GitConfigException("Could not parse remote push url!");
         }
-        catch (FormatException e) // Catch issues with parsing the urls
-        {
-            throw new GitConfigException("Failed to parse remote urls!", e);
-        }
+
+        var remoteTmp = new GitRemote(this, remoteName, fetchUri, pushUri, autoTagOpt);
 
         foreach (var val in config.EnumerateMultiVar($"remote.{remoteName}.fetch"))
         {
             var spec = GitRefSpec.Parse(val.Value!, true);
 
-            remote.referenceSpecs.Add(spec);
+            remoteTmp.referenceSpecs.Add(spec);
         }
 
         foreach (var val in config.EnumerateMultiVar($"remote.{remoteName}.push"))
         {
             var spec = GitRefSpec.Parse(val.Value!, false);
 
-            remote.referenceSpecs.Add(spec);
+            remoteTmp.referenceSpecs.Add(spec);
         }
 
         bool? prune = config.GetBoolean($"remote.{remoteName}.prune") ?? config.GetBoolean("fetch.prune");
 
         if (prune.HasValue)
         {
-            remote.pruneRefs = prune.GetValueOrDefault();
+            remoteTmp.pruneRefs = prune.GetValueOrDefault();
         }
 
-        foreach (var spec in remote.referenceSpecs)
+        foreach (var spec in remoteTmp.referenceSpecs)
         {
-            spec.DoWhatIMeanOnce(remote.references, ref remote.activeRefSpecs);
+            spec.DoWhatIMeanOnce(remoteTmp.references, ref remoteTmp.activeRefSpecs);
         }
 
-        return remote;
+        remote = remoteTmp;
+        return true;
     }
 
-    internal void RemoteSetUrl(string remote, string url)
+    internal void RemoteSetUrl(string remote, Uri? url)
     {
-        throw new NotImplementedException();
+        GitRemote.ThrowIfInvalidRemoteName(remote);
+
+        var config = this.Config;
+        string configName = $"remote.{remote}.url";
+
+        if (url != null)
+        {
+            config.Set(configName, url.ToString());
+        }
+        else
+        {
+            config.DeleteEntry(configName);
+        }
     }
 
-    internal void RemoteSetPushUrl(string remote, string url)
+    internal void RemoteSetPushUrl(string remote, Uri? url)
     {
-        throw new NotImplementedException();
+        GitRemote.ThrowIfInvalidRemoteName(remote);
+
+        var config = this.Config;
+        string configName = $"remote.{remote}.pushurl";
+
+        if (url != null)
+        {
+            config.Set(configName, url.ToString());
+        }
+        else
+        {
+            config.DeleteEntry(configName);
+        }
     }
 
-    private void RemoteAddFetch(string remote, string refSpec)
+    private void RemoteAddSpec(string remote, string refSpec, bool fetch)
     {
-        throw new NotImplementedException();
-    }
+        GitRemote.ThrowIfInvalidRemoteName(remote);
 
-    private static string? RemoteApplyInsteadOf(GitConfig config, string url, GitDirection direction, bool useDefaultIfEmpty)
-    {
-        const string Prefix = @"url";
-        const string SuffixFetch = @"insteadof";
-        const string SuffixPush = @"pushinsteadof";
-
-        ArgumentNullException.ThrowIfNull(config);
-        ArgumentNullException.ThrowIfNull(url);
-        if (direction is not GitDirection.Fetch and not GitDirection.Push)
+        if (!GitRefSpec.ParseAndValidate(refSpec, fetch, null))
         {
-            throw new ArgumentOutOfRangeException(nameof(direction), direction, "Invalid direction value");
+            throw new ArgumentException("Invalid reference spec!");
         }
 
-        (string regex, int suffixLen) = direction == GitDirection.Fetch
-            ? ($@"^{Prefix}\..*\.{SuffixFetch}$", SuffixFetch.Length + 1)
-            : ($@"^{Prefix}\..*\.{SuffixPush}$", SuffixPush.Length + 1);
+        string configName = fetch ? $"remote.{remote}.fetch" : $"remote.{remote}.push";
 
-        string? replacement = null;
-        int matchLength = 0;
-        foreach (var x in config.EnumerateGlob(regex))
-        {
-            if (x.Value == null || !url.StartsWith(x.Value))
-                continue;
-
-            int n = x.Value.Length;
-            if (n <= matchLength)
-                continue;
-
-            matchLength = n;
-            replacement = x.Name[(Prefix.Length + 1)..^suffixLen];
-        }
-
-        if (matchLength == 0)
-        {
-            return useDefaultIfEmpty ? url : null;
-        }
-
-        return string.Concat(replacement, url.AsSpan(matchLength));
+        this.Config.SetMultiVar(configName, "$^", refSpec);
     }
 }

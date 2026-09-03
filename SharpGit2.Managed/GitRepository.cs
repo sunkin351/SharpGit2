@@ -212,7 +212,7 @@ public sealed partial class GitRepository : IDisposable
 
         if (!IsValidRepositoryPath(path, default, out string commonPath))
         {
-            throw new Git2Exception("Path is not a repository!");
+            throw new GitException("Path is not a repository!");
         }
 
         var repo = new GitRepository()
@@ -233,7 +233,7 @@ public sealed partial class GitRepository : IDisposable
 
         if (!path.EndsWith(Constants.DotGit, StringComparison.OrdinalIgnoreCase))
         {
-            throw new Git2Exception("Internal error!");
+            throw new GitException("Internal error!");
         }
 
         return Open(path[..^4]);
@@ -293,7 +293,7 @@ public sealed partial class GitRepository : IDisposable
         {
             if ((options.Flags & GitRepositoryInitFlags.NoReinit) != 0)
             {
-                throw new Git2Exception($"Attempted to reinitialize '{path}'");
+                throw new GitException($"Attempted to reinitialize '{path}'");
             }
 
             options.Flags |= InitFlags_IsReinit;
@@ -524,7 +524,7 @@ public sealed partial class GitRepository : IDisposable
             return path;
         }
 
-        throw new Git2Exception($"Could not find path for item {item}!");
+        throw new GitException($"Could not find path for item {item}!");
     }
 
     public bool TryGetItemPath(GitRepositoryItemType item, [NotNullWhen(true)] out string? path)
@@ -826,9 +826,14 @@ public sealed partial class GitRepository : IDisposable
         /// </summary>
         /// <param name="referenceName"></param>
         /// <returns></returns>
-        public GitReference? Lookup(string referenceName)
+        public GitReference Lookup(string referenceName)
         {
             return parentRepository.ReferenceLookup(referenceName);
+        }
+
+        public bool TryLookup(string? referenceName, [NotNullWhen(true)] out GitReference? reference)
+        {
+            throw new NotImplementedException();
         }
 
         /// <summary>
@@ -1007,24 +1012,54 @@ public sealed partial class GitRepository : IDisposable
             return parentRepository.RemoteEnumerateNames();
         }
 
-        public GitRemote? Lookup(string name)
+        /// <summary>
+        /// Create a new remote for this repository
+        /// </summary>
+        /// <param name="remoteName"></param>
+        /// <param name="url">A </param>
+        /// <param name="fetchSpec"></param>
+        /// <param name="flags"></param>
+        /// <returns>The newly created remote object</returns>
+        /// <exception cref="GitExistsException">Thrown when a remote of name <paramref name="remoteName"/> already exists</exception>
+        /// <exception cref="ArgumentNullException">When <paramref name="url"/> is passed as null</exception>
+        public GitRemote Create(string remoteName, Uri url, string? fetchSpec = null, GitRemoteCreateFlags flags = default)
         {
-            return parentRepository.RemoteLookup(name);
+            return parentRepository.RemoteCreate(remoteName, url, fetchSpec, flags);
         }
 
-        public void SetUrl(string remote, string url)
+        public GitRemote Lookup(string remoteName)
         {
-            parentRepository.RemoteSetUrl(remote, url);
+            return parentRepository.RemoteLookup(remoteName);
         }
 
-        public void SetPushUrl(string remote, string url)
+        public bool TryLookup(string remoteName, out GitRemote? remote)
         {
-            parentRepository.RemoteSetPushUrl(remote, url);
+            return parentRepository.RemoteTryLookup(remoteName, out remote);
         }
 
-        public void AddFetch(string remote, string refSpec)
+        public void SetUrl(string remoteName, string? url)
         {
-            parentRepository.RemoteAddFetch(remote, refSpec);
+            parentRepository.RemoteSetUrl(remoteName, url == null ? null : new Uri(url));
+        }
+
+        public void SetUrl(string remoteName, Uri? url)
+        {
+            parentRepository.RemoteSetUrl(remoteName, url);
+        }
+
+        public void SetPushUrl(string remoteName, string? url)
+        {
+            parentRepository.RemoteSetPushUrl(remoteName, url == null ? null : new Uri(url));
+        }
+
+        public void SetPushUrl(string remoteName, Uri? url)
+        {
+            parentRepository.RemoteSetPushUrl(remoteName, url);
+        }
+
+        public void AddFetch(string remoteName, string refSpec)
+        {
+            parentRepository.RemoteAddSpec(remoteName, refSpec, true);
         }
     }
 }

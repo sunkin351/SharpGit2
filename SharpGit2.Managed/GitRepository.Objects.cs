@@ -68,7 +68,7 @@ public partial class GitRepository
     {
         if (prefixLength < Constants.MinimumObjectIDPrefixLength)
         {
-            throw new Git2Exception("Ambiguous Lookup - OID Prefix is too short!");
+            throw new GitException("Ambiguous Lookup - OID Prefix is too short!");
         }
 
         int hexSize = this.ObjectIdType.HexSize;

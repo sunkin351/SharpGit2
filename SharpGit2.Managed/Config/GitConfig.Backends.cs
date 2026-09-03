@@ -60,7 +60,7 @@ public partial class GitConfig
 
         if (throwIfNotFound && found == null)
         {
-            throw new Git2Exception($"No configuration exists for the given level '{level}'");
+            throw new GitConfigException($"No configuration exists for the given level '{level}'");
         }
 
         return found;

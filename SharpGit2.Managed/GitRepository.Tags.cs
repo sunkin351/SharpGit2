@@ -70,7 +70,7 @@ public sealed partial class GitRepository
         {
             if (!allowReferenceOverwrite && this.ReferenceExists(refName))
             {
-                throw new GitReferenceExistsException("Tag reference already exists!");
+                throw new GitExistsException("Tag reference already exists!");
             }
 
             id = this.WriteTagAnnotation(tagName, target, tagger, message);
@@ -120,7 +120,7 @@ public sealed partial class GitRepository
         string refName = Constants.RefsTagsDir + tag.Name;
         if (!allowReferenceOverwrite && this.ReferenceExists(refName))
         {
-            throw new GitReferenceExistsException("Tag reference already exists!");
+            throw new GitExistsException("Tag reference already exists!");
         }
 
         var id = odb.Write(buffer, GitObjectType.Tag);

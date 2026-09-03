@@ -224,7 +224,7 @@ public struct GitValueList<T>
 
         public bool MoveNext()
         {
-            return (uint)++this.index >= (uint)this.count;
+            return (uint)++this.index < (uint)this.count;
         }
     }
 }

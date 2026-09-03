@@ -12,16 +12,16 @@ namespace SharpGit2.Managed.RefSpec;
 [PublicAPI]
 public sealed class GitRefSpec
 {
-    public string InputString { get; private set; }
-    public string Source { get; private set; }
+    public string InputString { get; private set; } = null!;
+    public string Source { get; private set; } = null!;
     public string? Destination { get; private set; }
 
     public bool Force { get; private set; }
-    internal bool Push, Pattern, Matching;
+    internal bool Push, IsPattern, Matching;
 
-    private const string RefspecTags = "refs/tags/*:refs/tags/*";
+    private const string RefSpecTags = "refs/tags/*:refs/tags/*";
 
-    internal bool IsWildcard => this.Source is { Length: > 0 } source && source[^1] == '*';
+    internal bool IsWildcard => this.Source is { Length: > 0 } source && source.Contains('*');
 
     internal bool IsNegative => this.Source is { Length: > 0 } source && source[0] == '^';
 
@@ -36,7 +36,14 @@ public sealed class GitRefSpec
         if (!this.IsNegative)
             return false;
 
-        return WildMatch.Match(this.Source.AsSpan(1), referenceName, default) == WildMatch.Result.Match;
+        var source = this.Source.AsSpan(1);
+
+        if (this.IsPattern)
+        {
+            return WildMatch.Match(source, referenceName, default) == WildMatch.Result.Match;
+        }
+
+        return source.SequenceEqual(referenceName);
     }
 
     public bool SourceMatches(string referenceName)
@@ -44,7 +51,12 @@ public sealed class GitRefSpec
         if (referenceName == null!)
             return false;
 
-        return WildMatch.Match(this.Source, referenceName, default) == WildMatch.Result.Match;
+        if (this.IsPattern)
+        {
+            return WildMatch.Match(this.Source, referenceName, default) == WildMatch.Result.Match;
+        }
+
+        return string.Equals(this.Source, referenceName, StringComparison.Ordinal);
     }
 
     public bool DestinationMatches(string referenceName)
@@ -52,7 +64,12 @@ public sealed class GitRefSpec
         if (referenceName == null!)
             return false;
 
-        return WildMatch.Match(this.Destination, referenceName, default) == WildMatch.Result.Match;
+        if (this.IsPattern)
+        {
+            return WildMatch.Match(this.Destination, referenceName, default) == WildMatch.Result.Match;
+        }
+
+        return string.IsNullOrEmpty(this.Destination) || string.Equals(this.Destination, referenceName, StringComparison.Ordinal);
     }
 
     public bool TryTransform(string referenceName, [NotNullWhen(true)] out string? destinationName)
@@ -63,7 +80,7 @@ public sealed class GitRefSpec
             return false;
         }
 
-        destinationName = !this.Pattern ? this.Destination ?? "" : Transform(this.Source, this.Destination!, referenceName);
+        destinationName = !this.IsPattern ? this.Destination ?? "" : Transform(this.Source, this.Destination!, referenceName);
         return true;
     }
 
@@ -75,7 +92,7 @@ public sealed class GitRefSpec
             return false;
         }
 
-        destinationName = !this.Pattern ? this.Source : Transform(this.Destination!, this.Source, referenceName);
+        destinationName = !this.IsPattern ? this.Source : Transform(this.Destination!, this.Source, referenceName);
         return true;
     }
 
@@ -102,17 +119,48 @@ public sealed class GitRefSpec
 
     public static GitRefSpec Parse(string input, bool isFetch)
     {
-        if (!TryParse(input, isFetch, out var result))
+        var destinationObject = new GitRefSpec()
         {
-            throw new ArgumentException($"Invalid reference spec! '{input}'");
+            InputString = input
+        };
+
+        if (ParseAndValidate(input, isFetch, destinationObject))
+        {
+            return destinationObject;
         }
 
-        return result;
+        throw new ArgumentException($"Invalid reference spec! '{input}'");
     }
 
     public static bool TryParse(string input, bool isFetch, [NotNullWhen(true)] out GitRefSpec? result)
     {
-        bool push = !isFetch, force = false, isNegative = false;
+        var destinationObject = new GitRefSpec()
+        {
+            InputString = input
+        };
+
+        if (ParseAndValidate(input, isFetch, destinationObject))
+        {
+            result = destinationObject;
+            return true;
+        }
+
+        result = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Input is validated and if <param name="destinationObject"/> is not null,
+    /// </summary>
+    /// <param name="input"></param>
+    /// <param name="isFetch"></param>
+    /// <param name="destinationObject"></param>
+    /// <returns></returns>
+    internal static bool ParseAndValidate(ReadOnlySpan<char> input, bool isFetch, GitRefSpec? destinationObject)
+    {
+        Debug.Assert(destinationObject is null || input.SequenceEqual(destinationObject.InputString));
+
+        bool push = !isFetch, force = false;
 
         ReadOnlySpan<char> lhs = input;
 
@@ -122,21 +170,20 @@ public sealed class GitRefSpec
             lhs = lhs.Slice(1);
         }
 
-        isNegative = lhs.StartsWith('^');
-
+        bool isNegative = lhs.StartsWith('^');
         int rhsIndex = lhs.IndexOf(':');
 
         if (push && rhsIndex == 0 && lhs.Length == 1)
         {
-            result = new GitRefSpec()
+            if (destinationObject != null)
             {
-                InputString = input,
-                Source = "",
-                Destination = "",
-                Force = force,
-                Matching = true,
-                Push = push
-            };
+                destinationObject.Source = "";
+                destinationObject.Destination = "";
+                destinationObject.Force = force;
+                destinationObject.Matching = true;
+                destinationObject.Push = push;
+            }
+
             return true;
         }
 
@@ -164,7 +211,6 @@ public sealed class GitRefSpec
 
             if ((rhsIndex >= 0 && !isGlob) || (rhsIndex >= 0 && isNegative) || (rhsIndex < 0 && isFetch && !isNegative))
             {
-                result = null;
                 return false;
             }
 
@@ -172,7 +218,6 @@ public sealed class GitRefSpec
         }
         else if (rhsIndex >= 0 && isGlob)
         {
-            result = null;
             return false;
         }
 
@@ -188,14 +233,12 @@ public sealed class GitRefSpec
             // Empty means HEAD, and is allowed
             if (!source.IsEmpty && !GitReference.IsReferenceNameValid(source, flags))
             {
-                result = null;
                 return false;
             }
 
             // Empty means 'do not store', and is allowed
             if (!destination.IsEmpty && !GitReference.IsReferenceNameValid(destination, flags))
             {
-                result = null;
                 return false;
             }
         }
@@ -208,7 +251,6 @@ public sealed class GitRefSpec
             // Otherwise, anything goes for now
             if (!source.IsEmpty && isGlob && !sourceIsValidRef)
             {
-                result = null;
                 return false;
             }
 
@@ -216,7 +258,6 @@ public sealed class GitRefSpec
             {
                 if (!sourceIsValidRef)
                 {
-                    result = null;
                     return false;
                 }
 
@@ -225,23 +266,19 @@ public sealed class GitRefSpec
             }
             else if (destination.IsEmpty || !GitReference.IsReferenceNameValid(destination, flags))
             {
-                result = null;
                 return false;
             }
         }
 
-        var spec = new GitRefSpec
+        if (destinationObject != null)
         {
-            InputString = input,
-            Source = source.ToString(),
-            Push = push,
-            Force = force,
-            Pattern = isGlob
-        };
+            destinationObject.Source = source.ToString();
+            destinationObject.Push = push;
+            destinationObject.Force = force;
+            destinationObject.IsPattern = isGlob;
+            destinationObject.Destination = source.SequenceEqual(destination) ? destinationObject.Source : destination.ToString();
+        }
 
-        spec.Destination = source.SequenceEqual(destination) ? spec.Source : destination.ToString();
-
-        result = spec;
         return true;
     }
 
@@ -307,7 +344,7 @@ public sealed class GitRefSpec
                 Force = this.Force,
                 Matching = this.Matching,
                 Push = this.Push,
-                Pattern = this.Pattern
+                IsPattern = this.IsPattern
             });
     }
 }

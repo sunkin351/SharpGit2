@@ -322,7 +322,7 @@ internal static class GitDelta
 
                     if (this.ExpectedOutputSize != input)
                     {
-                        throw new Git2Exception("Invalid Delta: Unexpected input size!");
+                        throw new GitException("Invalid Delta: Unexpected input size!");
                     }
 
                     var originalInstructions = this.currentInstructions;
@@ -1365,6 +1365,6 @@ internal static class GitDelta
 
     private static void ThrowDeltaInputSizeMismatch()
     {
-        throw new Git2Exception("Error applying Delta: Input did not match expected size!");
+        throw new GitException("Error applying Delta: Input did not match expected size!");
     }
 }

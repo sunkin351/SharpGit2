@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using CommunityToolkit.HighPerformance.Buffers;
 
 using SharpGit2.Managed.Internal;
+
 // ReSharper disable InconsistentlySynchronizedField
 
 namespace SharpGit2.Managed.Config.Backend;
@@ -370,7 +371,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
         if (depth >= MaxIncludeDepth)
         {
-            throw new Git2Exception("Maximum config include depth reached!");
+            throw new GitConfigException("Maximum config include depth reached!");
         }
 
         var parser = new GitConfigParser(reader, file.Path);
@@ -383,6 +384,9 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             Level = level,
             Repo = repo
         };
+
+        this._nameLookup.Clear();
+        this._entries.Clear();
 
         parser.Parse(callbacks);
 
@@ -487,12 +491,12 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         {
             if (value.Multivar)
             {
-                throw new Git2Exception("Entry is not unique due to being a multivar!");
+                throw new GitConfigException("Entry is not unique due to being a multivar!");
             }
 
             if (value.Entry.IncludeDepth > 0)
             {
-                throw new Git2Exception("Entry is not unique due to being included!");
+                throw new GitConfigException("Entry is not unique due to being included!");
             }
 
             return value.Entry;
@@ -882,23 +886,24 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         public required string? Value;
 
         public readonly StringBuilder TextBuilder;
-        private readonly StringBuilder _bufferedComments;
+        private readonly StringBuilder bufferedComments;
 
-        private bool _preparedRegexReplaced;
-        private bool _inSection;
+        private bool preparedRegexReplaced;
+        private bool inSection;
+        private bool valueWritten;
 
         public ConfigFileModifyParseCallbacks(int builderCapacity = 1024)
         {
             this.TextBuilder = new StringBuilder(builderCapacity);
-            this._bufferedComments = new StringBuilder();
+            this.bufferedComments = new StringBuilder();
         }
 
         public void OnComment(GitConfigParser parser, ReadOnlySpan<char> line)
         {
-            this._bufferedComments.Append(line);
+            this.bufferedComments.Append(line);
             if (!line.EndsWith('\n'))
             {
-                this._bufferedComments.Append('\n');
+                this.bufferedComments.Append('\n');
             }
         }
 
@@ -906,7 +911,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         {
             this.AppendAndClearComments();
 
-            if ((this.PreparedRegex == null || !this._preparedRegexReplaced) && this.Value != null)
+            if ((this.PreparedRegex == null || !this.preparedRegexReplaced) && this.Value != null && !this.valueWritten)
             {
                 if (currentSection == null || currentSection != this.Section)
                 {
@@ -919,12 +924,12 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
         public void OnSection(GitConfigParser parser, string currentSection, ReadOnlySpan<char> line)
         {
-            if (this._inSection && this.PreparedRegex == null && this.Value != null)
+            if (this.inSection && this.PreparedRegex == null && this.Value != null && !this.valueWritten)
             {
                 this.WriteValue();
             }
 
-            this._inSection = this.Section == currentSection;
+            this.inSection = this.Section == currentSection;
 
             this.AppendAndClearComments();
 
@@ -944,7 +949,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         {
             this.AppendAndClearComments();
 
-            bool has_matched = this._inSection && this.Name == variableName;
+            bool has_matched = this.inSection && this.Name == variableName;
 
             if (has_matched && this.PreparedRegex != null)
             {
@@ -963,10 +968,16 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
                 return;
             }
 
-            this._preparedRegexReplaced = true;
+            if (this.valueWritten && this.PreparedRegex == null)
+            {
+                return;
+            }
+
+            this.preparedRegexReplaced = true;
 
             if (this.Value == null)
             {
+                this.valueWritten = true;
                 return;
             }
 
@@ -1015,6 +1026,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             }
 
             builder.Append('\n');
+            this.valueWritten = true;
         }
 
         private static bool ShouldQuoteValue(string? value)
@@ -1031,7 +1043,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
         private void AppendAndClearComments()
         {
-            var comments = this._bufferedComments;
+            var comments = this.bufferedComments;
 
             this.TextBuilder.Append(comments);
             comments.Clear();

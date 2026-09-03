@@ -51,9 +51,14 @@ public partial class GitRepository
         return this.CreateReference(referenceName, symbolicTarget, force, who, logMessage, oldTarget);
     }
 
-    internal GitReference? ReferenceLookup(string referenceName)
+    internal GitReference ReferenceLookup(string referenceName)
     {
         return this.ReferenceDatabase.Lookup(referenceName);
+    }
+
+    internal bool ReferenceTryLookup(string referenceName, out GitReference? reference)
+    {
+        return this.ReferenceDatabase.TryLookup(referenceName, out reference);
     }
 
     private static readonly (string?, string?)[] _dwimformatters = [
@@ -106,7 +111,7 @@ public partial class GitRepository
     {
         referenceName = GitReference.ReferenceNormalizeForRepo(this, referenceName, true);
 
-        var reference = this.ReferenceDatabase.Resolve(referenceName, maxDereference);
+        var reference = this.ReferenceDatabase.Resolve(referenceName, maxDereference, false);
 
         return maxDereference != 0 && reference is { ReferenceType: GitReferenceType.Symbolic } ? null : reference;
     }
@@ -126,7 +131,7 @@ public partial class GitRepository
 
         var database = this.ReferenceDatabase;
 
-        var reference = database.Resolve(referenceName, -1);
+        var reference = database.Resolve(referenceName, -1, false);
 
         if (reference == null) // not found
         {

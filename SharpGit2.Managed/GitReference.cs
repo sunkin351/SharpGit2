@@ -251,7 +251,7 @@ public sealed partial class GitReference : IComparable<GitReference>
         }
         catch (Exception e)
         {
-            throw new Git2Exception("Cannot retrieve reference target!", e);
+            throw new GitException("Cannot retrieve reference target!", e);
         }
 
         if (targetType == GitObjectType.Any && target is not GitTag)
@@ -462,13 +462,13 @@ public sealed partial class GitReference : IComparable<GitReference>
                 }
 
                 if ((format & GitReferenceFormat.RefSpecShorthand) == 0
-                    && !(IsAllCapsAndUnderscore(referenceName) || ((format & GitReferenceFormat.RefSpecPattern) != 0
-                                                                   && referenceName.SequenceEqual("*"))))
+                    && !(IsAllCapsAndUnderscore(referenceName)
+                         || ((format & GitReferenceFormat.RefSpecPattern) != 0
+                             && referenceName.SequenceEqual("*"))))
                 {
                     if (throwIfInvalid)
-
-                        // TODO: Figure out what to say here
                     {
+                        // TODO: Figure out what to say here
                         ThrowInvalidSpec(GenericErrorMessage);
                     }
 

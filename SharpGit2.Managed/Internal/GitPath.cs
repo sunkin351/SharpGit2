@@ -10,6 +10,7 @@ using System.Text;
 
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
+using CommunityToolkit.HighPerformance.Helpers;
 
 using SharpGit2.Managed.Config;
 
@@ -302,7 +303,7 @@ internal static class GitPath
     {
         if (!PathStringIsValid(repo, path, default, ValidationFlags.RejectLongPaths))
         {
-            throw new Git2Exception($"Path too long: [{path.Length} characters] \"{path}\"");
+            throw new GitFileSystemException($"Path too long: [{path.Length} characters] \"{path}\"");
         }
     }
 
@@ -1718,7 +1719,7 @@ internal static class GitPath
             {
                 alternate.Replace(buffer, '\\', '/');
 
-                return CommunityToolkit.HighPerformance.Helpers.HashCode<char>.Combine(buffer.AsSpan(0, alternate.Length));
+                return HashCode<char>.Combine(buffer.AsSpan(0, alternate.Length));
             }
             finally
             {

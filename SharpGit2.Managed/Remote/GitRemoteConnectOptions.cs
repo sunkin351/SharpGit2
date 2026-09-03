@@ -6,20 +6,16 @@ using SharpGit2.Managed.Remote.Push;
 
 namespace SharpGit2.Managed.Remote;
 
-[PublicAPI]
-public struct GitRemoteConnectOptions
+internal struct GitRemoteConnectOptionsInternal
 {
-    public IGitRemoteCallbacks? Callbacks { get; set; }
-
-    public GitRemoteRedirectType FollowRedirects { get; set; }
-
-    public ImmutableArray<string> CustomHeaders { get; set; }
-
+    public IGitRemoteCallbacks? Callbacks;
+    public GitRemoteRedirectType FollowRedirects;
+    public ImmutableArray<string> CustomHeaders;
     public GitProxyOptions? ProxyOptions;
 
-    internal readonly GitRemoteConnectOptions Normalize(GitRepository? repository)
+    public GitRemoteConnectOptionsInternal Normalize(GitRepository? repository)
     {
-        ValidateCustomHeaders(this.CustomHeaders.AsSpan());
+        GitRemoteConnectOptions.ValidateCustomHeaders(this.CustomHeaders.AsSpan());
 
         if (this.FollowRedirects == 0)
         {
@@ -42,6 +38,49 @@ public struct GitRemoteConnectOptions
 
         return this;
     }
+}
+
+[PublicAPI]
+public sealed class GitRemoteConnectOptions
+{
+    private GitRemoteConnectOptionsInternal optionsStruct;
+
+    public IGitRemoteCallbacks? Callbacks
+    {
+        get => this.optionsStruct.Callbacks;
+        set => this.optionsStruct.Callbacks = value;
+    }
+
+    public GitRemoteRedirectType FollowRedirects
+    {
+        get => this.optionsStruct.FollowRedirects;
+        set => this.optionsStruct.FollowRedirects = value;
+    }
+
+    public ImmutableArray<string> CustomHeaders
+    {
+        get => this.optionsStruct.CustomHeaders;
+        set => this.optionsStruct.CustomHeaders = value;
+    }
+
+    public GitProxyOptions? ProxyOptions
+    {
+        get => this.optionsStruct.ProxyOptions;
+        set => this.optionsStruct.ProxyOptions = value;
+    }
+
+    internal GitRemoteConnectOptions Normalize(GitRepository? repository)
+    {
+        return new GitRemoteConnectOptions()
+        {
+            optionsStruct = this.optionsStruct.Normalize(repository)
+        };
+    }
+
+    internal GitRemoteConnectOptionsInternal NormalizeInternal(GitRepository? repository)
+    {
+        return this.optionsStruct.Normalize(repository);
+    }
 
     private static readonly string[] ForbiddenHeaders = [
         "User-Agent",
@@ -56,13 +95,13 @@ public struct GitRemoteConnectOptions
     {
         foreach (string header in customHeaders)
         {
-            if (string.IsNullOrEmpty(header) || header.ContainsAny('\r', '\n'))
+            if (string.IsNullOrEmpty(header) || header.ContainsAny('\r', '\n') || header.IndexOf(':') < 1)
             {
                 throw new GitNetException($"Custom HTTP header '{header}' is malformed!");
             }
 
             string[] forbiddenHeaders = ForbiddenHeaders;
-            for (int i = 0; i < forbiddenHeaders.Length; i++)
+            for (int i = 0; i < forbiddenHeaders.Length; ++i)
             {
                 if (header.StartsWith(forbiddenHeaders[i]))
                 {
@@ -72,9 +111,9 @@ public struct GitRemoteConnectOptions
         }
     }
 
-    internal static GitRemoteConnectOptions FromFetchOptions(GitRemote remote, in GitFetchOptions fetchOptions)
+    internal static GitRemoteConnectOptionsInternal FromFetchOptions(GitRemote remote, in GitFetchOptions fetchOptions)
     {
-        GitRemoteConnectOptions options = new()
+        GitRemoteConnectOptionsInternal options = new()
         {
             Callbacks = fetchOptions.Callbacks,
             ProxyOptions = fetchOptions.ProxyOptions,
@@ -85,9 +124,9 @@ public struct GitRemoteConnectOptions
         return options.Normalize(remote.Repository);
     }
 
-    internal static GitRemoteConnectOptions FromPushOptions(GitRemote remote, in GitPushOptions pushOptions)
+    internal static GitRemoteConnectOptionsInternal FromPushOptions(GitRemote remote, in GitPushOptions pushOptions)
     {
-        GitRemoteConnectOptions options = new()
+        GitRemoteConnectOptionsInternal options = new()
         {
             Callbacks = pushOptions.Callbacks,
             ProxyOptions = pushOptions.ProxyOptions,

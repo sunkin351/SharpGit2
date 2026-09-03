@@ -162,13 +162,13 @@ public sealed partial class GitReference
 
             if (refSpec == null)
             {
-                throw new Git2Exception("Upstream reference name did not match any destination reference Spec!");
+                throw new GitReferenceException("Upstream reference name did not match any destination reference Spec!");
             }
 
             if (!refSpec.TryTransformReverse(upstream.ReferenceName, out mergeRefSpec!))
             {
                 // TODO: Need a descriptive message for this exception
-                throw new Git2Exception("");
+                throw new GitReferenceException("");
             }
         }
 

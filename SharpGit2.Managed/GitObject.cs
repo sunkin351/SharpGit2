@@ -124,7 +124,7 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
             return peeledObject;
         }
 
-        throw new Git2Exception(
+        throw new GitException(
             $"The GitObject of id '{this.Oid}' can not be successfully peeled into a {targetType}!");
     }
 
@@ -134,14 +134,14 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
     /// <param name="path"></param>
     /// <param name="type"></param>
     /// <returns></returns>
-    /// <exception cref="Git2Exception"></exception>
+    /// <exception cref="GitException"></exception>
     public GitObject LookupByPath(string path, GitObjectType type)
     {
         var entry = ((GitTree)this.Peel(GitObjectType.Tree)).GetEntryByPath(path);
 
         if (type != GitObjectType.Any && entry.Type != type)
         {
-            throw new Git2Exception($"Object at path '{path}' is not of the asked-for type {type}.");
+            throw new GitException($"Object at path '{path}' is not of the asked-for type {type}.");
         }
 
         return this.Repository.ObjectLookup(in entry.Oid, GitObjectType.Any);
@@ -175,7 +175,7 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
                     case GitOdbPrefixResult.Ambiguous:
                         continue;
                     case GitOdbPrefixResult.NotFound:
-                        throw new Git2Exception("Existing object was found to not be in the object database!");
+                        throw new GitException("Existing object was found to not be in the object database!");
                 }
 
                 break;

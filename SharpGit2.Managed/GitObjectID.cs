@@ -200,20 +200,22 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static int CompareTo(in GitObjectID left, in GitObjectID right)
     {
-        if (left.Type < right.Type)
+        var type = left.Type;
+
+        if (type < right.Type)
             return -1;
 
-        if (left.Type > right.Type)
+        if (type > right.Type)
             return 1;
 
-        if (left.Type is GitObjectIDType.SHA1 or GitObjectIDType.SHA256)
+        if (type is GitObjectIDType.SHA1 or GitObjectIDType.SHA256)
         {
             if (Vector256.IsHardwareAccelerated)
             {
                 var lVec = Vector256.Create<byte>(left.Id);
                 var rVec = Vector256.Create<byte>(right.Id);
 
-                if (left.Type == GitObjectIDType.SHA1)
+                if (type == GitObjectIDType.SHA1)
                 {
                     // Let's assume any bytes beyond the end of an SHA1 hash are garbage, and ignore them
                     var sha1Mask = Vector256.Create(uint.MaxValue, uint.MaxValue, uint.MaxValue, uint.MaxValue, uint.MaxValue, 0, 0, 0).AsByte();
@@ -221,9 +223,41 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
                     rVec &= sha1Mask;
                 }
 
-                if (lVec != rVec)
+                if (!Vector256.EqualsAll(lVec, rVec))
                 {
                     int idx = Vector256.IndexOfWhereAllBitsSet(~Vector256.Equals(lVec, rVec));
+
+                    return left.Id[idx] - right.Id[idx];
+                }
+            }
+            else if (Vector128.IsHardwareAccelerated)
+            {
+                ref byte leftRef = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in left.Id));
+                ref byte rightRef = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in right.Id));
+
+                var lVec = Vector128.LoadUnsafe(in leftRef, 0);
+                var rVec = Vector128.LoadUnsafe(in rightRef, 0);
+
+                if (!Vector128.EqualsAll(lVec, rVec))
+                {
+                    int idx = Vector128.IndexOfWhereAllBitsSet(~Vector128.Equals(lVec, rVec));
+
+                    return left.Id[idx] - right.Id[idx];
+                }
+
+                lVec = Vector128.LoadUnsafe(in leftRef, 16);
+                rVec = Vector128.LoadUnsafe(in rightRef, 16);
+
+                if (type == GitObjectIDType.SHA1)
+                {
+                    var mask = Vector128.Create(uint.MaxValue, 0, 0, 0).AsByte();
+                    lVec &= mask;
+                    rVec &= mask;
+                }
+
+                if (!Vector128.EqualsAll(lVec, rVec))
+                {
+                    int idx = Vector128.IndexOfWhereAllBitsSet(~Vector128.Equals(lVec, rVec)) + 16;
 
                     return left.Id[idx] - right.Id[idx];
                 }
@@ -231,7 +265,7 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
             else
             {
                 // Let's assume any bytes beyond the end of an SHA1 hash are garbage, and ignore them
-                int size = left.Type.HashSize;
+                int size = type.HashSize;
 
                 var lSpan = ((ReadOnlySpan<byte>)left.Id)[..size];
                 var rSpan = ((ReadOnlySpan<byte>)right.Id)[..size];

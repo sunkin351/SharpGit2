@@ -1,22 +1,33 @@
 ﻿namespace SharpGit2.Managed;
 
-public class Git2Exception : Exception
+/// <summary>
+/// The base exception for all git exceptions
+/// </summary>
+public class GitException : Exception
 {
-    public Git2Exception(string message) : base(message)
+    public GitException(string message) : base(message)
     {
     }
 
-    public Git2Exception(string message, Exception? innerException) : base(message, innerException)
+    public GitException(string message, Exception? innerException) : base(message, innerException)
     {
     }
 }
 
+/// <summary>
+/// An internal error was detected and was unrecoverable.
+/// </summary>
+/// <param name="message"></param>
+/// <param name="innerException"></param>
 internal class GitInternalException(string message, Exception? innerException = null)
-    : Git2Exception($"An internal error has occured within SharpGit2: {message}", innerException)
+    : GitException($"An internal error has occured within SharpGit2: {message}", innerException)
 {
 }
 
-public class GitOSException : Git2Exception
+/// <summary>
+/// An error related to interoperating with the host operating system was detected
+/// </summary>
+public class GitOSException : GitException
 {
     public GitOSException(string message) : base(message)
     {
@@ -32,7 +43,10 @@ public class GitOSException : Git2Exception
     }
 }
 
-public class GitFileSystemException : Git2Exception
+/// <summary>
+/// An error related to operating on the file system was detected
+/// </summary>
+public class GitFileSystemException : GitException
 {
     public GitFileSystemException(string message) : base(message)
     {
@@ -43,7 +57,10 @@ public class GitFileSystemException : Git2Exception
     }
 }
 
-public class GitConfigException : Git2Exception
+/// <summary>
+/// An error related to git configuration files was detected
+/// </summary>
+public class GitConfigException : GitException
 {
     public GitConfigException(string message) : base(message)
     {
@@ -54,7 +71,10 @@ public class GitConfigException : Git2Exception
     }
 }
 
-public class GitReferenceException : Git2Exception
+/// <summary>
+/// An error related to git references was detected
+/// </summary>
+public class GitReferenceException : GitException
 {
     public GitReferenceException(string message) : base(message)
     {
@@ -65,18 +85,24 @@ public class GitReferenceException : Git2Exception
     }
 }
 
-public class GitReferenceExistsException : GitReferenceException
+/// <summary>
+/// Thrown when an object being created already exists. See <see cref="GitRepository.RemoteCollection.Create(string, Uri, string?, Remote.GitRemoteCreateFlags)"/>
+/// </summary>
+public class GitExistsException : GitReferenceException
 {
-    public GitReferenceExistsException(string message) : base(message)
+    public GitExistsException(string message) : base(message)
     {
     }
 
-    public GitReferenceExistsException(string message, Exception innerException) : base(message, innerException)
+    public GitExistsException(string message, Exception innerException) : base(message, innerException)
     {
     }
 }
 
-public class GitObjectDatabaseException : Git2Exception
+/// <summary>
+/// An error related to the object database was detected
+/// </summary>
+public class GitObjectDatabaseException : GitException
 {
     public GitObjectDatabaseException(string message) : base(message)
     {
@@ -87,7 +113,10 @@ public class GitObjectDatabaseException : Git2Exception
     }
 }
 
-public class GitWorktreeException : Git2Exception
+/// <summary>
+/// An error related to worktrees was detected
+/// </summary>
+public class GitWorktreeException : GitException
 {
     public GitWorktreeException(string message) : base(message)
     {
@@ -98,7 +127,10 @@ public class GitWorktreeException : Git2Exception
     }
 }
 
-public class GitIndexException : Git2Exception
+/// <summary>
+/// An error related to the worktree index was detected
+/// </summary>
+public class GitIndexException : GitException
 {
     public GitIndexException(string message) : base(message)
     {
@@ -109,7 +141,10 @@ public class GitIndexException : Git2Exception
     }
 }
 
-public class GitInvalidObjectException : Git2Exception
+/// <summary>
+/// An object of the object database was found to have invalid data
+/// </summary>
+public class GitInvalidObjectException : GitException
 {
     public GitInvalidObjectException() : base("Git object data was found invalid while parsing.")
     {
@@ -128,7 +163,7 @@ public class GitInvalidObjectException : Git2Exception
 /// An exception thrown when a hash collision is detected while writing an object to the Object Database.
 /// Useful for knowing when you'll need to upgrade your repository to use SHA256.
 /// </summary>
-public class GitHashCollisionException : Git2Exception
+public class GitHashCollisionException : GitException
 {
     public GitHashCollisionException()
         : base("A hash collision was detected while writing an object to the Object Database!")
@@ -136,7 +171,10 @@ public class GitHashCollisionException : Git2Exception
     }
 }
 
-public class GitIndexerException : Git2Exception
+/// <summary>
+/// An error related to the indexing of a pack file was detected
+/// </summary>
+public class GitIndexerException : GitException
 {
     public GitIndexerException(string message) : base(message)
     {
@@ -147,14 +185,57 @@ public class GitIndexerException : Git2Exception
     }
 }
 
+/// <summary>
+/// An error related to git network operations was detected
+/// </summary>
 public class GitNetException
-    : Git2Exception
+    : GitException
 {
     public GitNetException(string message) : base(message)
     {
     }
 
     public GitNetException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// A remote of the given name was not found in this repository's configuration
+/// </summary>
+public class GitRemoteNotFoundException : GitException
+{
+    public GitRemoteNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitRemoteNotFoundException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// A reference of the given name was not found in this repository's reference database
+/// </summary>
+public class GitReferenceNotFoundException
+    : GitException
+{
+    public GitReferenceNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitReferenceNotFoundException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+public class GitTreeException : GitException
+{
+    public GitTreeException(string message) : base(message)
+    {
+    }
+
+    public GitTreeException(string message, Exception? innerException) : base(message, innerException)
     {
     }
 }

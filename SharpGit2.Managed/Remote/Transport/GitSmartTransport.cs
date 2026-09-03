@@ -12,7 +12,7 @@ public sealed class GitSmartTransport : GitTransport
 
     public Uri? Url { get; private set; }
 
-    private GitRemoteConnectOptions connectOptions;
+    private GitRemoteConnectOptionsInternal connectOptions;
 
     private GitDirection direction;
 
@@ -78,7 +78,7 @@ public sealed class GitSmartTransport : GitTransport
         this.wrapped = callback(this) ?? throw new GitNetException("Smart sub-transport create callback returned null!");
     }
 
-    public override void Connect(Uri url, GitDirection direction, in GitRemoteConnectOptions options)
+    public override void Connect(Uri url, GitDirection direction, GitRemoteConnectOptions options)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
@@ -92,7 +92,7 @@ public sealed class GitSmartTransport : GitTransport
 
         this.ResetStream(true);
 
-        this.connectOptions = options.Normalize(this.Owner.Repository);
+        this.connectOptions = options.NormalizeInternal(this.Owner.Repository);
         this.Url = url;
         this.direction = direction;
 
@@ -184,7 +184,7 @@ public sealed class GitSmartTransport : GitTransport
         this.disposed = true;
     }
 
-    public override void SetConnectOptions(in GitRemoteConnectOptions options)
+    public override void SetConnectOptions(GitRemoteConnectOptions options)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 

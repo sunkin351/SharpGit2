@@ -1,4 +1,4 @@
-using JetBrains.Annotations;
+using System.Diagnostics;
 
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Remote.Push;
@@ -12,7 +12,7 @@ internal sealed class GitLocalTransport : GitTransport
     private GitDirection direction;
     private volatile int cancelled;
     private GitRepository repository;
-    private GitRemoteConnectOptions connectOptions;
+    private GitRemoteConnectOptionsInternal connectOptions;
     private List<GitRemoteHead> references;
     private bool connected, haveRefs, disposed;
 
@@ -25,7 +25,7 @@ internal sealed class GitLocalTransport : GitTransport
     public override GitObjectIDType OidType => this.repository.ObjectIdType;
     public override bool IsConnected => this.connected;
 
-    public override void Connect(Uri url, GitDirection direction, in GitRemoteConnectOptions options)
+    public override void Connect(Uri url, GitDirection direction, GitRemoteConnectOptions options)
     {
         if (!url.IsFile)
         {
@@ -40,7 +40,7 @@ internal sealed class GitLocalTransport : GitTransport
         if (this.connected)
             return;
 
-        this.connectOptions = options.Normalize(this.owner.Repository);
+        this.connectOptions = options.NormalizeInternal(this.owner.Repository);
 
         this.references.Clear();
 
@@ -80,14 +80,14 @@ internal sealed class GitLocalTransport : GitTransport
         throw new NotImplementedException();
     }
 
-    public override void SetConnectOptions(in GitRemoteConnectOptions options)
+    public override void SetConnectOptions(GitRemoteConnectOptions options)
     {
         if (!this.connected)
         {
             throw new GitNetException("Cannot reconfigure a transport that is not connected!");
         }
 
-        this.connectOptions = options.Normalize(this.owner.Repository);
+        this.connectOptions = options.NormalizeInternal(this.owner.Repository);
     }
 
     public override IEnumerable<GitRemoteHead> EnumerateRemoteReferences()
@@ -99,27 +99,65 @@ internal sealed class GitLocalTransport : GitTransport
     {
         var remoteCallbacks = this.connectOptions.Callbacks;
 
-        string path = this.owner.Url.AbsolutePath;
+        GitRepository? remoteRepo = this.repository;
+        bool shouldDispose = false;
 
-        using var remoteRepo = GitRepository.Open(path);
+        Debug.Assert(remoteRepo != null);
 
-        // Pushing to a non-bare repository isn't supported yet. Supporting it would mean checking the
-        // configuration to see whether the default refusal should be overridden.
-
-        // Only pushing to the current branch is affected, but every push to a non-bare repository is refused
-        if (!remoteRepo.IsBare)
+        if (!this.connected || this.direction != GitDirection.Push)
         {
-            throw new InvalidOperationException("Local push doesn't (yet) support pushing to non-bare repositories.");
+            var path = this.owner.PushUrl ?? this.owner.Url;
+
+            if (path == null)
+            {
+                throw new InvalidOperationException("Push url was not specified???");
+            }
+
+            if (!path.IsFile)
+            {
+                throw new InvalidOperationException("Push url was not a file path!");
+            }
+
+            remoteRepo = GitRepository.Open(path.AbsolutePath);
+            shouldDispose = true;
         }
 
-        string objectsPath = remoteRepo.GetItemPath(GitRepositoryItemType.Objects);
+        try
+        {
+            Debug.Assert(remoteRepo != null);
 
-        push.PackBuilder.WriteTo(Path.Combine(objectsPath, "pack"), 0, (in stats) => remoteCallbacks?.PushTransferProgress(stats.ReceivedObjects, stats.TotalObjects, (long)stats.ReceivedBytes));
+            // Pushing to a non-bare repository isn't supported yet. Supporting it would mean checking the
+            // configuration to see whether the default refusal should be overridden.
 
-        push.UnpackOk = true;
+            // Only pushing to the current branch is affected, but every push to a non-bare repository is refused
+            if (!remoteRepo.IsBare)
+            {
+                throw new InvalidOperationException("Local push doesn't (yet) support pushing to non-bare repositories.");
+            }
 
+            string objectsPath = remoteRepo.GetItemPath(GitRepositoryItemType.Objects);
 
-        throw new NotImplementedException();
+            push.PackBuilder.WriteTo(Path.Combine(objectsPath, "pack"), 0, (in stats) => remoteCallbacks?.PushTransferProgress(stats.ReceivedObjects, stats.TotalObjects, (long)stats.ReceivedBytes));
+
+            push.UnpackOk = true;
+
+            foreach (var spec in push.Specs)
+            {
+                string? reference = spec.RefSpec.Destination;
+
+                LocalPushUpdateRemoteReference(remoteRepo, spec.RefSpec.Source, reference, in spec.LeftOid, in spec.RightOid);
+            }
+
+            throw new NotImplementedException();
+
+        }
+        finally
+        {
+            if (shouldDispose)
+            {
+                remoteRepo.Dispose();
+            }
+        }
     }
 
     public override void NegotiateFetch(GitRepository repository, in GitFetchNegotiation fetchData)
@@ -203,6 +241,23 @@ internal sealed class GitLocalTransport : GitTransport
             head.oid = target.ObjectID;
 
             this.references.Add(head);
+        }
+    }
+
+    private static void LocalPushUpdateRemoteReference(
+        GitRepository remoteRepo,
+        string? leftReference,
+        string? rightReference,
+        in GitObjectID leftOid,
+        in GitObjectID rightOid)
+    {
+        if (!string.IsNullOrEmpty(leftReference))
+        {
+            remoteRepo.References.Create(rightReference, in leftOid, !rightOid.IsZero, null);
+        }
+        else if (remoteRepo.References.TryLookup(rightReference, out var reference))
+        {
+            reference.Delete();
         }
     }
 }

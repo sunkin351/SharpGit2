@@ -1,5 +1,4 @@
 using System.Collections.Frozen;
-using System.Collections.Immutable;
 
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Remote.Push;
@@ -98,7 +97,7 @@ public abstract class GitTransport : IAsyncDisposable
 
     public abstract bool IsConnected { get; }
 
-    public abstract void Connect(Uri url, GitDirection direction, in GitRemoteConnectOptions options);
+    public abstract void Connect(Uri url, GitDirection direction, GitRemoteConnectOptions options);
 
     public virtual Task ConnectAsync(Uri url, GitDirection direction, GitRemoteConnectOptions options, CancellationToken cancellationToken = default)
     {
@@ -135,7 +134,7 @@ public abstract class GitTransport : IAsyncDisposable
         }
     }
 
-    public abstract void SetConnectOptions(in GitRemoteConnectOptions options);
+    public abstract void SetConnectOptions(GitRemoteConnectOptions options);
 
     public abstract IEnumerable<GitRemoteHead> EnumerateRemoteReferences();
 

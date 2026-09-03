@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 
 using SharpGit2.Managed.Tree;
@@ -31,7 +32,7 @@ internal sealed class GitTreeCache
         bool success = this.EntryCount.TryFormat(
             span[1..],
             out int written,
-            provider: System.Globalization.CultureInfo.InvariantCulture);
+            provider: CultureInfo.InvariantCulture);
         Debug.Assert(success);
 
         written += 1;
@@ -40,7 +41,7 @@ internal sealed class GitTreeCache
         success = this.Children.Length.TryFormat(
             span[written..],
             out int written2,
-            provider: System.Globalization.CultureInfo.InvariantCulture);
+            provider: CultureInfo.InvariantCulture);
         Debug.Assert(success);
 
         written += written2;
@@ -79,7 +80,7 @@ internal sealed class GitTreeCache
     {
         if (!TryReadTreeInternal(ref buffer, oidType, out var tree) || buffer.Length > 0)
         {
-            throw new Git2Exception("Corrupted TREE extension in index! (Unexpected trailing data)");
+            throw new GitIndexException("Corrupted TREE extension in index! (Unexpected trailing data)");
         }
 
         return tree;
@@ -220,7 +221,7 @@ internal sealed class GitTreeCache
         tree_out = tree;
 
     corrupted:
-        throw new Git2Exception("Corrupted TREE extension in index!");
+        throw new GitIndexException("Corrupted TREE extension in index!");
     }
 
     private void ReadTreeRecursive(GitTree tree)

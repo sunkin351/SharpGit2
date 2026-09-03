@@ -397,7 +397,7 @@ internal sealed class GitConfigParser : GitParser
     }
 }
 
-public sealed class GitConfigParseException : Git2Exception
+public sealed class GitConfigParseException : GitConfigException
 {
     public GitConfigParseException(string message) : base(message)
     {

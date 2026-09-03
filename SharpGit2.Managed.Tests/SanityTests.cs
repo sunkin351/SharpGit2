@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 
 namespace SharpGit2.Managed.Tests;
 
@@ -161,5 +162,29 @@ public class SanityTests
     public void SingleOrDefault()
     {
         Assert.Throws<InvalidOperationException>(() => ((IEnumerable<int>)[1, 2]).SingleOrDefault());
+    }
+
+    [Fact]
+    public void UriPaths()
+    {
+        var x = new Uri("git://www.github.com");
+
+        Assert.Equal("git", x.Scheme);
+
+        x = new Uri("ssh://www.github.com");
+
+        Assert.Equal("ssh", x.Scheme);
+
+        x = new Uri("file://localhost/home/username");
+        Assert.True(x.IsFile);
+        Assert.Equal("/home/username", x.AbsolutePath);
+    }
+
+    [Fact]
+    public void UnmatchableRegex()
+    {
+        var x = new Regex("$^");
+
+        Assert.DoesNotMatch(x, "x");
     }
 }

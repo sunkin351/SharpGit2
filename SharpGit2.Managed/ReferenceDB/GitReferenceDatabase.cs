@@ -1,4 +1,6 @@
-﻿using SharpGit2.Managed.Config;
+﻿using System.Diagnostics.CodeAnalysis;
+
+using SharpGit2.Managed.Config;
 
 namespace SharpGit2.Managed.ReferenceDB;
 
@@ -66,25 +68,45 @@ public sealed class GitReferenceDatabase : IDisposable
         return this.ThrowIfBackendNotSet().Exists(referenceName);
     }
 
-    internal GitReference? Lookup(string referenceName)
+    internal GitReference Lookup(string referenceName)
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
 
-        var reference = this.ThrowIfBackendNotSet().Lookup(referenceName);
+        var reference = this.ThrowIfBackendNotSet().Lookup(referenceName)
+            ?? throw new GitReferenceNotFoundException($"The reference '{referenceName}' could not be found!");
 
-        reference?.Database = this;
+        reference.Database = this;
 
         return reference;
     }
 
-    internal GitReference? Resolve(string referenceName, int maxDereference)
+    internal bool TryLookup(string referenceName, [NotNullWhen(true)] out GitReference? reference)
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
 
-        var reference = this.Lookup(referenceName);
-
-        if (reference == null)
+        var tmp = this.ThrowIfBackendNotSet().Lookup(referenceName);
+        if (tmp != null)
         {
+            tmp.Database = this;
+            reference = tmp;
+            return true;
+        }
+
+        reference = null;
+        return false;
+    }
+
+    internal GitReference? Resolve(string referenceName, int maxDereference, bool throwOnError)
+    {
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
+        if (!this.TryLookup(referenceName, out var reference))
+        {
+            if (throwOnError)
+            {
+                throw new GitReferenceNotFoundException($"A reference by the name '{referenceName}' does not exist!");
+            }
+
             return null;
         }
 
@@ -99,12 +121,9 @@ public sealed class GitReferenceDatabase : IDisposable
                 return reference;
             }
 
-            var resolved = this.Lookup(reference.SymbolicTarget!);
-
-            if (resolved == null)
-
-                // A symbolic reference whose target doesn't exist is still returned.
+            if (!this.TryLookup(reference.SymbolicTarget!, out var resolved))
             {
+                // A symbolic reference whose target doesn't exist is still returned.
                 return reference;
             }
 
@@ -113,6 +132,11 @@ public sealed class GitReferenceDatabase : IDisposable
 
         if (reference.ReferenceType != GitReferenceType.Direct && maxDereference != 0)
         {
+            if (throwOnError)
+            {
+                throw new GitReferenceException("Max nesting level reached before finding direct reference!");
+            }
+
             return null;
         }
 
@@ -300,7 +324,7 @@ public sealed class GitReferenceDatabase : IDisposable
             return false;
         }
 
-        var resolved = this.Resolve(head.SymbolicTarget!, -1);
+        var resolved = this.Resolve(head.SymbolicTarget!, -1, false);
 
         string name;
         if (resolved == null)

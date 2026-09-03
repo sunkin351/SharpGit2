@@ -1,4 +1,5 @@
 using SharpGit2.Managed.ObjectDB;
+using SharpGit2.Managed.Remote.Transport;
 
 namespace SharpGit2.Managed.Remote;
 
@@ -22,7 +23,7 @@ public interface IGitRemoteCallbacks
     /// </param>
     /// <param name="allowedTypes">The credential types that may be returned.</param>
     /// <returns>The credential.</returns>
-    GitCredential Credentials(Uri url, string? usernameFromUrl, GitCredentialType allowedTypes);
+    GitCredential? Credentials(Uri url, string? usernameFromUrl, GitCredentialType allowedTypes);
 
     /// <summary>
     /// Called when certificate verification fails, so the callback can decide whether the connection proceeds.
@@ -49,4 +50,6 @@ public interface IGitRemoteCallbacks
     void PackProgress(int stage, uint current, uint total);
 
     void RemoteReady(GitRemote gitRemote, GitDirection direction);
+
+    GitTransport? GetTransportForRemote(GitRemote remote, Uri url) => null;
 }

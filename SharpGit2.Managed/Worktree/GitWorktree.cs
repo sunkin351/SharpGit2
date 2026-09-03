@@ -57,22 +57,22 @@ public sealed class GitWorktree
     {
         if (!IsWorktreeDirectory(this.GitDirectoryPath))
         {
-            throw new Git2Exception($"Worktree git directory '{this.GitDirectoryPath}' is not valid!");
+            throw new GitWorktreeException($"Worktree git directory '{this.GitDirectoryPath}' is not valid!");
         }
 
         if (this.ParentPath != null && !Directory.Exists(this.ParentPath))
         {
-            throw new Git2Exception($"Worktree parent directory '{this.ParentPath}' does not exist!");
+            throw new GitWorktreeException($"Worktree parent directory '{this.ParentPath}' does not exist!");
         }
 
         if (!Directory.Exists(this.CommonDirectoryPath))
         {
-            throw new Git2Exception($"Worktree common directory '{this.CommonDirectoryPath}' does not exist!");
+            throw new GitWorktreeException($"Worktree common directory '{this.CommonDirectoryPath}' does not exist!");
         }
 
         if (!Directory.Exists(this.WorktreePath))
         {
-            throw new Git2Exception($"Worktree directory '{this.WorktreePath}' does not exist!");
+            throw new GitWorktreeException($"Worktree directory '{this.WorktreePath}' does not exist!");
         }
     }
 
@@ -171,7 +171,7 @@ public sealed class GitWorktree
             {
                 if (this.IsLocked(out string? reason))
                 {
-                    throw new Git2Exception(
+                    throw new GitWorktreeException(
                         string.IsNullOrEmpty(reason)
                             ? "Locked working tree is not prunable."
                             : "Locked working tree is not prunable. Lock reason: " + reason);
@@ -194,7 +194,7 @@ public sealed class GitWorktree
                 this.Validate();
                 valid = true;
             }
-            catch (Git2Exception e)
+            catch (GitException e)
             {
             }
 
@@ -202,7 +202,7 @@ public sealed class GitWorktree
             {
                 if (throwIfNotPrunable)
                 {
-                    throw new Git2Exception("Not pruning valid working tree!");
+                    throw new GitWorktreeException("Not pruning valid working tree!");
                 }
 
                 return false;

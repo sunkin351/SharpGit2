@@ -559,7 +559,7 @@ internal static partial class FileSystemHelpers
             }
         }
 
-        throw new Git2Exception($"Failed to create temporary file! Filename: '{builder}'");
+        throw new GitFileSystemException($"Failed to create temporary file! Filename: '{builder}'");
     }
 
     public static void MakeTemporary(ref string filename, UnixFileMode mode)
@@ -607,7 +607,7 @@ internal static partial class FileSystemHelpers
             }
         }
 
-        throw new Git2Exception($"Failed to create temporary file! Filename: '{builder}'");
+        throw new GitFileSystemException($"Failed to create temporary file! Filename: '{builder}'");
     }
 
     [StructLayout(LayoutKind.Sequential)]

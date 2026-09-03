@@ -6,12 +6,15 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
+using JetBrains.Annotations;
+
 using SharpGit2.Managed.Config.Backend;
 using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.Transaction;
 
 namespace SharpGit2.Managed.Config;
 
+[PublicAPI]
 public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 {
     internal const string FileNameProgramData = "config";
@@ -385,7 +388,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
             return numericValue != 0;
         }
 
-        throw new Git2Exception($"Failed to parse '{name}' as a boolean value!");
+        throw new GitConfigException($"Failed to parse '{name}' as a boolean value!");
     }
 
     public void Set(string name, bool value)
@@ -409,7 +412,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
             return result;
         }
 
-        throw new Git2Exception($"Failed to parse '{name}' as an Int32 value!");
+        throw new GitConfigException($"Failed to parse '{name}' as an Int32 value!");
     }
 
     public void Set(string name, int value)
@@ -435,7 +438,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
             return result;
         }
 
-        throw new Git2Exception($"Failed to parse '{name}' as an Int64 value!");
+        throw new GitException($"Failed to parse '{name}' as an Int64 value!");
     }
 
     internal void Set(string name, long value)
@@ -787,33 +790,12 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         }
     }
 
-    public void ForEachMatch([StringSyntax("regex")] string regex, Action<GitConfigEntry> callback)
-    {
-        foreach (var entry in this.EnumerateGlob(regex))
-        {
-            callback(entry);
-        }
-    }
-
-    public void ForEachMultiVariable(string name, [StringSyntax("regex")] string regex, Action<GitConfigEntry> callback)
-    {
-        foreach (var entry in this.EnumerateMultiVar(name, regex))
-        {
-            callback(entry);
-        }
-    }
-
-    public IEnumerable<GitConfigEntry> EnumerateMultiVar(string name)
-    {
-        return this.EnumerateMultiVar(name, (Regex?)null);
-    }
-
     public IEnumerable<GitConfigEntry> EnumerateMultiVar(string name, [StringSyntax("regex")] string? regex)
     {
         return this.EnumerateMultiVar(name, regex == null ? null : Utilities.GetCachedRegex(regex));
     }
 
-    public IEnumerable<GitConfigEntry> EnumerateMultiVar(string name, Regex? regex)
+    public IEnumerable<GitConfigEntry> EnumerateMultiVar(string name, Regex? regex = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
@@ -1036,14 +1018,14 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         instance.Unlock(commit);
     }
 
-    public IEnumerable<GitConfigEntry> EnumerateGlob(Regex regex)
+    public IEnumerable<GitConfigEntry> EnumerateRegex(Regex regex)
     {
         return this.Where(x => regex.IsMatch(x.Name));
     }
 
-    public IEnumerable<GitConfigEntry> EnumerateGlob(string regularExpression)
+    public IEnumerable<GitConfigEntry> EnumerateRegex(string regularExpression)
     {
-        return this.Where(x => Regex.IsMatch(x.Name, regularExpression));
+        return this.EnumerateRegex(Utilities.GetCachedRegex(regularExpression));
     }
 
     public IEnumerator<GitConfigEntry> GetEnumerator()

@@ -101,7 +101,7 @@ internal sealed class GitCrlfFilter : IGitFilter
                         crlf_action = CrlfType.AutoInput;
                         break;
                     default:
-                        throw new Git2Exception("Internal Exception! A bug-check has failed!");
+                        throw new GitInternalException("Internal Exception! A bug-check has failed!");
                 }
             }
         }
@@ -295,7 +295,7 @@ internal sealed class GitCrlfFilter : IGitFilter
                 {
                     if (context.safe_crlf != GitConfigMapValues.SafeCrlfWarn)
                     {
-                        throw new Git2Exception(
+                        throw new GitException(
                             string.IsNullOrEmpty(filename)
                                 ? "CRLF would be replaced by LF"
                                 : $"CRLF would be replaced by LF in '{filename}'");
@@ -313,7 +313,7 @@ internal sealed class GitCrlfFilter : IGitFilter
                 {
                     if (context.safe_crlf != GitConfigMapValues.SafeCrlfWarn)
                     {
-                        throw new Git2Exception(
+                        throw new GitException(
                             string.IsNullOrEmpty(filename)
                                 ? "LF would be replaced by CRLF"
                                 : $"LF would be replaced by CRLF in '{filename}'");

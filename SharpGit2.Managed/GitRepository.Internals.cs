@@ -485,7 +485,7 @@ public sealed partial class GitRepository
         {
             if (value.Length == 0)
             {
-                throw new Git2Exception("Working Directory cannot be set to an empty path!");
+                throw new GitException("Working Directory cannot be set to an empty path!");
             }
 
             this.WorkingDirectory = PrettifyPath_Directory(value, this.GitDirectory);
@@ -499,7 +499,7 @@ public sealed partial class GitRepository
             var worktree = Path.GetDirectoryName(this.GitDirectory.AsSpan().TrimEnd('/'));
             if (worktree.IsEmpty)
             {
-                throw new Git2Exception("Invalid worktree path!");
+                throw new GitWorktreeException("Invalid worktree path!");
             }
 
             this.WorkingDirectory = string.Concat(worktree, "/");
@@ -574,7 +574,7 @@ public sealed partial class GitRepository
 
         if (!file.StartsWith(Constants.GitFileContentPrefix))
         {
-            throw new Git2Exception($"The `.git` file at {filePath} is malformed!");
+            throw new GitException($"The `.git` file at {filePath} is malformed!");
         }
 
         file = file.Slice(Constants.GitFileContentPrefix.Length).Trim();
@@ -651,7 +651,10 @@ public sealed partial class GitRepository
 
         try
         {
-            config.ForEachMultiVariable("safe.directory", null, ownershipData.ValidateOwnershipCallback);
+            foreach (var entry in config.EnumerateMultiVar("safe.directory"))
+            {
+                ownershipData.ValidateOwnershipCallback(entry);
+            }
 
             isSafe = ownershipData.IsSafe;
         }
@@ -719,7 +722,7 @@ public sealed partial class GitRepository
 
         if (!isSafe)
         {
-            throw new Git2Exception($"Repository path '{path}' is not owned by the current user.");
+            throw new GitException($"Repository path '{path}' is not owned by the current user.");
         }
     }
 
@@ -901,7 +904,7 @@ public sealed partial class GitRepository
 
         if (string.IsNullOrEmpty(@out.GitDirectory))
         {
-            throw new Git2Exception($"Could not find repository at '{startPath}'!");
+            throw new GitException($"Could not find repository at '{startPath}'!");
         }
     }
 
@@ -1133,12 +1136,12 @@ public sealed partial class GitRepository
         // assume success from here forward
         if (version < 0)
         {
-            throw new Git2Exception("Invalid repository version!");
+            throw new GitException("Invalid repository version!");
         }
 
         if (version > Constants.GitRepositoryMaxVersion)
         {
-            throw new Git2Exception($"Unsupported repository version {version}; Only versions up to {Constants.GitRepositoryMaxVersion} are supported.");
+            throw new GitException($"Unsupported repository version {version}; Only versions up to {Constants.GitRepositoryMaxVersion} are supported.");
         }
 
         return version;
@@ -1160,9 +1163,13 @@ public sealed partial class GitRepository
             return;
         }
 
-        config.ForEachMatch("^extensions\\\\.", entry =>
+        foreach (var entry in config.EnumerateRegex(@"^extensions\."))
         {
-            // TODO: optimize string allocations
+            const string extensionPrefix = "extensions.";
+            Debug.Assert(entry.Name.StartsWith(extensionPrefix));
+
+            var configExtension = entry.Name.AsSpan(extensionPrefix.Length);
+
             foreach (var extension in UserExtensions)
             {
                 var extensionSpan = extension.AsSpan();
@@ -1172,11 +1179,11 @@ public sealed partial class GitRepository
                     extensionSpan = extensionSpan[1..];
                 }
 
-                if (entry.Name == $"extensions.{extensionSpan}")
+                if (configExtension.SequenceEqual(extensionSpan))
                 {
                     if (reject)
                     {
-                        goto Fail;
+                        throw new GitException($"Unsupported extension name {entry.Name}");
                     }
 
                     return;
@@ -1190,10 +1197,7 @@ public sealed partial class GitRepository
                     return;
                 }
             }
-
-        Fail:
-            throw new Git2Exception($"Unsupported extension name {entry.Name}");
-        });
+        }
     }
 
     private void LoadObjectFormat(GitConfig config)
@@ -1206,7 +1210,7 @@ public sealed partial class GitRepository
 
         if (!Enum.TryParse<GitObjectIDType>(entry.Value, true, out var type))
         {
-            throw new Git2Exception($"Unknown object format '{entry.Value}'");
+            throw new GitException($"Unknown object format '{entry.Value}'");
         }
 
         this.ObjectIdType = type;
@@ -1578,14 +1582,14 @@ public sealed partial class GitRepository
 
             if (attributes == null || (attributes & FileAttributes.Normal) == 0)
             {
-                throw new Git2Exception($"Cannot overwrite gitlink file into path '{inDir}'");
+                throw new GitException($"Cannot overwrite gitlink file into path '{inDir}'");
             }
         }
         else
         {
             if (UnixSyscall.lstat(dirpath, out var stat) != 0 || !stat.st_mode.IsRegularFile)
             {
-                throw new Git2Exception($"Cannot overwrite gitlink file into path '{inDir}'");
+                throw new GitException($"Cannot overwrite gitlink file into path '{inDir}'");
             }
         }
 
@@ -1775,7 +1779,7 @@ public sealed partial class GitRepository
             }
             else
             {
-                throw new Git2Exception("Cannot pick working directory for non-bare repository that isn't a '.git' directory!");
+                throw new GitException("Cannot pick working directory for non-bare repository that isn't a '.git' directory!");
             }
         }
         else
@@ -1890,7 +1894,7 @@ public sealed partial class GitRepository
 
     private static void InitCreateOrigin(GitRepository repository, string url)
     {
-        GitRemote.Create(repository, Constants.GitRemoteOrigin, url);
+        GitRemote.Create(repository, Constants.GitRemoteOrigin, new Uri(url), null, default);
     }
 
     internal void ConfigMapLookupCacheClear()

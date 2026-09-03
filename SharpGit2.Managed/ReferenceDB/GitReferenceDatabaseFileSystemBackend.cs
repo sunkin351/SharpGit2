@@ -810,7 +810,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             {
                 if (!FileSystemHelpers.DeleteDirectoryRecursive(newPath))
                 {
-                    throw new Git2Exception("Cannot replace directory that contains existing reference logs");
+                    throw new GitFileSystemException("Cannot replace directory that contains existing reference logs");
                 }
             }
             else
@@ -873,14 +873,14 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     {
         if (!GitPath.PathStringIsValid(this._repository, referenceName, 0, GitPath.DefaultValidation))
         {
-            throw new Git2Exception($"Invalid reference name '{referenceName}'");
+            throw new GitReferenceException($"Invalid reference name '{referenceName}'");
         }
 
         string logPath = ReflogPath(this._repository, referenceName);
 
         if (!File.Exists(logPath))
         {
-            throw new Git2Exception($"Log file for reference '{referenceName}' doesn't exist");
+            throw new GitFileSystemException($"Log file for reference '{referenceName}' doesn't exist");
         }
 
         return new GitFileBuffer(logPath, 0, Constants.ReflogMode);
@@ -1237,7 +1237,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         parseFailed:
             cache.Clear(false);
-            throw new Git2Exception("Corrupted packed references file!");
+            throw new GitReferenceException("Corrupted packed references file!");
         }
         finally
         {
@@ -1404,7 +1404,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     {
         if (!this._repository.IsPathStringValid(referenceName, 0, GitPath.DefaultValidation))
         {
-            throw new Git2Exception($"Invalid reference name '{referenceName}'");
+            throw new GitReferenceException($"Invalid reference name '{referenceName}'");
         }
 
         string baseDir = IsPerWorktreeRef(referenceName) ? this._gitPath! : this._commonPath;
@@ -1461,7 +1461,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                     writer.Write(reference.SymbolicTarget);
                     break;
                 default:
-                    throw new Git2Exception("Internal error!");
+                    throw new GitInternalException("Internal error!");
             }
 
             writer.Write('\n');
@@ -1836,6 +1836,6 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     private static void ThrowCorruptedLooseReference(string? filename)
     {
-        throw new Git2Exception($"Corrupted loose reference file: {filename}");
+        throw new GitReferenceException($"Corrupted loose reference file: {filename}");
     }
 }

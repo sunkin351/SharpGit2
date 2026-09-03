@@ -18,7 +18,7 @@ public sealed class GitPush
 
     public bool UnpackOk;
 
-    public List<(string referenceName, string message)> Status { get; } = [];
+    public List<(string referenceName, string message, bool okay)> Status { get; } = [];
 
     public uint Parallelism;
     public IGitRemoteCallbacks Callbacks;
