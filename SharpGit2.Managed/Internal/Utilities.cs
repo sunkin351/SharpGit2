@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.IO.Compression;
 using System.IO.Hashing;
 using System.Numerics;
@@ -1697,4 +1698,169 @@ internal static partial class Utilities
 
         return value;
     }
+
+    public static bool TryParseDateTimeOffset(ReadOnlySpan<char> input, out DateTimeOffset date)
+    {
+        if (DateTimeOffset.TryParse(input, CultureInfo.InvariantCulture, out date))
+        {
+            return true;
+        }
+
+        // Attempt RFC1123 parse
+        int idx = input.LastIndexOf(' ');
+
+        if (idx < 0)
+        {
+            return false;
+        }
+
+        if (!TryParseZone(input[(idx + 1)..], out var offset))
+        {
+            return false;
+        }
+
+        if (DateTime.TryParseExact(input[..idx], "ddd, dd MMM yyyy HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateTmp))
+        {
+            Debug.Assert(dateTmp.Kind == DateTimeKind.Unspecified);
+
+            date = new DateTimeOffset(dateTmp, offset);
+            return true;
+        }
+
+        return false;
+
+        static bool TryParseZone(ReadOnlySpan<char> zone, out TimeSpan offset)
+        {
+            offset = TimeSpan.Zero;
+
+            switch (zone.Length)
+            {
+                case 5:
+                {
+                    if (zone[0] is not '+' and not '-')
+                    {
+                        return false;
+                    }
+
+                    bool negative = zone[0] == '-';
+
+                    if (!int.TryParse(zone[1..], out int tmp))
+                    {
+                        return false;
+                    }
+
+                    (int hours, int minutes) = int.DivRem(tmp, 100);
+
+                    if ((uint)hours > 14 || (uint)minutes > 59)
+                    {
+                        return false;
+                    }
+
+                    offset = negative ? new TimeSpan(hours, minutes, 0).Negate() : new TimeSpan(hours, minutes, 0);
+
+                    return true;
+                }
+                case 3:
+                {
+                    switch (zone[0] | 0x20)
+                    {
+                        case 'g':
+                            return zone.Equals("GMT", StringComparison.OrdinalIgnoreCase);
+
+                        case 'u':
+                            // Not valid by the spec, but a lot of things still use it anyway
+                            return zone.Equals("UTC", StringComparison.OrdinalIgnoreCase);
+
+                        case 'e':
+                            if (zone.Equals("EST", StringComparison.OrdinalIgnoreCase))
+                            {
+                                offset = new TimeSpan(-5, 0, 0);
+                                return true;
+                            }
+
+                            if (zone.Equals("EDT", StringComparison.OrdinalIgnoreCase))
+                            {
+                                offset = new TimeSpan(-4, 0, 0);
+                                return true;
+                            }
+
+                            return false;
+
+                        case 'c':
+                            if (zone.Equals("CST", StringComparison.OrdinalIgnoreCase))
+                            {
+                                offset = new TimeSpan(-6, 0, 0);
+                                return true;
+                            }
+
+                            if (zone.Equals("CDT", StringComparison.OrdinalIgnoreCase))
+                            {
+                                offset = new TimeSpan(-5, 0, 0);
+                                return true;
+                            }
+
+                            return false;
+
+                        case 'm':
+                            if (zone.Equals("MST", StringComparison.OrdinalIgnoreCase))
+                            {
+                                offset = new TimeSpan(-7, 0, 0);
+                                return true;
+                            }
+
+                            if (zone.Equals("MDT", StringComparison.OrdinalIgnoreCase))
+                            {
+                                offset = new TimeSpan(-6, 0, 0);
+                                return true;
+                            }
+
+                            return false;
+
+                        case 'p':
+                            if (zone.Equals("PST", StringComparison.OrdinalIgnoreCase))
+                            {
+                                offset = new TimeSpan(-8, 0, 0);
+                                return true;
+                            }
+
+                            if (zone.Equals("PDT", StringComparison.OrdinalIgnoreCase))
+                            {
+                                offset = new TimeSpan(-7, 0, 0);
+                                return true;
+                            }
+
+                            return false;
+                    }
+
+                    return false;
+                }
+
+                case 2:
+                    return zone.Equals("UT", StringComparison.OrdinalIgnoreCase);
+
+                case 1:
+                {
+                    char c = zone[0];
+                    switch (c)
+                    {
+                        case >= 'A' and <= 'M' and not 'J':
+                            offset = new TimeSpan(c - 'A' + 1, 0, 0);
+                            return true;
+                        case >= 'N' and <= 'Y':
+                            offset = new TimeSpan(c - 'N' + 1, 0, 0).Negate();
+                            return true;
+                        case 'Z':
+                            return true;
+                    }
+
+                    return false;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    public static readonly SearchValues<char> HexCharacters = SearchValues.Create("0123456789abcdefABCDEF");
+    public static readonly SearchValues<byte> HexCharactersUtf8 = SearchValues.Create("0123456789abcdefABCDEF"u8);
 }

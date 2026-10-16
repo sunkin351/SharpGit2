@@ -237,7 +237,7 @@ internal sealed class GitGrafts
             var line = this.CurrentLine.AsSpan(this._linePos);
 
             if (line.Length >= size
-                && GitObjectID.TryParsePrefix(line.Slice(0, size), out oid, out ushort nibbleLen)
+                && GitObjectID.TryParsePrefix(line.Slice(0, size), out oid, out ushort nibbleLen, type)
                 && nibbleLen == size)
             {
                 this.AdvanceCharacters(size);

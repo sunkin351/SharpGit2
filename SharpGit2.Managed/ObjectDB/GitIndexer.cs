@@ -2,11 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
-using System.IO.Hashing;
-using System.IO.MemoryMappedFiles;
-using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Security.Cryptography;
 
@@ -131,7 +127,7 @@ public sealed class GitIndexer : IDisposable
 
     internal string Name => this.name;
 
-    public void Append(ReadOnlySpan<byte> data, ref GitIndexerProgress stats)
+    public void Append(ReadOnlySpan<byte> data, GitIndexerProgress stats)
     {
         this.AppendToPack(data);
 
@@ -163,17 +159,17 @@ public sealed class GitIndexer : IDisposable
             stats.IndexedObjects = 0;
             stats.TotalObjects = totalObjects;
 
-            this.progressCallback?.Invoke(in stats);
+            this.progressCallback?.Invoke(stats);
         }
 
         while (this.processedObjects < this.objectCount)
         {
-            if (!this.ReadStreamObject(ref stats))
+            if (!this.ReadStreamObject(stats))
                 break;
         }
     }
 
-    public void Commit(ref GitIndexerProgress stats)
+    public void Commit(GitIndexerProgress stats)
     {
         if (!this.parsedHeader)
             throw new InvalidDataException("Incomplete pack header!");
@@ -290,7 +286,7 @@ public sealed class GitIndexer : IDisposable
         return header;
     }
 
-    private bool ReadStreamObject(ref GitIndexerProgress stats)
+    private bool ReadStreamObject(GitIndexerProgress stats)
     {
         var packStream = this.packStream;
         long entryStart = this.readPackPosition;

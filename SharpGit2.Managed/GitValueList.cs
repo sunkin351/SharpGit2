@@ -227,4 +227,92 @@ public struct GitValueList<T>
             return (uint)++this.index < (uint)this.count;
         }
     }
+
+    public void AddRange(IEnumerable<T> elements)
+    {
+        if (elements is ICollection<T> collection)
+        {
+            int currentCount = this.count;
+            int newTotal = currentCount + collection.Count;
+
+            this.EnsureCapacity(newTotal);
+
+            var array = this.array;
+
+            Debug.Assert(array.Length >= newTotal);
+
+            collection.CopyTo(array, currentCount);
+
+            this.count = newTotal;
+        }
+
+        if (elements.TryGetNonEnumeratedCount(out int elementCount))
+        {
+            this.EnsureCapacity(this.count + elementCount);
+        }
+
+        foreach (var element in elements)
+        {
+            this.Add(element);
+        }
+    }
+
+    public void AddRange(ReadOnlySpan<T> elements)
+    {
+        int currentCount = this.count;
+        int newTotal = currentCount + elements.Length;
+
+        this.EnsureCapacity(newTotal);
+
+        var array = this.array;
+
+        Debug.Assert(array.Length >= newTotal);
+
+        elements.CopyTo(array.AsSpan(currentCount));
+
+        this.count = newTotal;
+    }
+
+    public void Remove(T value)
+    {
+        int idx = this.FindIndex(value);
+
+        if (idx >= 0)
+        {
+            this.RemoveAt(idx);
+        }
+    }
+
+    public int FindIndex(T value)
+    {
+        T[] array = this.array;
+        int count = this.count;
+
+        Debug.Assert((uint)count <= (uint)array.Length);
+
+        for (int i = 0; i < count; ++i)
+        {
+            if (EqualityComparer<T>.Default.Equals(array[i], value))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    public T[] ToArray()
+    {
+        int count = this.count;
+        if (count == 0)
+        {
+            return [];
+        }
+
+        var array = new T[count];
+
+        Array.Copy(this.array, array, count);
+
+        return array;
+    }
 }

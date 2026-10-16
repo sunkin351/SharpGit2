@@ -299,7 +299,7 @@ public sealed partial class GitRepository
     private string? Identity_Email;
 
     internal GitGrafts? _grafts;
-    internal GitGrafts? _shallow_grafts;
+    internal GitGrafts? shallowGrafts;
 
     private readonly object?[] configmap_cache = new object?[15];
     private GitSubmoduleCache? _submoduleCache;
@@ -910,17 +910,17 @@ public sealed partial class GitRepository
 
     private void LoadGrafts()
     {
-        if (this._grafts != null && this._shallow_grafts != null)
+        if (this._grafts != null && this.shallowGrafts != null)
         {
             this._grafts.Refresh();
-            this._shallow_grafts.Refresh();
+            this.shallowGrafts.Refresh();
             return;
         }
 
         if (!this.TryGetItemPath(GitRepositoryItemType.Info, out string? path))
         {
             this._grafts ??= new GitGrafts(this.ObjectIdType, null);
-            this._shallow_grafts ??= new GitGrafts(this.ObjectIdType, null);
+            this.shallowGrafts ??= new GitGrafts(this.ObjectIdType, null);
             return;
         }
 
@@ -934,13 +934,13 @@ public sealed partial class GitRepository
         }
 
 
-        if (this._shallow_grafts == null)
+        if (this.shallowGrafts == null)
         {
-            this._shallow_grafts = GitGrafts.Open(GitPath.PosixJoin(this.GitDirectory, "shallow"), this.ObjectIdType);
+            this.shallowGrafts = GitGrafts.Open(GitPath.PosixJoin(this.GitDirectory, "shallow"), this.ObjectIdType);
         }
         else
         {
-            this._shallow_grafts.Refresh();
+            this.shallowGrafts.Refresh();
         }
     }
 
@@ -1955,5 +1955,19 @@ public sealed partial class GitRepository
 
         int maxHexSize = this.ObjectIdType.HexSize;
         return length == GitConfigMapValues.AbbrevFalse ? maxHexSize : Math.Min(length, maxHexSize);
+    }
+
+    internal GitObjectID[] GetShallowRoots()
+    {
+        if (this.shallowGrafts == null)
+        {
+            this.LoadGrafts();
+
+            Debug.Assert(this.shallowGrafts != null);
+        }
+
+        this.shallowGrafts.Refresh();
+
+        return this.shallowGrafts.ObjectIDs.ToArray();
     }
 }

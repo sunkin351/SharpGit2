@@ -34,7 +34,7 @@ public interface IGitRemoteCallbacks
     /// <returns>The decision about the connection.</returns>
     bool CertificateCheck(GitCertificate certificate, bool valid, string host);
 
-    void TransferProgress(in GitIndexerProgress stats);
+    void TransferProgress(GitIndexerProgress stats);
 
     void PushTransferProgress(uint receivedObjects, uint totalObjects, long receivedBytes);
 

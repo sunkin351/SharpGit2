@@ -200,6 +200,17 @@ public class GitNetException
     }
 }
 
+public class GitNetAuthException : GitNetException
+{
+    public GitNetAuthException(string message) : base(message)
+    {
+    }
+
+    public GitNetAuthException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
 /// <summary>
 /// A remote of the given name was not found in this repository's configuration
 /// </summary>
@@ -236,6 +247,43 @@ public class GitTreeException : GitException
     }
 
     public GitTreeException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+public class GitInvalidReferenceNameException : GitException
+{
+    public GitInvalidReferenceNameException(string message) : base(message)
+    {
+    }
+
+    public GitInvalidReferenceNameException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+public class GitObjectNotFoundException : GitException
+{
+    public GitObjectNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitObjectNotFoundException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+public class GitInvalidRevSpecException : GitException
+{
+    public GitInvalidRevSpecException() : this("An invalid revspec was provided!")
+    {
+    }
+
+    public GitInvalidRevSpecException(string message) : base(message)
+    {
+    }
+
+    public GitInvalidRevSpecException(string message, Exception? innerException) : base(message, innerException)
     {
     }
 }

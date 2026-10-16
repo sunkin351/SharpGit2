@@ -43,7 +43,7 @@ public sealed partial class GitReference
             return false;
         }
 
-        var head = this.Owner.GetHead();
+        var head = this.Repository.GetHead();
 
         if (head is null or { ReferenceType: GitReferenceType.Symbolic, ReferenceName: "HEAD" }) // Not found or unborn branch
         {
@@ -62,7 +62,7 @@ public sealed partial class GitReference
 
         string branchReferenceName = this.ReferenceName;
 
-        foreach (var worktree in this.Owner.EnumerateWorktreesInternal())
+        foreach (var worktree in this.Repository.EnumerateWorktreesInternal())
         {
             var head = worktree.References.Lookup(Constants.GitHeadFile);
 
@@ -84,7 +84,7 @@ public sealed partial class GitReference
     {
         upstream = null;
 
-        var owner = this.Owner;
+        var owner = this.Repository;
 
         string? upstreamName = owner.BranchUpstreamName(this.ReferenceName);
 
@@ -113,7 +113,7 @@ public sealed partial class GitReference
             ThrowNotLocalBranch(referenceName);
         }
 
-        var owner = this.Owner;
+        var owner = this.Repository;
         var config = owner.Config;
 
         var shortName = GetBranchName(referenceName);
@@ -192,7 +192,7 @@ public sealed partial class GitReference
         string oldConfigSection = $"branch.{this.BranchGetNameSpan()}";
         string newConfigSection = $"branch.{newName}";
 
-        GitConfig.RenameSection(this.Owner, oldConfigSection, newConfigSection);
+        GitConfig.RenameSection(this.Repository, oldConfigSection, newConfigSection);
 
         return newReference;
     }
@@ -213,7 +213,7 @@ public sealed partial class GitReference
 
         string configSection = $"branch.{this.BranchGetNameSpan()}";
 
-        GitConfig.RenameSection(this.Owner, configSection, null);
+        GitConfig.RenameSection(this.Repository, configSection, null);
 
         this.Delete();
     }

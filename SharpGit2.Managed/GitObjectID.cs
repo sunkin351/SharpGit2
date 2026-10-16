@@ -18,7 +18,7 @@ public enum GitObjectIDType : byte
 }
 
 [PublicAPI]
-public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable
+public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable, ISpanFormattable
 {
     internal const int SHA1HexSize = SHA1.HashSizeInBytes * 2;
     internal const int SHA256HexSize = SHA256.HashSizeInBytes * 2;
@@ -77,6 +77,8 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         return Equals(in this, in other);
     }
 
+    // I don't want dynamic PGO to flag any path in this method as cold, so disable dynamic PGO
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     public static bool Equals(in GitObjectID first, in GitObjectID second)
     {
         if (first.Type != second.Type)
@@ -197,7 +199,8 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         return CompareTo(in this, in other);
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    // I don't want dynamic PGO to flag any path in this method as cold, so disable dynamic PGO
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     public static int CompareTo(in GitObjectID left, in GitObjectID right)
     {
         var type = left.Type;
@@ -212,6 +215,8 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         {
             if (Vector256.IsHardwareAccelerated)
             {
+                Debug.Assert(Vector256<byte>.Count == Unsafe.SizeOf<IdByteArray>());
+
                 var lVec = Vector256.Create<byte>(left.Id);
                 var rVec = Vector256.Create<byte>(right.Id);
 
@@ -232,6 +237,8 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
             }
             else if (Vector128.IsHardwareAccelerated)
             {
+                Debug.Assert(Vector128<byte>.Count * 2 == Unsafe.SizeOf<IdByteArray>());
+
                 ref byte leftRef = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in left.Id));
                 ref byte rightRef = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in right.Id));
 
@@ -242,7 +249,7 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
                 {
                     int idx = Vector128.IndexOfWhereAllBitsSet(~Vector128.Equals(lVec, rVec));
 
-                    return left.Id[idx] - right.Id[idx];
+                    return Unsafe.Add(ref leftRef, idx) - Unsafe.Add(ref rightRef, idx);
                 }
 
                 lVec = Vector128.LoadUnsafe(in leftRef, 16);
@@ -259,18 +266,44 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
                 {
                     int idx = Vector128.IndexOfWhereAllBitsSet(~Vector128.Equals(lVec, rVec)) + 16;
 
-                    return left.Id[idx] - right.Id[idx];
+                    return Unsafe.Add(ref leftRef, idx) - Unsafe.Add(ref rightRef, idx);
                 }
             }
             else
             {
                 // Let's assume any bytes beyond the end of an SHA1 hash are garbage, and ignore them
                 int size = type.HashSize;
+                Debug.Assert((uint)size <= (uint)Unsafe.SizeOf<IdByteArray>());
 
-                var lSpan = ((ReadOnlySpan<byte>)left.Id)[..size];
-                var rSpan = ((ReadOnlySpan<byte>)right.Id)[..size];
+                ref byte leftRef = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in left.Id));
+                ref byte rightRef = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in right.Id));
 
-                return lSpan.SequenceCompareTo(rSpan);
+                while (size >= nuint.Size)
+                {
+                    if (Unsafe.ReadUnaligned<nuint>(ref leftRef) != Unsafe.ReadUnaligned<nuint>(ref rightRef))
+                    {
+                        break;
+                    }
+
+                    leftRef = ref Unsafe.Add(ref leftRef, nuint.Size);
+                    rightRef = ref Unsafe.Add(ref rightRef, nuint.Size);
+                    size -= nuint.Size;
+                }
+
+                while (size > 0)
+                {
+                    int leftVar = leftRef;
+                    int rightVar = rightRef;
+
+                    if (leftVar != rightVar)
+                    {
+                        return leftVar - rightVar;
+                    }
+
+                    leftRef = ref Unsafe.Add(ref leftRef, 1);
+                    rightRef = ref Unsafe.Add(ref rightRef, 1);
+                    size -= 1;
+                }
             }
         }
 
@@ -352,6 +385,35 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         return result;
     }
 
+    public static GitObjectID Parse(ReadOnlySpan<byte> utf8HexString, GitObjectIDType type = GitObjectIDType.Default)
+    {
+        int hexSize = type.HexSize;
+        if (utf8HexString.Length != hexSize)
+        {
+            throw new ArgumentException("Invalid Hex String Length!");
+        }
+
+        GitObjectID result = default;
+        result.Type = type;
+
+        var status = Convert.FromHexString(
+            utf8HexString,
+            result.Id,
+            out int consumed,
+            out int written);
+
+        if (status == OperationStatus.InvalidData)
+        {
+            throw new ArgumentException("Invalid Hex String Content!");
+        }
+
+        Debug.Assert(status == OperationStatus.Done
+                     && consumed == utf8HexString.Length
+                     && written is SHA1.HashSizeInBytes or SHA256.HashSizeInBytes);
+
+        return result;
+    }
+
     public static bool TryParse(
         ReadOnlySpan<char> hexString,
         out GitObjectID id,
@@ -407,12 +469,12 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         return true;
     }
     
-    public static bool TryParsePrefix(ReadOnlySpan<char> hexString, out GitObjectID id, out ushort nibblePrefixLength)
+    public static bool TryParsePrefix(ReadOnlySpan<char> hexString, out GitObjectID id, out ushort nibblePrefixLength, GitObjectIDType type)
     {
         id = default;
         nibblePrefixLength = 0;
 
-        if (hexString.IsEmpty || hexString.Length > MaxHexSize)
+        if (hexString.IsEmpty || hexString.Length > type.HexSize)
         {
             return false;
         }
@@ -440,12 +502,12 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         }
     }
 
-    public static bool TryParsePrefix(ReadOnlySpan<byte> utf8HexString, out GitObjectID id, out ushort nibblePrefixLength)
+    public static bool TryParsePrefix(ReadOnlySpan<byte> utf8HexString, out GitObjectID id, out ushort nibblePrefixLength, GitObjectIDType type)
     {
         id = default;
         nibblePrefixLength = 0;
 
-        if (utf8HexString.IsEmpty || utf8HexString.Length > MaxHexSize)
+        if (utf8HexString.IsEmpty || utf8HexString.Length > type.HexSize)
         {
             return false;
         }

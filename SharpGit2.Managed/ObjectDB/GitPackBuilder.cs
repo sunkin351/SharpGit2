@@ -1,7 +1,5 @@
 using System.Buffers;
 
-using SharpGit2.Managed.Remote;
-
 namespace SharpGit2.Managed.ObjectDB;
 
 public enum GitPackBuilderStage
@@ -105,10 +103,14 @@ public sealed class GitPackBuilder
         throw new NotImplementedException();
     }
 
-    public void SetCallbacks(Action<int, uint, uint> progressCallback)
+    public void SetCallbacks(Action<GitPackBuilderStage, uint, uint> progressCallback)
     {
         throw new NotImplementedException();
     }
 
 
+    public void WriteTo(IGitObjectDatabaseWritePack writePack)
+    {
+        throw new NotImplementedException();
+    }
 }

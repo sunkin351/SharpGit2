@@ -302,7 +302,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     {
     }
 
-    public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback progressCallback)
+    public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback? progressCallback)
     {
         throw new NotSupportedException();
     }

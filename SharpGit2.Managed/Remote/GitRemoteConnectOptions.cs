@@ -77,9 +77,11 @@ public sealed class GitRemoteConnectOptions
         };
     }
 
-    internal GitRemoteConnectOptionsInternal NormalizeInternal(GitRepository? repository)
+    internal static GitRemoteConnectOptionsInternal NormalizeInternal(GitRemoteConnectOptions? options, GitRepository? repository)
     {
-        return this.optionsStruct.Normalize(repository);
+        var internalOptions = options?.optionsStruct ?? default;
+
+        return internalOptions.Normalize(repository);
     }
 
     private static readonly string[] ForbiddenHeaders = [

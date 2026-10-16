@@ -2,8 +2,6 @@ using System.Buffers;
 
 using SharpGit2.Managed.Filter;
 
-using Xunit.v3;
-
 namespace SharpGit2.Managed.Tests.Filters;
 
 public class CrlfRepositoryTests : SharpGit2RepositoryTestBase
@@ -81,12 +79,12 @@ public class CrlfRepositoryTests : SharpGit2RepositoryTestBase
         buffer.ResetWrittenCount();
 
         //  Mix of line endings fails with safecrlf
-        Assert.ThrowsAny<Git2Exception>(() =>
+        Assert.ThrowsAny<GitException>(() =>
             filterList.ApplyToBuffer("Mixed\nup\r\nLF\nand\r\nCRLF\nline-endings.\r\n"u8, buffer));
         Assert.Equal(0, buffer.WrittenCount);
 
         // Normalized \n fails with autocrlf=true when safecrlf=true
-        Assert.ThrowsAny<Git2Exception>(() =>
+        Assert.ThrowsAny<GitException>(() =>
             filterList.ApplyToBuffer("Normal\nLF\nonly\nline-endings.\n"u8, buffer));
         Assert.Equal(0, buffer.WrittenCount);
 

@@ -1,4 +1,5 @@
 ﻿using System.Collections.Immutable;
+using System.Diagnostics;
 
 using JetBrains.Annotations;
 
@@ -18,6 +19,9 @@ public enum GitRemoteAutoTagOption
     All
 }
 
+/// <summary>
+/// WARNING: GitRemote objects are not thread-safe. These objects should only be used in a single thread or async context.
+/// </summary>
 [PublicAPI]
 public sealed class GitRemote : IDisposable, ICloneable
 {
@@ -40,7 +44,7 @@ public sealed class GitRemote : IDisposable, ICloneable
     internal GitValueList<GitRefSpec> referenceSpecs = new(2);
     internal GitValueList<GitRefSpec> activeRefSpecs = new(2);
     internal GitValueList<GitRefSpec> passiveRefSpecs = new(2);
-    internal GitValueList<string> localHeads;
+    internal GitValueList<GitRemoteHead> localHeads;
     internal GitTransport? transport;
     internal GitPush? push;
     internal GitIndexerProgress stats;
@@ -61,6 +65,8 @@ public sealed class GitRemote : IDisposable, ICloneable
     internal GitObjectIDType ObjectIDType => throw new NotImplementedException();
 
     internal GitRemoteCapabilities Capabilities => throw new NotImplementedException();
+
+    private bool operationInProgress;
 
     internal GitRemote(GitRepository? repo, string? name, Uri? url, Uri? pushUrl, GitRemoteAutoTagOption downloadTags)
     {
@@ -293,16 +299,13 @@ public sealed class GitRemote : IDisposable, ICloneable
         return null;
     }
 
-    public void Stop()
-    {
-        throw new NotImplementedException();
-    }
-
     public void Connect(GitDirection direction, GitRemoteConnectOptions options)
     {
         var transport = this.transport;
 
         var url = this.UrlForDirection(direction, options.Callbacks);
+
+
 
         transport ??= options.Callbacks?.GetTransportForRemote(this, url) ?? GitTransport.Create(this, url);
 
@@ -326,14 +329,33 @@ public sealed class GitRemote : IDisposable, ICloneable
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        await transport.ConnectAsync(url, direction, options, cancellationToken);
+        await transport.ConnectAsync(url, direction, options, cancellationToken).ConfigureAwait(false);
 
         this.transport = transport;
+    }
+
+    public void Stop()
+    {
+        throw new NotImplementedException();
     }
 
     public void Disconnect()
     {
         throw new NotImplementedException();
+    }
+
+    public IEnumerable<GitRemoteHead> EnumerateRemoteReferences()
+    {
+        var transport = this.transport ?? throw new InvalidOperationException("This remote is not connected!");
+
+        return transport.EnumerateRemoteReferences();
+    }
+
+    public IAsyncEnumerable<GitRemoteHead> EnumerateRemoteReferencesAsync()
+    {
+        var transport = this.transport ?? throw new InvalidOperationException("This remote is not connected!");
+
+        return transport.EnumerateRemoteReferencesAsync();
     }
 
     internal Uri UrlForDirection(GitDirection direction, IGitRemoteCallbacks? callbacks)
@@ -365,19 +387,182 @@ public sealed class GitRemote : IDisposable, ICloneable
         throw new NotImplementedException();
     }
 
-    internal GitRefSpec MatchingRefSpec(string referenceName)
+    internal GitRefSpec? MatchingRefSpec(string referenceName)
     {
-        throw new NotImplementedException();
+        GitRefSpec? match = null;
+
+        foreach (var spec in this.activeRefSpecs)
+        {
+            if (spec.Push)
+            {
+                continue;
+            }
+
+            if (spec.SourceMatchesNegative(referenceName))
+            {
+                return null;
+            }
+
+            if (match == null && spec.SourceMatches(referenceName))
+            {
+                match = spec;
+            }
+        }
+
+        return match;
     }
 
-    internal GitRefSpec MatchDestinationRefSpec(string referenceName)
+    internal GitRefSpec? MatchDestinationRefSpec(string referenceName)
     {
-        throw new NotImplementedException();
+        foreach (var spec in this.activeRefSpecs)
+        {
+            if (spec.Push)
+            {
+                continue;
+            }
+
+            if (spec.DestinationMatches(referenceName))
+            {
+                return spec;
+            }
+        }
+
+        return null;
     }
 
     internal string GetDefaultBranch()
     {
         throw new NotImplementedException();
+    }
+
+    internal void NegotiateFetch(in GitFetchOptions options)
+    {
+        var transport = this.transport;
+
+        Debug.Assert(transport != null);
+
+        this.needPack = false;
+
+        this.FilterWants(in options);
+
+        if (!this.needPack)
+        {
+            return;
+        }
+
+        this.negotiation.Refs = [.. this.references];
+
+        this.negotiation.ShallowRoots = this.Repository?.GetShallowRoots() ?? [];
+
+        transport.NegotiateFetch(this.Repository, in this.negotiation);
+
+        this.negotiation.Refs = default;
+        this.negotiation.ShallowRoots = null!;
+    }
+
+    private static readonly GitRefSpec FetchTagsSpec = GitRefSpec.Parse("refs/tags/*:refs/tags/*", true),
+        HeadSpec = GitRefSpec.Parse("HEAD", true);
+
+    private void FilterWants(in GitFetchOptions options)
+    {
+        var oidMask = GitRemoteCapabilities.TipOID | GitRemoteCapabilities.ReachableOid;
+
+        var tagOpts = options.DownloadTags;
+        if (tagOpts == GitRemoteAutoTagOption.Unspecified)
+        {
+            tagOpts = this.downloadTags;
+        }
+
+        this.references.Clear();
+
+        if (this.activeRefSpecs.Count == 0)
+        {
+            HeadSpec.DoWhatIMeanOnce(this.references, ref this.activeRefSpecs);
+        }
+
+        List<GitRemoteHead> heads = [.. this.EnumerateRemoteReferences()];
+
+        var remoteCapabilities = this.Capabilities;
+
+        // Handle remote heads
+        foreach (var head in heads)
+        {
+            this.MaybeWant(head, tagOpts);
+        }
+
+        int oidHexSize = this.Repository.ObjectIdType.HexSize;
+        foreach (var spec in this.activeRefSpecs)
+        {
+            if (spec.Source.Length != oidHexSize || spec.Source.ContainsAnyExcept(Utilities.HexCharacters))
+            {
+                continue;
+            }
+
+            if ((remoteCapabilities & oidMask) == 0)
+            {
+                throw new GitNetException("Cannot fetch a specific object from the remote repository!");
+            }
+
+            this.MaybeWantOid(spec);
+        }
+
+        this.MarkLocal();
+    }
+
+    private void MarkLocal()
+    {
+        var odb = this.Repository!.ObjectDatabase;
+
+        if (this.negotiation.Depth != 0 /* a depth of 0 means the full history */)
+        {
+            this.needPack = true;
+        }
+        else
+        {
+            bool needPack = false;
+            foreach (var head in this.references)
+            {
+                if (odb.Exists(in head.oid))
+                {
+                    head.Local = true;
+                }
+                else
+                {
+                    needPack = true;
+                }
+            }
+
+            if (needPack) // Original behavior, doesn't write unless it's writing true
+            {
+                this.needPack = true;
+            }
+        }
+    }
+
+    private void MaybeWant(GitRemoteHead head, GitRemoteAutoTagOption tagOpts)
+    {
+        GitReference.ThrowIfInvalidReferenceName(head.Name, GitReferenceFormat.AllowOneLevel);
+
+        if ((tagOpts == GitRemoteAutoTagOption.All && FetchTagsSpec.SourceMatches(head.Name)) || this.MatchingRefSpec(head.Name) != null)
+        {
+            this.references.Add(head);
+        }
+    }
+
+    private void MaybeWantOid(GitRefSpec spec)
+    {
+        var head = new GitRemoteHead()
+        {
+            oid = GitObjectID.Parse(spec.Source, this.Repository.ObjectIdType)
+        };
+
+        if (spec.Destination != null)
+        {
+            head.Name = spec.Destination;
+        }
+
+        this.localHeads.Add(head);
+        this.references.Add(head);
     }
 
     public GitRemote Clone()
@@ -400,5 +585,18 @@ public sealed class GitRemote : IDisposable, ICloneable
     private static bool IsMalformedHTTPHeader(ReadOnlySpan<char> httpHeader)
     {
         return httpHeader.ContainsAny('\r', '\n') || httpHeader.IndexOf(':') < 1;
+    }
+
+    private void SetOperationInProgress()
+    {
+        if (Interlocked.CompareExchange(ref this.operationInProgress, true, false))
+        {
+            throw new InvalidOperationException("An operation on this GitRemote is already in progress!");
+        }
+    }
+
+    private void ClearOperationInProgress()
+    {
+        Interlocked.Exchange(ref this.operationInProgress, false);
     }
 }

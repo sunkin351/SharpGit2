@@ -1,62 +1,134 @@
+using SharpGit2.Managed.Internal;
+
 namespace SharpGit2.Managed.Remote.Transport.Smart;
 
-internal struct GitPacketCommand
+internal static class GitPacketHelpers
 {
-    public string Command;
-    public string Path;
-    public string Host;
+    public const int PacketLengthSize = 4;
+    public const int PacketMaxSize = ushort.MaxValue;
+
+    public static void WriteHavePacket(this ref Utf8BufferBuilder builder, in GitObjectID oid)
+    {
+        var prefix = "have "u8;
+
+        builder.Write(4 + prefix.Length + oid.IdType.HexSize + 1, "x4");
+        builder.Write(prefix);
+        builder.Write(oid);
+        builder.Write('\n');
+    }
 }
 
-internal struct GitPacketRef
+internal abstract class GitPacket
 {
-    public GitRemoteHead Head;
-    public string Capabilities;
+    public abstract GitPacketType PacketType { get; }
 }
 
-internal struct GitPacketAck
+internal sealed class GitPacketFlush : GitPacket
 {
-    public GitObjectID Oid;
-    public GitAckStatus Status;
+    public static readonly GitPacketFlush Instance = new();
+
+    private GitPacketFlush()
+    {
+    }
+
+    public override GitPacketType PacketType => GitPacketType.Flush;
 }
 
-internal struct GitPacketComment
+internal sealed class GitPacketCommand : GitPacket
 {
-    public string Comment;
+    public override GitPacketType PacketType => GitPacketType.Command;
+
+    public required string Command { get; init; }
+    public required string Path { get; init; }
+    public required string Host { get; init; }
 }
 
-internal struct GitPacketData
+internal sealed class GitPacketRef : GitPacket
 {
-    public byte[] Data;
+    public override GitPacketType PacketType => GitPacketType.Ref;
+
+    public required GitRemoteHead Head { get; init; }
+    public required string? Capabilities { get; init; }
 }
 
-internal struct GitPacketProgress
+internal sealed class GitPacketAck : GitPacket
 {
-    public byte[] Data;
+    public override GitPacketType PacketType => GitPacketType.Ack;
+    public required GitObjectID Oid { get; init; }
+    public required GitAckStatus Status { get; init; }
 }
 
-internal struct GitPacketError
+internal sealed class GitPacketNak : GitPacket
 {
-    public string Error;
+    public static readonly GitPacketNak Instance = new();
+
+    private GitPacketNak()
+    {
+    }
+
+    public override GitPacketType PacketType => GitPacketType.Nak;
 }
 
-internal struct GitPacketOk
+internal sealed class GitPacketComment : GitPacket
 {
-    public string Reference;
+    public override GitPacketType PacketType => GitPacketType.Comment;
+
+    public required string Comment { get; init; }
 }
 
-internal struct GitPacketNG
+internal sealed class GitPacketData : GitPacket
 {
-    public string Reference;
-    public string Message;
+    public override GitPacketType PacketType => GitPacketType.Data;
+
+    public required byte[] Data { get; init; }
 }
 
-internal struct GitPacketUnpack
+internal sealed class GitPacketProgress : GitPacket
 {
-    public bool UnpackOk;
+    public override GitPacketType PacketType => GitPacketType.Progress;
+
+    public required byte[] Data { get; init; }
 }
 
-public struct GitPacketShallow
+internal sealed class GitPacketError : GitPacket
 {
-    public GitObjectID Oid;
+    public override GitPacketType PacketType => GitPacketType.Error;
+
+    public required string Error { get; init; }
 }
 
+internal sealed class GitPacketOk : GitPacket
+{
+    public override GitPacketType PacketType => GitPacketType.Ok;
+
+    public required string Reference { get; init; }
+}
+
+internal sealed class GitPacketNG : GitPacket
+{
+    public override GitPacketType PacketType => GitPacketType.NG;
+
+    public required string Reference { get; init; }
+    public required string Message { get; init; }
+}
+
+internal sealed class GitPacketUnpack : GitPacket
+{
+    public override GitPacketType PacketType => GitPacketType.Unpack;
+
+    public required bool UnpackOkay { get; init; }
+}
+
+internal sealed class GitPacketShallow : GitPacket
+{
+    public override GitPacketType PacketType => GitPacketType.Shallow;
+
+    public required GitObjectID Oid { get; init; }
+}
+
+internal sealed class GitPacketUnshallow : GitPacket
+{
+    public override GitPacketType PacketType => GitPacketType.Unshallow;
+
+    public required GitObjectID Oid { get; init; }
+}

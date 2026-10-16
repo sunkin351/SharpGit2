@@ -333,7 +333,7 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
     {
         Assert.NotNull(reference);
 
-        string refPath = Path.Join(reference.Owner.RepositoryPath, reference.ReferenceName);
+        string refPath = Path.Join(reference.Repository.RepositoryPath, reference.ReferenceName);
 
         return !File.Exists(refPath);
     }
@@ -494,7 +494,7 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
             this.RefreshCalls += 1;
         }
 
-        public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback progressCallback)
+        public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback? progressCallback)
         {
             throw new NotSupportedException();
         }

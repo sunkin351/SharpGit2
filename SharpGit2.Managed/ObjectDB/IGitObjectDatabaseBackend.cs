@@ -5,7 +5,7 @@ using JetBrains.Annotations;
 
 namespace SharpGit2.Managed.ObjectDB;
 
-public delegate void GitIndexerProgressCallback(in GitIndexerProgress stats);
+public delegate void GitIndexerProgressCallback(GitIndexerProgress stats);
 
 [Flags]
 public enum GitOdbBackendSupportedOperations
@@ -135,7 +135,7 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     /// </summary>
     void Refresh();
 
-    IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback progressCallback);
+    IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback? progressCallback);
 
     /// <summary>
     /// If the backend supports pack files, it can create a `multi-pack-index` file that indexes all objects

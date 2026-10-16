@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace SharpGit2.Managed;
@@ -70,9 +71,9 @@ public partial class GitRepository
         (Constants.RefsRemotesDir, "/" + Constants.GitHeadFile)
     ];
 
-    internal GitReference? ReferenceLookupByDWIM(string shorthand)
+    internal bool TryReferenceLookupByDWIM(ReadOnlySpan<char> shorthand, [NotNullWhen(true)] out GitReference? reference)
     {
-        string name = string.IsNullOrEmpty(shorthand) ? Constants.GitHeadFile : shorthand;
+        ReadOnlySpan<char> name = shorthand.IsEmpty ? Constants.GitHeadFile : shorthand;
 
         Span<char> buffer = stackalloc char[128];
 
@@ -91,11 +92,12 @@ public partial class GitRepository
             }
 
             foundValid = true;
-            var reference = this.ReferenceLookupResolved(interpolate.ToStringAndClear());
+            var tmp = this.ReferenceLookupResolved(interpolate.ToStringAndClear());
 
-            if (reference != null)
+            if (tmp != null)
             {
-                return reference;
+                reference = tmp;
+                return true;
             }
         }
 
@@ -104,7 +106,15 @@ public partial class GitRepository
             throw new ArgumentException($"Could not use '{name}' as a valid reference name!");
         }
 
-        return null;
+        reference = null;
+        return false;
+    }
+
+    internal GitReference ReferenceLookupByDWIM(ReadOnlySpan<char> shorthand)
+    {
+        return this.TryReferenceLookupByDWIM(shorthand, out var reference)
+            ? reference
+            : throw new GitReferenceException($"DWIM shorthand {shorthand} could not be resolved to a valid reference!");
     }
 
     internal GitReference? ReferenceLookupResolved(string referenceName, int maxDereference = -1)

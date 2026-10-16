@@ -22,7 +22,7 @@ public partial class GitRepository
         return this.CreateBranch(branchName, commit.Commit, commit.Description, force);
     }
 
-    internal IEnumerable<(GitBranch, GitBranchType)> EnumerateBranches(GitBranchType type)
+    internal IEnumerable<(GitBranch, GitBranchType)> BranchEnumerate(GitBranchType type)
     {
         switch (type)
         {

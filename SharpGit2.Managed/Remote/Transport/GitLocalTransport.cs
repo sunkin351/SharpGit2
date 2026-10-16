@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Remote.Push;
 
@@ -8,10 +6,10 @@ namespace SharpGit2.Managed.Remote.Transport;
 internal sealed class GitLocalTransport : GitTransport
 {
     private GitRemote owner;
-    private string url;
+    private Uri? url;
     private GitDirection direction;
     private volatile int cancelled;
-    private GitRepository repository;
+    private GitRepository? repository;
     private GitRemoteConnectOptionsInternal connectOptions;
     private List<GitRemoteHead> references;
     private bool connected, haveRefs, disposed;
@@ -25,7 +23,7 @@ internal sealed class GitLocalTransport : GitTransport
     public override GitObjectIDType OidType => this.repository.ObjectIdType;
     public override bool IsConnected => this.connected;
 
-    public override void Connect(Uri url, GitDirection direction, GitRemoteConnectOptions options)
+    public override void Connect(Uri url, GitDirection direction, GitRemoteConnectOptions? options)
     {
         if (!url.IsFile)
         {
@@ -40,19 +38,24 @@ internal sealed class GitLocalTransport : GitTransport
         if (this.connected)
             return;
 
-        this.connectOptions = options.NormalizeInternal(this.owner.Repository);
+        // Potentially should be different, as this is primarily for validating http headers
+        // and looking up the config for redirections if not specified, but neither are used in this
+        // local transport implementation for obvious reasons.
+        this.connectOptions = GitRemoteConnectOptions.NormalizeInternal(options, this.owner.Repository);
+
+        this.CancellationToken.ThrowIfCancellationRequested();
 
         this.references.Clear();
 
-        string localPath = url.AbsolutePath;
-
-        this.url = localPath;
+        this.url = url;
         this.direction = direction;
 
-        this.repository = GitRepository.Open(localPath);
+        this.repository = GitRepository.Open(url.AbsolutePath);
 
         try
         {
+            this.CancellationToken.ThrowIfCancellationRequested();
+
             this.StoreReferences();
         }
         catch
@@ -65,19 +68,25 @@ internal sealed class GitLocalTransport : GitTransport
         this.connected = true;
     }
 
-    public override void Cancel()
-    {
-        throw new NotImplementedException();
-    }
-
     public override void Close()
     {
-        throw new NotImplementedException();
+        this.connected = false;
+
+        this.repository?.Dispose();
+        this.repository = null;
+
+        this.url = null;
     }
 
     public override void Dispose()
     {
-        throw new NotImplementedException();
+        if (this.disposed)
+            return;
+
+        this.references.Clear();
+        this.Close();
+
+        this.disposed = true;
     }
 
     public override void SetConnectOptions(GitRemoteConnectOptions options)
@@ -87,7 +96,7 @@ internal sealed class GitLocalTransport : GitTransport
             throw new GitNetException("Cannot reconfigure a transport that is not connected!");
         }
 
-        this.connectOptions = options.NormalizeInternal(this.owner.Repository);
+        this.connectOptions = GitRemoteConnectOptions.NormalizeInternal(options, this.owner.Repository);
     }
 
     public override IEnumerable<GitRemoteHead> EnumerateRemoteReferences()
@@ -99,69 +108,69 @@ internal sealed class GitLocalTransport : GitTransport
     {
         var remoteCallbacks = this.connectOptions.Callbacks;
 
-        GitRepository? remoteRepo = this.repository;
-        bool shouldDispose = false;
+        using var remoteRepo = GitRepository.Open(this.url!.AbsolutePath);
 
-        Debug.Assert(remoteRepo != null);
+        // Pushing to a non-bare repository isn't supported yet. Supporting it would mean checking the
+        // configuration to see whether the default refusal should be overridden.
 
-        if (!this.connected || this.direction != GitDirection.Push)
+        // Only pushing to the current branch is affected, but every push to a non-bare repository is refused
+        if (!remoteRepo.IsBare)
         {
-            var path = this.owner.PushUrl ?? this.owner.Url;
-
-            if (path == null)
-            {
-                throw new InvalidOperationException("Push url was not specified???");
-            }
-
-            if (!path.IsFile)
-            {
-                throw new InvalidOperationException("Push url was not a file path!");
-            }
-
-            remoteRepo = GitRepository.Open(path.AbsolutePath);
-            shouldDispose = true;
+            throw new InvalidOperationException("Local push doesn't (yet) support pushing to non-bare repositories.");
         }
 
-        try
+        string objectsPath = remoteRepo.GetItemPath(GitRepositoryItemType.Objects);
+
+        push.PackBuilder.WriteTo(Path.Combine(objectsPath, "pack"), 0, (stats) => remoteCallbacks?.PushTransferProgress(stats.ReceivedObjects, stats.TotalObjects, (long)stats.ReceivedBytes));
+
+        push.UnpackOk = true;
+
+        foreach (var spec in push.Specs)
         {
-            Debug.Assert(remoteRepo != null);
+            string? reference = spec.RefSpec.Destination;
+            string statusMessage = "";
+            bool okay = true;
 
-            // Pushing to a non-bare repository isn't supported yet. Supporting it would mean checking the
-            // configuration to see whether the default refusal should be overridden.
-
-            // Only pushing to the current branch is affected, but every push to a non-bare repository is refused
-            if (!remoteRepo.IsBare)
+            try
             {
-                throw new InvalidOperationException("Local push doesn't (yet) support pushing to non-bare repositories.");
-            }
-
-            string objectsPath = remoteRepo.GetItemPath(GitRepositoryItemType.Objects);
-
-            push.PackBuilder.WriteTo(Path.Combine(objectsPath, "pack"), 0, (in stats) => remoteCallbacks?.PushTransferProgress(stats.ReceivedObjects, stats.TotalObjects, (long)stats.ReceivedBytes));
-
-            push.UnpackOk = true;
-
-            foreach (var spec in push.Specs)
-            {
-                string? reference = spec.RefSpec.Destination;
-
                 LocalPushUpdateRemoteReference(remoteRepo, spec.RefSpec.Source, reference, in spec.LeftOid, in spec.RightOid);
             }
-
-            throw new NotImplementedException();
-
-        }
-        finally
-        {
-            if (shouldDispose)
+            catch (GitInvalidReferenceNameException)
             {
-                remoteRepo.Dispose();
+                statusMessage = "funny refname";
+                okay = false;
             }
+            catch (GitReferenceNotFoundException)
+            {
+                statusMessage = "Remote branch not found to delete";
+                okay = false;
+            }
+            catch (Exception e)
+            {
+                statusMessage = e.Message;
+                okay = false;
+            }
+
+            push.Status.Add((reference!, statusMessage, okay));
+        }
+
+        if (push.Specs.Count > 0)
+        {
+            var url = this.url;
+            this.Close();
+            this.Connect(url, GitDirection.Push, null);
         }
     }
 
     public override void NegotiateFetch(GitRepository repository, in GitFetchNegotiation fetchData)
     {
+        if (fetchData.Depth != 0)
+        {
+            throw new GitNetException("Shallow fetch is not supported by the local transport!");
+        }
+
+
+
         throw new NotImplementedException();
     }
 
@@ -170,16 +179,94 @@ internal sealed class GitLocalTransport : GitTransport
         return [];
     }
 
-    public override void DownloadPack(GitRepository repository, ref GitIndexerProgress stats)
+    public override void DownloadPack(GitRepository repository, GitIndexerProgress stats)
     {
-        throw new NotImplementedException();
+        var remoteRepository = this.repository!;
+
+        var walk = new GitRevWalk(remoteRepository);
+        walk.Sorting(GitRevWalk.SortType.Time);
+
+        var builder = new GitPackBuilder(remoteRepository);
+
+        builder.SetCallbacks(this.DownloadPack_Counting);
+
+        stats.TotalObjects = 0;
+        stats.IndexedObjects = 0;
+        stats.ReceivedObjects = 0;
+        stats.ReceivedBytes = 0;
+
+        foreach (var rhead in this.references)
+        {
+            var obj = remoteRepository.Objects.Lookup(in rhead.oid);
+
+            if (obj is GitCommit)
+            {
+                walk.Push(in rhead.oid);
+            }
+            else
+            {
+                builder.InsertRecursive(in rhead.oid, rhead.Name);
+            }
+        }
+
+        foreach (var reference in repository.References)
+        {
+            if (reference.ReferenceType == GitReferenceType.Direct)
+            {
+                // TODO: Handle not found and invalid
+                walk.Hide(in reference.DirectTarget);
+            }
+        }
+
+        builder.InsertWalk(walk);
+
+        var callbacks = this.connectOptions.Callbacks;
+
+        var odb = repository.ObjectDatabase;
+
+        callbacks?.SideBandProgress($"Counting objects {builder.ObjectCount}\n");
+
+        using var writePack = odb.WritePack(callbacks == null ? null : callbacks.TransferProgress);
+
+        // Auto-detect
+        builder.SetParallelism(0);
+
+        builder.WriteTo(writePack);
+
+        writePack.Commit(stats);
+    }
+
+    private void DownloadPack_Counting(GitPackBuilderStage stage, uint current, uint total)
+    {
+        if (this.connectOptions.Callbacks is not { } callbacks)
+        {
+            return;
+        }
+
+        string progressInfo = "";
+        switch (stage)
+        {
+            case GitPackBuilderStage.AddingObjects:
+                progressInfo = $"Counting objects {current}\r";
+                break;
+            case GitPackBuilderStage.Deltafication:
+            {
+                float percent = (float)((double)current / total * 100);
+                progressInfo = current == total
+                    ? $"Compressing objects: {percent:0.0} ({current}/{total}), done\n"
+                    : $"Compressing objects: {percent:0.0} ({current}/{total})\r";
+                break;
+            }
+        }
+
+        callbacks.SideBandProgress(progressInfo);
     }
 
     private void StoreReferences()
     {
         this.references.Clear();
 
-        var names = this.repository.References.EnumerateReferenceNames().Order();
+        var names = this.repository!.References.EnumerateReferenceNames().Order();
 
         if (this.direction == GitDirection.Fetch)
         {
@@ -188,6 +275,12 @@ internal sealed class GitLocalTransport : GitTransport
 
         foreach (string name in names)
         {
+            if (this.CancellationToken.IsCancellationRequested)
+            {
+                this.references.Clear();
+                throw new OperationCanceledException(this.CancellationToken);
+            }
+
             this.AddReference(name);
         }
 

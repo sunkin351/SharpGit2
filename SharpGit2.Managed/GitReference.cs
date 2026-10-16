@@ -37,7 +37,7 @@ public sealed partial class GitReference : IComparable<GitReference>
     internal const GitReferenceFormat PrecomposeUnicodeFlag = (GitReferenceFormat)(1 << 16);
     internal const GitReferenceFormat ValidationDisableFlag = (GitReferenceFormat)(1 << 15);
 
-    public GitRepository Owner => this.ThrowIfDatabaseIsNull().Repository;
+    public GitRepository Repository => this.ThrowIfDatabaseIsNull().Repository;
 
     internal GitReferenceDatabase? Database { get; set; }
     public string ReferenceName { get; }
@@ -61,7 +61,7 @@ public sealed partial class GitReference : IComparable<GitReference>
 
     public bool IsUnbornHead => this.ReferenceType != GitReferenceType.Direct
                                 && this.ReferenceName == Constants.GitHeadFile
-                                && this.Owner.References.LookupResolved(this.SymbolicTarget!) == null;
+                                && this.Repository.References.LookupResolved(this.SymbolicTarget!) == null;
 
     internal GitReference(
         string referenceName,
@@ -221,14 +221,28 @@ public sealed partial class GitReference : IComparable<GitReference>
         return newRef;
     }
 
-    public GitReference? Resolve()
+    public GitReference Resolve()
     {
-        return this.ReferenceType switch
+        if (this.TryResolve(out var result))
         {
-            GitReferenceType.Direct => this, // Git Reference objects should be immutable
-            GitReferenceType.Symbolic => this.Owner.References.LookupResolved(this.SymbolicTarget!),
+            return result;
+        }
+
+        throw new GitReferenceException("This reference could not be resolved to a direct reference!");
+    }
+
+    public bool TryResolve([NotNullWhen(true)] out GitReference? result)
+    {
+        var tmp = this.ReferenceType switch
+        {
+            // Git Reference objects in memory should be immutable, and as such, returning this instance should not be a problem
+            GitReferenceType.Direct => this,
+            GitReferenceType.Symbolic => this.Repository.References.LookupResolved(this.SymbolicTarget!),
             _ => throw new InvalidOperationException("Invalid Reference!")
         };
+
+        result = tmp;
+        return tmp != null;
     }
 
     public GitObject Peel(GitObjectType targetType = GitObjectType.Any)
@@ -242,11 +256,11 @@ public sealed partial class GitReference : IComparable<GitReference>
         {
             if (targetType != GitObjectType.Tag && !resolved.peel.IsZero)
             {
-                target = this.Owner.Objects.Lookup(in resolved.peel);
+                target = this.Repository.Objects.Lookup(in resolved.peel);
             }
             else
             {
-                target = this.Owner.Objects.Lookup(in resolved.directTarget);
+                target = this.Repository.Objects.Lookup(in resolved.directTarget);
             }
         }
         catch (Exception e)
@@ -318,7 +332,7 @@ public sealed partial class GitReference : IComparable<GitReference>
     private static readonly SearchValues<char> _invalidChars = SearchValues.Create(
         "\0\u0001\u0002\u0003\u0004\u0005\u0006\a\b\t\n\v\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\e\u001c\u001d\u001e\u001f ~^:\\?[");
 
-    private static readonly SearchValues<string> _invalidSequences = SearchValues.Create(["..", "@{"], StringComparison.Ordinal);
+    private static readonly SearchValues<string> _invalidSequences = SearchValues.Create(["..", "@{", "//"], StringComparison.Ordinal);
 
     internal static bool NormalizeReferenceName(
         IBufferWriter<char>? buffer,
@@ -409,7 +423,7 @@ public sealed partial class GitReference : IComparable<GitReference>
             {
                 if (throwIfInvalid)
                 {
-                    ThrowInvalidSpec("Reference name cannot contain the sequences \"..\" or \"@{\"");
+                    ThrowInvalidSpec("Reference name cannot contain the sequences \"..\", \"@{\" or \"//\" (empty segment)");
                 }
 
                 return false;
@@ -447,7 +461,7 @@ public sealed partial class GitReference : IComparable<GitReference>
 
             Span<Range> segments = segmentCount > 8 ? new Range[segmentCount] : stackalloc Range[8];
 
-            segmentCount = referenceName.Split(segments, '/', StringSplitOptions.RemoveEmptyEntries);
+            segmentCount = referenceName.Split(segments, '/', StringSplitOptions.None);
 
             if (segmentCount == 1)
             {
@@ -498,6 +512,8 @@ public sealed partial class GitReference : IComparable<GitReference>
             foreach (var range in segments)
             {
                 var segment = referenceName[range];
+
+                Debug.Assert(segment.Length > 0);
 
                 if (segment.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
                 {
@@ -622,7 +638,7 @@ public sealed partial class GitReference : IComparable<GitReference>
         [DoesNotReturn]
         static void ThrowInvalidSpec(string message)
         {
-            throw new ArgumentException(message, nameof(referenceName));
+            throw new GitInvalidReferenceNameException(message);
         }
     }
 

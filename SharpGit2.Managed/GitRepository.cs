@@ -10,6 +10,7 @@ using Microsoft.IO;
 using SharpGit2.Managed.Attributes;
 using SharpGit2.Managed.Config;
 using SharpGit2.Managed.Index;
+using SharpGit2.Managed.ReferenceDB;
 using SharpGit2.Managed.Remote;
 using SharpGit2.Managed.Submodule;
 using SharpGit2.Managed.Tree;
@@ -658,6 +659,11 @@ public sealed partial class GitRepository : IDisposable
         throw new NotImplementedException();
     }
 
+    public GitObject? RevParseSingle(string spec)
+    {
+        return GitRevParse.RevParse(this, spec).Item1;
+    }
+
     public BranchCollection Branches => new(this);
 
     [PublicAPI]
@@ -677,7 +683,7 @@ public sealed partial class GitRepository : IDisposable
 
         public IEnumerable<(GitBranch, GitBranchType)> EnumerateBranches(GitBranchType type)
         {
-            return parentRepository.EnumerateBranches(type);
+            return parentRepository.BranchEnumerate(type);
         }
 
         public GitReference? Lookup(string branchName, GitBranchType type)
@@ -719,6 +725,36 @@ public sealed partial class GitRepository : IDisposable
         public GitObject LookupPrefix(in GitObjectID id, ushort prefixLength, GitObjectType type = GitObjectType.Any)
         {
             return parentRepository.ObjectLookupPrefix(in id, prefixLength, type);
+        }
+
+        public bool TryLookup(in GitObjectID id, [NotNullWhen(true)] out GitObject? resultObject, GitObjectType type = GitObjectType.Any)
+        {
+            // TODO: rework to not need to catch an exception
+            try
+            {
+                resultObject = parentRepository.ObjectLookup(in id, type);
+                return true;
+            }
+            catch (GitObjectNotFoundException)
+            {
+                resultObject = null;
+                return false;
+            }
+        }
+
+        public bool TryLookupPrefix(in GitObjectID id, ushort prefixLength, out GitObject? resultObject, GitObjectType type = GitObjectType.Any)
+        {
+            // TODO: rework to not need to catch an exception
+            try
+            {
+                resultObject = parentRepository.ObjectLookupPrefix(in id, prefixLength, type);
+                return true;
+            }
+            catch (GitObjectNotFoundException)
+            {
+                resultObject = null;
+                return false;
+            }
         }
 
         public GitBlob LookupBlob(in GitObjectID id)
@@ -850,6 +886,17 @@ public sealed partial class GitRepository : IDisposable
         public GitReference? LookupByDWIM(string shorthand)
         {
             return parentRepository.ReferenceLookupByDWIM(shorthand);
+        }
+
+        /// <summary>
+        /// Attempt lookup by "Do what I mean"
+        /// </summary>
+        /// <param name="shorthand"></param>
+        /// <param name="reference"></param>
+        /// <returns></returns>
+        public bool TryLookupByDwim(string shorthand, [NotNullWhen(true)] out GitReference? reference)
+        {
+            return parentRepository.TryReferenceLookupByDWIM(shorthand, out reference);
         }
 
         public bool Exists(string referenceName)
@@ -1061,5 +1108,17 @@ public sealed partial class GitRepository : IDisposable
         {
             parentRepository.RemoteAddSpec(remoteName, refSpec, true);
         }
+    }
+
+    public ReferenceLogCollection ReferenceLogs => new(this);
+
+    public struct ReferenceLogCollection(GitRepository parentRepository)
+    {
+        public GitReferenceLog Read(string referenceName)
+        {
+            throw new NotImplementedException();
+        }
+
+
     }
 }

@@ -9,7 +9,7 @@ public enum GitPacketType
     Ack,
     Nak,
     Comment,
-    Err,
+    Error,
     Data,
     Progress,
     Ok,

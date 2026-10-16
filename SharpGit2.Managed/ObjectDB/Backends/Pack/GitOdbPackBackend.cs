@@ -3,9 +3,6 @@ using System.Collections;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
-using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
-
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
@@ -333,7 +330,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         }
     }
 
-    public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback progressCallback)
+    public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback? progressCallback)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
@@ -659,14 +656,14 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
             this.Indexer.Dispose();
         }
 
-        public void Append(ReadOnlySpan<byte> data, ref GitIndexerProgress stats)
+        public void Append(ReadOnlySpan<byte> data, GitIndexerProgress stats)
         {
-            this.Indexer.Append(data, ref stats);
+            this.Indexer.Append(data, stats);
         }
 
-        public void Commit(ref GitIndexerProgress stats)
+        public void Commit(GitIndexerProgress stats)
         {
-            this.Indexer.Commit(ref stats);
+            this.Indexer.Commit(stats);
         }
     }
 }

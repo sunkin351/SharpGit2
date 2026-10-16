@@ -3,12 +3,15 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 
 using JetBrains.Annotations;
 
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Tree;
+
+using ValueCollections;
 
 namespace SharpGit2.Managed;
 
@@ -73,7 +76,7 @@ public sealed class GitCommit : GitObject
 
         InlineArray4<GitObjectID> idBuffer = default;
 
-        using (var list = ValueCollections.ValueList<GitObjectID>.FromBuffer(idBuffer))
+        using (var list = ValueList<GitObjectID>.FromBuffer(idBuffer))
         {
             while (data.StartsWith(header))
             {
@@ -262,5 +265,35 @@ public sealed class GitCommit : GitObject
         {
             messageEncoding.GetBytes(message, destination);
         }
+    }
+
+    public GitCommit GetParent(int index)
+    {
+        var parents = ImmutableCollectionsMarshal.AsArray(this.Parents);
+        if (parents != null && (uint)index < (uint)parents.Length)
+        {
+            return (GitCommit)this.Repository.ObjectLookup(in parents[index], GitObjectType.Commit);
+        }
+
+        throw new IndexOutOfRangeException("Invalid parent index!");
+    }
+
+    public GitCommit NthGenerationAncestor(int n)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(n);
+
+        if (n == 0)
+            return this;
+
+        var current = this; // No need to duplicate, objects should not be modifiable.
+
+        while (n > 0)
+        {
+            current = current.GetParent(0);
+
+            n -= 1;
+        }
+
+        return current;
     }
 }

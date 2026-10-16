@@ -60,7 +60,7 @@ public partial class GitRepository
                 return obj;
             }
 
-            throw new GitObjectDatabaseException("Object database does not contain the given object ID!");
+            throw new GitObjectNotFoundException("Object database does not contain the given object ID!");
         }, (this, type));
     }
 

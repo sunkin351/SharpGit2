@@ -10,14 +10,15 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Cache;
-using SharpGit2.Managed.CommitGraph;
-using SharpGit2.Managed.Filter;
-using SharpGit2.Managed.Internal;
-
 using Mono.Unix.Native;
 
+using SharpGit2.Managed.Cache;
+using SharpGit2.Managed.CommitGraph;
 using SharpGit2.Managed.Config;
+using SharpGit2.Managed.Filter;
+using SharpGit2.Managed.Internal;
+using SharpGit2.Managed.ObjectDB.Backends.Loose;
+using SharpGit2.Managed.ObjectDB.Backends.Pack;
 
 namespace SharpGit2.Managed.ObjectDB;
 
@@ -854,7 +855,7 @@ public sealed class GitObjectDatabase : IDisposable
         throw new GitObjectDatabaseException($"The object id {id} was not found in the object database!");
     }
 
-    public IGitObjectDatabaseWritePack WritePack(GitIndexerProgressCallback progressCallback)
+    public IGitObjectDatabaseWritePack WritePack(GitIndexerProgressCallback? progressCallback)
     {
         List<Exception>? exceptions = null;
 
@@ -1213,21 +1214,21 @@ public sealed class GitObjectDatabase : IDisposable
         string objectsDir,
         in GitObjectDatabaseLooseBackendOptions options)
     {
-        return new Backends.Loose.GitOdbLooseBackend(objectsDir, in options);
+        return new GitOdbLooseBackend(objectsDir, in options);
     }
 
     public static IGitObjectDatabaseBackend PackBackend(
         string objectsDir,
         in GitObjectDatabasePackBackendOptions options)
     {
-        return new Backends.Pack.GitOdbPackBackend(objectsDir, in options);
+        return new GitOdbPackBackend(objectsDir, in options);
     }
 
     public static IGitObjectDatabaseBackend OnePackBackend(
         string indexFile,
         in GitObjectDatabasePackBackendOptions options)
     {
-        return Backends.Pack.GitOdbPackBackend.OpenOnePack(indexFile, in options);
+        return GitOdbPackBackend.OpenOnePack(indexFile, in options);
     }
 
     private GitObjectType ObjectTypeFast(in GitObjectID id)

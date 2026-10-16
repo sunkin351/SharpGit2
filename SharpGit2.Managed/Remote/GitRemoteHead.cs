@@ -3,7 +3,7 @@ namespace SharpGit2.Managed.Remote;
 /// <summary>
 /// Describes a reference advertised by a remote server, as listed when the remote's references are enumerated.
 /// </summary>
-public struct GitRemoteHead
+public class GitRemoteHead
 {
     /// <summary>
     /// Is this available locally?

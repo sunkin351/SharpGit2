@@ -1,10 +1,13 @@
 using System.Collections.Frozen;
 
+using JetBrains.Annotations;
+
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Remote.Push;
 
 namespace SharpGit2.Managed.Remote.Transport;
 
+[PublicAPI]
 public abstract class GitTransport : IAsyncDisposable
 {
     private static readonly FrozenDictionary<string, Func<GitRemote, GitTransport>> BuiltInTransports = new Dictionary<string, Func<GitRemote, GitTransport>>(StringComparer.OrdinalIgnoreCase)
@@ -91,18 +94,42 @@ public abstract class GitTransport : IAsyncDisposable
         throw new NotImplementedException();
     }
 
+    public CancellationToken CancellationToken { get; set; }
+
     public abstract GitRemoteCapabilities Capabilities { get; }
 
     public abstract GitObjectIDType OidType { get; }
 
     public abstract bool IsConnected { get; }
 
-    public abstract void Connect(Uri url, GitDirection direction, GitRemoteConnectOptions options);
+    public abstract void Connect(Uri url, GitDirection direction, GitRemoteConnectOptions? options);
 
     public virtual Task ConnectAsync(Uri url, GitDirection direction, GitRemoteConnectOptions options, CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
             return Task.FromCanceled(cancellationToken);
+
+        CancellationTokenSource? combinedSource = null;
+        var thisToken = this.CancellationToken;
+        bool switchedToken = false;
+
+        if (cancellationToken.CanBeCanceled)
+        {
+            if (thisToken.CanBeCanceled)
+            {
+                if (!thisToken.Equals(cancellationToken))
+                {
+                    combinedSource = CancellationTokenSource.CreateLinkedTokenSource(thisToken, cancellationToken);
+                    this.CancellationToken = combinedSource.Token;
+                    switchedToken = true;
+                }
+            }
+            else
+            {
+                this.CancellationToken = cancellationToken;
+                switchedToken = true;
+            }
+        }
 
         try
         {
@@ -113,9 +140,16 @@ public abstract class GitTransport : IAsyncDisposable
         {
             return Task.FromException(e);
         }
-    }
+        finally
+        {
+            if (switchedToken)
+            {
+                this.CancellationToken = thisToken;
+            }
 
-    public abstract void Cancel();
+            combinedSource?.Dispose();
+        }
+    }
 
     public abstract void Close();
 
@@ -138,13 +172,67 @@ public abstract class GitTransport : IAsyncDisposable
 
     public abstract IEnumerable<GitRemoteHead> EnumerateRemoteReferences();
 
+    public virtual IAsyncEnumerable<GitRemoteHead> EnumerateRemoteReferencesAsync(CancellationToken cancel = default)
+    {
+        cancel.ThrowIfCancellationRequested();
+
+        return this.EnumerateRemoteReferences().ToAsyncEnumerable();
+    }
+
     public abstract void Push(GitPush push);
+
+    public virtual Task PushAsync(GitPush push, CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled(cancellationToken);
+
+        CancellationTokenSource? combinedSource = null;
+        var thisToken = this.CancellationToken;
+        bool switchedToken = false;
+
+        if (cancellationToken.CanBeCanceled)
+        {
+            if (thisToken.CanBeCanceled)
+            {
+                if (!thisToken.Equals(cancellationToken))
+                {
+                    combinedSource = CancellationTokenSource.CreateLinkedTokenSource(thisToken, cancellationToken);
+                    this.CancellationToken = combinedSource.Token;
+                    switchedToken = true;
+                }
+            }
+            else
+            {
+                this.CancellationToken = cancellationToken;
+                switchedToken = true;
+            }
+        }
+
+        try
+        {
+            this.Push(push);
+            return Task.CompletedTask;
+        }
+        catch (Exception e)
+        {
+            return Task.FromException(e);
+        }
+        finally
+        {
+            if (switchedToken)
+            {
+                this.CancellationToken = thisToken;
+            }
+
+            combinedSource?.Dispose();
+        }
+    }
 
     public abstract void NegotiateFetch(GitRepository repository, in GitFetchNegotiation fetchData);
 
     public abstract IEnumerable<GitObjectID> GetShallowRoots();
 
-    public abstract void DownloadPack(GitRepository repository, ref GitIndexerProgress stats);
+    public abstract void DownloadPack(GitRepository repository, GitIndexerProgress stats);
 
     public void SmartCertificateCheck(GitCertificate certificate, bool valid, string hostname)
     {

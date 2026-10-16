@@ -1,6 +1,9 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.IO.MemoryMappedFiles;
+using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace SharpGit2.Managed.Tests;
@@ -186,5 +189,70 @@ public class SanityTests
         var x = new Regex("$^");
 
         Assert.DoesNotMatch(x, "x");
+    }
+
+    [Fact]
+    public void DateTests()
+    {
+        const string dateString = "Wed, 06 May 2026 12:30:00 +0200";
+
+        Assert.True(Utilities.TryParseDateTimeOffset(dateString, out var date));
+
+        Assert.Equal(6, date.Day);
+        Assert.Equal(5, date.Month);
+        Assert.Equal(2026, date.Year);
+
+        Assert.Equal(12, date.Hour);
+        Assert.Equal(30, date.Minute);
+        Assert.Equal(2 * 60, date.TotalOffsetMinutes);
+    }
+
+    [Fact]
+    public void CustomHttpRequestResponseMediaTypes()
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, (Uri?)null);
+
+        var content = new ByteArrayContent(new byte[5]);
+
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/x-git-upload-pack-request");
+
+        request.Content = content;
+
+        Assert.Empty(request.Headers.Accept);
+
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/x-git-upload-pack-result"));
+
+        Assert.Single(request.Headers.Accept);
+    }
+
+    [Fact]
+    public void ReadOnlySequenceIterating()
+    {
+        var builder = new StringBuilder();
+
+        builder.Append('a', 32);
+
+        builder.Append('b', 64);
+
+        using var cancel = new CancellationTokenSource(1000);
+
+        var seq = builder.ToReadOnlySequence();
+
+        Assert.Equal(builder.Length, seq.Length);
+
+        var position = seq.Start;
+
+        while (seq.TryGet(ref position, out var block))
+        {
+            cancel.Token.ThrowIfCancellationRequested();
+        }
+    }
+
+    [Fact]
+    public void IntParseAcceptsHex()
+    {
+        int value = int.Parse("ABCD", NumberStyles.HexNumber, null);
+
+        Assert.Equal(0xABCD, value);
     }
 }
