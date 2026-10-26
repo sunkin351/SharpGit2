@@ -9,14 +9,41 @@ using JetBrains.Annotations;
 
 namespace SharpGit2.Managed;
 
+/// <summary>
+/// The hash algorithm used to produce a <see cref="GitObjectID"/>.
+/// </summary>
+/// <remarks>
+/// <see cref="SHA1"/> is deliberately the zero value, so that <c>default(GitObjectID)</c> is a valid all-zero SHA-1 ID.
+/// </remarks>
 [PublicAPI]
 public enum GitObjectIDType : byte
 {
-    SHA1 = 1,
-    SHA256 = 2,
+    /// <summary>SHA-1, producing 20-byte (40 hexadecimal digit) object IDs.</summary>
+    SHA1 = 0,
+
+    /// <summary>SHA-256, producing 32-byte (64 hexadecimal digit) object IDs.</summary>
+    SHA256 = 1,
+
+    /// <summary>The algorithm used when none is specified. Currently <see cref="SHA1"/>.</summary>
     Default = SHA1
 }
 
+/// <summary>
+/// A Git object ID: the hash of an object's contents, together with the algorithm that produced it.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The ID is stored in a fixed 32-byte buffer regardless of algorithm. For <see cref="GitObjectIDType.SHA1"/> only the
+/// first 20 bytes are significant; equality, hashing, comparison, zero-checks and formatting all ignore the rest.
+/// </para>
+/// <para>
+/// The struct is intentionally mutable. Code that changes <see cref="IdType"/> or writes to <see cref="Id"/> directly
+/// is responsible for keeping the two consistent.
+/// </para>
+/// <para>
+/// <c>default(GitObjectID)</c> is an all-zero <see cref="GitObjectIDType.Default"/> (SHA-1) ID.
+/// </para>
+/// </remarks>
 [PublicAPI]
 public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattable, ISpanFormattable
 {
@@ -25,26 +52,70 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
     internal const int MaxByteSizeConst = SHA256.HashSizeInBytes;
 
+    /// <summary>The number of hexadecimal digits in the longest supported ID (SHA-256).</summary>
     public static int MaxHexSize => SHA256HexSize;
+
+    /// <summary>The number of bytes in the longest supported ID (SHA-256), and the size of <see cref="Id"/>.</summary>
     public static int MaxByteSize => MaxByteSizeConst;
 
-    public static GitObjectID Zero => default;
-
+    /// <summary>The algorithm of this ID. Exposed publicly through <see cref="IdType"/>, which validates assignments.</summary>
     internal GitObjectIDType Type;
+
+    /// <summary>
+    /// The raw ID bytes. Always <see cref="MaxByteSize"/> bytes long; for SHA-1 IDs only the first 20 are significant.
+    /// </summary>
     public IdByteArray Id;
 
+    /// <summary>
+    /// Initialize a GitObjectID to 0 of the specified SHA type.
+    /// </summary>
+    /// <param name="type">The hash algorithm of the new ID.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a defined <see cref="GitObjectIDType"/> value.</exception>
+    public GitObjectID(GitObjectIDType type)
+    {
+        if (type is not (GitObjectIDType.SHA1 or GitObjectIDType.SHA256))
+        {
+            throw new ArgumentOutOfRangeException(nameof(type));
+        }
+
+        this.Type = type;
+        this.Id = default;
+    }
+
+    /// <summary>
+    /// Initialize a GitObjectID from a complete, raw ID value.
+    /// </summary>
+    /// <param name="type">The hash algorithm that produced <paramref name="idBytes"/>.</param>
+    /// <param name="idBytes">The raw (not hexadecimal) ID bytes. Must be exactly the hash size of <paramref name="type"/>.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a defined <see cref="GitObjectIDType"/> value.</exception>
+    /// <exception cref="ArgumentException"><paramref name="idBytes"/> is not exactly the hash size of <paramref name="type"/>.</exception>
     public GitObjectID(GitObjectIDType type, ReadOnlySpan<byte> idBytes)
     {
         switch (type)
         {
             case GitObjectIDType.SHA1:
-                ArgumentOutOfRangeException.ThrowIfNotEqual(idBytes.Length, SHA1.HashSizeInBytes);
+                if (idBytes.Length != SHA1.HashSizeInBytes)
+                {
+                    throw new ArgumentException(
+                        $"A SHA1 object ID must be exactly {SHA1.HashSizeInBytes} bytes long, but {idBytes.Length} bytes were provided.",
+                        nameof(idBytes));
+                }
+
                 break;
             case GitObjectIDType.SHA256:
-                ArgumentOutOfRangeException.ThrowIfNotEqual(idBytes.Length, SHA256.HashSizeInBytes);
+                if (idBytes.Length != SHA256.HashSizeInBytes)
+                {
+                    throw new ArgumentException(
+                        $"A SHA256 object ID must be exactly {SHA256.HashSizeInBytes} bytes long, but {idBytes.Length} bytes were provided.",
+                        nameof(idBytes));
+                }
+
                 break;
             default:
-                throw new ArgumentOutOfRangeException(nameof(type));
+                throw new ArgumentOutOfRangeException(
+                    nameof(type),
+                    type,
+                    "The object ID type must be a defined GitObjectIDType value (SHA1 or SHA256).");
         }
 
         this = default;
@@ -52,12 +123,19 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         idBytes.CopyTo(this.Id);
     }
 
+    /// <summary>
+    /// The hash algorithm of this ID.
+    /// </summary>
+    /// <remarks>
+    /// Setting this changes how <see cref="Id"/> is interpreted but does not modify the bytes themselves.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The value assigned is not a defined <see cref="GitObjectIDType"/> value.</exception>
     public GitObjectIDType IdType
     {
         get => this.Type;
         set
         {
-            if (!Enum.IsDefined(value))
+            if (value is not (GitObjectIDType.SHA1 or GitObjectIDType.SHA256))
             {
                 Throw();
             }
@@ -71,19 +149,35 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         }
     }
 
+    /// <summary>
+    /// Determines whether this ID is equal to another.
+    /// </summary>
+    /// <param name="other">The ID to compare with.</param>
+    /// <returns><see langword="true"/> if both IDs use the same algorithm and have identical significant bytes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly bool Equals(GitObjectID other)
     {
         return Equals(in this, in other);
     }
 
+    /// <summary>
+    /// Determines whether two IDs are equal, without copying either.
+    /// </summary>
+    /// <param name="first">The first ID.</param>
+    /// <param name="second">The second ID.</param>
+    /// <returns>
+    /// <see langword="true"/> if both IDs use the same algorithm and have identical significant bytes.
+    /// IDs with an invalid algorithm value are never equal.
+    /// </returns>
     // I don't want dynamic PGO to flag any path in this method as cold, so disable dynamic PGO
     [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     public static bool Equals(in GitObjectID first, in GitObjectID second)
     {
         if (first.Type != second.Type)
+        {
             return false;
-        
+        }
+
         ref byte firstRef = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in first.Id));
         ref byte secondRef = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in second.Id));
 
@@ -122,11 +216,16 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         return false;
     }
 
+    /// <summary>
+    /// Returns a hash code over the significant bytes of the ID, consistent with <see cref="Equals(GitObjectID)"/>.
+    /// </summary>
+    /// <remarks>
+    /// Hash codes are randomized per process and must not be persisted.
+    /// </remarks>
+    /// <returns>The hash code.</returns>
     public readonly override int GetHashCode()
     {
         HashCode hash = new();
-
-        hash.Add(this.Type);
 
         if (this.Type is GitObjectIDType.SHA1 or GitObjectIDType.SHA256)
         {
@@ -137,15 +236,28 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
             hash.AddBytes(idSpan);
         }
+        else
+        {
+            hash.Add(this.Type);
+        }
 
         return hash.ToHashCode();
     }
 
+    /// <summary>The text produced when formatting an ID whose algorithm value is not a defined <see cref="GitObjectIDType"/>.</summary>
+    private const string InvalidTypeString = "<Invalid ID Type>";
+
+    /// <summary>
+    /// Formats the ID as a lowercase hexadecimal string.
+    /// </summary>
+    /// <returns>
+    /// 40 hexadecimal digits for SHA-1, or 64 for SHA-256. <c>"&lt;Invalid ID Type&gt;"</c> if the algorithm value is not valid.
+    /// </returns>
     public readonly override string ToString()
     {
         if (this.Type is not GitObjectIDType.SHA1 and not GitObjectIDType.SHA256)
         {
-            return "<Invalid ID Type>";
+            return InvalidTypeString;
         }
 
         ReadOnlySpan<byte> span = this.Id;
@@ -156,11 +268,33 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         return Convert.ToHexStringLower(span);
     }
 
+    /// <summary>
+    /// Formats the ID as a lowercase hexadecimal string. Implements <see cref="IFormattable"/>.
+    /// </summary>
+    /// <remarks>
+    /// Format specifiers and format providers are not currently supported, so this always returns the same string as <see cref="ToString()"/>.
+    /// </remarks>
+    /// <param name="format">Presently ignored.</param>
+    /// <param name="formatProvider">Presently ignored.</param>
+    /// <returns>
+    /// 40 hexadecimal digits for SHA-1, or 64 for SHA-256. <c>"&lt;Invalid ID Type&gt;"</c> if the algorithm value is not valid.
+    /// </returns>
     public readonly string ToString(string? format, IFormatProvider? formatProvider)
     {
         return this.ToString();
     }
 
+    /// <summary>
+    /// Formats the ID as lowercase hexadecimal into a character span.
+    /// </summary>
+    /// <param name="destination">The span to write to.</param>
+    /// <param name="charsWritten">The number of characters written, or 0 if <paramref name="destination"/> was too small.</param>
+    /// <param name="format">Presently ignored.</param>
+    /// <param name="provider">Presently ignored.</param>
+    /// <returns>
+    /// <see langword="true"/> if the output fit in <paramref name="destination"/>; otherwise <see langword="false"/>.
+    /// Output matches <see cref="ToString()"/>, including the text produced for an invalid algorithm value.
+    /// </returns>
     public readonly bool TryFormat(
         Span<char> destination,
         out int charsWritten,
@@ -169,36 +303,89 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
     {
         if (this.Type is not GitObjectIDType.SHA1 and not GitObjectIDType.SHA256)
         {
-            throw new InvalidOperationException("The ID Type of this GitObjectID has not been set!");
+            if (InvalidTypeString.TryCopyTo(destination))
+            {
+                charsWritten = InvalidTypeString.Length;
+                return true;
+            }
+
+            charsWritten = 0;
+            return false;
         }
 
         ReadOnlySpan<byte> idSpan = this.Id;
 
-        if (this.Type != GitObjectIDType.SHA256)
+        if (this.Type == GitObjectIDType.SHA1)
             idSpan = idSpan[..SHA1.HashSizeInBytes];
 
         return Convert.TryToHexStringLower(idSpan, destination, out charsWritten);
     }
 
+    /// <summary>
+    /// Formats the ID as lowercase hexadecimal into a UTF-8 byte span.
+    /// </summary>
+    /// <param name="utf8Destination">The span to write to.</param>
+    /// <param name="bytesWritten">The number of bytes written, or 0 if <paramref name="utf8Destination"/> was too small.</param>
+    /// <param name="format">Presently ignored.</param>
+    /// <param name="provider">Presently ignored.</param>
+    /// <returns>
+    /// <see langword="true"/> if the output fit in <paramref name="utf8Destination"/>; otherwise <see langword="false"/>.
+    /// Output matches <see cref="ToString()"/>, including the text produced for an invalid algorithm value.
+    /// </returns>
     public readonly bool TryFormat(
         Span<byte> utf8Destination,
         out int bytesWritten,
         ReadOnlySpan<char> format = default,
         IFormatProvider? provider = null)
     {
+        if (this.Type is not (GitObjectIDType.SHA1 or GitObjectIDType.SHA256))
+        {
+            var invalidTypeString = "<Invalid ID Type>"u8;
+            if (invalidTypeString.TryCopyTo(utf8Destination))
+            {
+                bytesWritten = invalidTypeString.Length;
+                return true;
+            }
+
+            bytesWritten = 0;
+            return false;
+        }
+
         ReadOnlySpan<byte> idSpan = this.Id;
 
-        if (this.Type != GitObjectIDType.SHA256)
+        if (this.Type == GitObjectIDType.SHA1)
             idSpan = idSpan[..SHA1.HashSizeInBytes];
 
         return Convert.TryToHexStringLower(idSpan, utf8Destination, out bytesWritten);
     }
 
+    /// <summary>
+    /// Compares this ID to another.
+    /// </summary>
+    /// <param name="other">The ID to compare with.</param>
+    /// <returns>
+    /// A negative value if this ID sorts before <paramref name="other"/>, zero if they sort equally, or a positive value if it sorts after.
+    /// Only the sign of the result is meaningful. See <see cref="CompareTo(in GitObjectID, in GitObjectID)"/> for the ordering.
+    /// </returns>
     public readonly int CompareTo(GitObjectID other)
     {
         return CompareTo(in this, in other);
     }
 
+    /// <summary>
+    /// Compares two IDs, without copying either.
+    /// </summary>
+    /// <remarks>
+    /// IDs are ordered first by algorithm (SHA-1 before SHA-256), then lexicographically by their significant bytes,
+    /// treated as unsigned. Within one algorithm this matches the order of the IDs' hexadecimal representations.
+    /// Two IDs sharing an invalid algorithm value compare as equal.
+    /// </remarks>
+    /// <param name="left">The first ID.</param>
+    /// <param name="right">The second ID.</param>
+    /// <returns>
+    /// A negative value if <paramref name="left"/> sorts before <paramref name="right"/>, zero if they sort equally,
+    /// or a positive value if it sorts after. Only the sign of the result is meaningful.
+    /// </returns>
     // I don't want dynamic PGO to flag any path in this method as cold, so disable dynamic PGO
     [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     public static int CompareTo(in GitObjectID left, in GitObjectID right)
@@ -310,13 +497,14 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         return 0;
     }
 
+    /// <summary>
+    /// Whether every significant byte of the ID is zero.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The algorithm value of this ID is not a defined <see cref="GitObjectIDType"/> value.</exception>
     public readonly bool IsZero
     {
         get
         {
-            if (this.Type == 0)
-                return true;
-
             ref byte reference = ref Unsafe.As<IdByteArray, byte>(ref Unsafe.AsRef(in this.Id));
             
             switch (this.Type)
@@ -363,12 +551,20 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         }
     }
 
+    /// <summary>
+    /// Parses a full-length hexadecimal string into an ID.
+    /// </summary>
+    /// <param name="hexString">The hexadecimal digits, in either case. Must be exactly the hex length of <paramref name="type"/> (40 for SHA-1, 64 for SHA-256).</param>
+    /// <param name="type">The hash algorithm the string represents.</param>
+    /// <returns>The parsed ID.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a defined <see cref="GitObjectIDType"/> value.</exception>
+    /// <exception cref="ArgumentException"><paramref name="hexString"/> is the wrong length, or contains characters that are not hexadecimal digits.</exception>
     public static GitObjectID Parse(ReadOnlySpan<char> hexString, GitObjectIDType type = GitObjectIDType.Default)
     {
         int hexSize = type.HexSize;
         if (hexString.Length != hexSize)
         {
-            throw new ArgumentException("Invalid Hex String Length!");
+            throw new ArgumentException("Invalid Hex String Length!", nameof(hexString));
         }
 
         GitObjectID result = default;
@@ -377,14 +573,24 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
         if (status == OperationStatus.InvalidData)
         {
-            throw new ArgumentException("Invalid Hex String Content!");
+            throw new ArgumentException("Invalid Hex String Content!", nameof(hexString));
         }
         
-        Debug.Assert(status == OperationStatus.Done && consumed == hexString.Length && written is SHA1.HashSizeInBytes or SHA256.HashSizeInBytes);
+        Debug.Assert(status == OperationStatus.Done
+                     && consumed == hexString.Length
+                     && written == type.HashSize);
 
         return result;
     }
 
+    /// <summary>
+    /// Parses a full-length UTF-8 hexadecimal string into an ID.
+    /// </summary>
+    /// <param name="utf8HexString">The UTF-8 hexadecimal digits, in either case. Must be exactly the hex length of <paramref name="type"/> (40 for SHA-1, 64 for SHA-256).</param>
+    /// <param name="type">The hash algorithm the string represents.</param>
+    /// <returns>The parsed ID.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a defined <see cref="GitObjectIDType"/> value.</exception>
+    /// <exception cref="ArgumentException"><paramref name="utf8HexString"/> is the wrong length, or contains bytes that are not hexadecimal digits.</exception>
     public static GitObjectID Parse(ReadOnlySpan<byte> utf8HexString, GitObjectIDType type = GitObjectIDType.Default)
     {
         int hexSize = type.HexSize;
@@ -409,11 +615,19 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
         Debug.Assert(status == OperationStatus.Done
                      && consumed == utf8HexString.Length
-                     && written is SHA1.HashSizeInBytes or SHA256.HashSizeInBytes);
+                     && written == type.HashSize);
 
         return result;
     }
 
+    /// <summary>
+    /// Attempts to parse a full-length hexadecimal string into an ID.
+    /// </summary>
+    /// <param name="hexString">The hexadecimal digits, in either case. Must be exactly the hex length of <paramref name="type"/> (40 for SHA-1, 64 for SHA-256).</param>
+    /// <param name="id">The parsed ID, or <c>default</c> if parsing failed.</param>
+    /// <param name="type">The hash algorithm the string represents.</param>
+    /// <returns><see langword="true"/> if <paramref name="hexString"/> was parsed; <see langword="false"/> if it was the wrong length or not hexadecimal.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a defined <see cref="GitObjectIDType"/> value.</exception>
     public static bool TryParse(
         ReadOnlySpan<char> hexString,
         out GitObjectID id,
@@ -428,7 +642,7 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         }
 
         id.Type = type;
-        var status = Convert.FromHexString(hexString, id.Id, out var consumed, out var written);
+        var status = Convert.FromHexString(hexString, id.Id, out int consumed, out int written);
 
         if (status == OperationStatus.InvalidData)
         {
@@ -436,11 +650,21 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
             return false;
         }
         
-        Debug.Assert(status == OperationStatus.Done && consumed == hexString.Length && written is SHA1.HashSizeInBytes or SHA256.HashSizeInBytes);
+        Debug.Assert(status == OperationStatus.Done
+                     && consumed == hexString.Length
+                     && written == type.HashSize);
 
         return true;
     }
     
+    /// <summary>
+    /// Attempts to parse a full-length UTF-8 hexadecimal string into an ID.
+    /// </summary>
+    /// <param name="utf8HexString">The UTF-8 hexadecimal digits, in either case. Must be exactly the hex length of <paramref name="type"/> (40 for SHA-1, 64 for SHA-256).</param>
+    /// <param name="id">The parsed ID, or <c>default</c> if parsing failed.</param>
+    /// <param name="type">The hash algorithm the string represents.</param>
+    /// <returns><see langword="true"/> if <paramref name="utf8HexString"/> was parsed; <see langword="false"/> if it was the wrong length or not hexadecimal.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a defined <see cref="GitObjectIDType"/> value.</exception>
     public static bool TryParse(
         ReadOnlySpan<byte> utf8HexString,
         out GitObjectID id,
@@ -454,6 +678,7 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
             return false;
         }
 
+        id.Type = type;
         var status = Convert.FromHexString(utf8HexString, id.Id, out var consumed, out var written);
 
         if (status == OperationStatus.InvalidData)
@@ -464,11 +689,25 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
         Debug.Assert(status == OperationStatus.Done
                      && consumed == utf8HexString.Length
-                     && written == SHA1.HashSizeInBytes);
+                     && written == type.HashSize);
 
         return true;
     }
     
+    /// <summary>
+    /// Attempts to parse an abbreviated hexadecimal string into an ID holding just that prefix.
+    /// </summary>
+    /// <remarks>
+    /// The prefix occupies the start of <paramref name="id"/>; all remaining bits are zero, including the low half of the
+    /// last byte when the prefix has an odd number of digits. <paramref name="nibblePrefixLength"/> records how many
+    /// digits are meaningful.
+    /// </remarks>
+    /// <param name="hexString">The hexadecimal digits, in either case. Must be non-empty and no longer than the hex length of <paramref name="type"/>.</param>
+    /// <param name="id">The prefix ID, with its algorithm set to <paramref name="type"/>, or <c>default</c> if parsing failed.</param>
+    /// <param name="nibblePrefixLength">The number of hexadecimal digits parsed, or 0 if parsing failed.</param>
+    /// <param name="type">The hash algorithm the prefix belongs to.</param>
+    /// <returns><see langword="true"/> if <paramref name="hexString"/> was parsed; <see langword="false"/> if it was empty, too long, or not hexadecimal.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a defined <see cref="GitObjectIDType"/> value.</exception>
     public static bool TryParsePrefix(ReadOnlySpan<char> hexString, out GitObjectID id, out ushort nibblePrefixLength, GitObjectIDType type)
     {
         id = default;
@@ -481,6 +720,7 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
         Span<byte> output = id.Id;
 
+        id.Type = type;
         var status = Convert.FromHexString(hexString, output, out int consumed, out int written);
 
         switch (status)
@@ -494,14 +734,33 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
                 status = Convert.FromHexString([hexString[^1], '0'], output.Slice(written), out _, out _);
 
-                Debug.Assert(status == OperationStatus.Done); // assume all the data was verified on the first call
-                goto case OperationStatus.Done;
+                if (status == OperationStatus.Done)
+                {
+                    goto case OperationStatus.Done;
+                }
+
+                goto default;
 
             default:
+                id = default;
                 return false;
         }
     }
 
+    /// <summary>
+    /// Attempts to parse an abbreviated UTF-8 hexadecimal string into an ID holding just that prefix.
+    /// </summary>
+    /// <remarks>
+    /// The prefix occupies the start of <paramref name="id"/>; all remaining bits are zero, including the low half of the
+    /// last byte when the prefix has an odd number of digits. <paramref name="nibblePrefixLength"/> records how many
+    /// digits are meaningful.
+    /// </remarks>
+    /// <param name="utf8HexString">The UTF-8 hexadecimal digits, in either case. Must be non-empty and no longer than the hex length of <paramref name="type"/>.</param>
+    /// <param name="id">The prefix ID, with its algorithm set to <paramref name="type"/>, or <c>default</c> if parsing failed.</param>
+    /// <param name="nibblePrefixLength">The number of hexadecimal digits parsed, or 0 if parsing failed.</param>
+    /// <param name="type">The hash algorithm the prefix belongs to.</param>
+    /// <returns><see langword="true"/> if <paramref name="utf8HexString"/> was parsed; <see langword="false"/> if it was empty, too long, or not hexadecimal.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a defined <see cref="GitObjectIDType"/> value.</exception>
     public static bool TryParsePrefix(ReadOnlySpan<byte> utf8HexString, out GitObjectID id, out ushort nibblePrefixLength, GitObjectIDType type)
     {
         id = default;
@@ -514,6 +773,7 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
         Span<byte> output = id.Id;
 
+        id.Type = type;
         var status = Convert.FromHexString(utf8HexString, output, out int consumed, out int written);
 
         switch (status)
@@ -527,26 +787,40 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
                 status = Convert.FromHexString([utf8HexString[^1], (byte)'0'], output.Slice(written), out _, out _);
 
-                Debug.Assert(status == OperationStatus.Done); // assume all the data was verified on the first call
-                goto case OperationStatus.Done;
+                if (status == OperationStatus.Done)
+                {
+                    goto case OperationStatus.Done;
+                }
+
+                goto default;
 
             default:
+                id = default;
                 return false;
         }
     }
 
+    /// <summary>
+    /// Copies a set prefix length into a new instance, zeroing the rest.
+    /// </summary>
+    /// <remarks>
+    /// Internal use only. Callers are expected to verify that the prefix length is sane for the ID type.
+    /// </remarks>
+    /// <param name="id">The instance whose prefix to take from</param>
+    /// <param name="prefixLength">The length of prefix to copy</param>
+    /// <returns>A new instance containing the prefix, with the remaining data zeroed</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The prefix length was greater than the ID struct length</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static GitObjectID CopyPrefix(in GitObjectID id, ushort prefixLength)
     {
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, 64);
-        Debug.Assert(prefixLength >= 4);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, 64); // Memory safety guarantee for the mask data
+        Debug.Assert(prefixLength >= Constants.MinimumObjectIDPrefixLength);
 
         Unsafe.SkipInit(out GitObjectID result);
 
-        // Vector256 has the software fallback of 2 Vector128's.
-        if (Vector256.IsHardwareAccelerated || Vector128.IsHardwareAccelerated)
+        if (Vector256.IsHardwareAccelerated)
         {
-            result.Type = default;
+            result.Type = id.Type;
 
             ref readonly byte maskSource = ref MemoryMarshal.GetReference(CopyPrefixMaskData);
 
@@ -556,9 +830,28 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
 
             data.CopyTo(result.Id);
         }
+        else if (Vector128.IsHardwareAccelerated)
+        {
+            result.Type = id.Type;
+
+            ref readonly byte maskSource = ref MemoryMarshal.GetReference(CopyPrefixMaskData);
+
+            ReadOnlySpan<byte> sourceSpan = id.Id;
+
+            var data1 = Vector128.Create(sourceSpan);
+            var data2 = Vector128.Create(sourceSpan[16..]);
+
+            data1 &= Vector128.LoadUnsafe(in maskSource, (nuint)prefixLength * 32);
+            data2 &= Vector128.LoadUnsafe(in maskSource, (nuint)prefixLength * 32 + 16);
+
+            Span<byte> destSpan = result.Id;
+            data1.CopyTo(destSpan);
+            data2.CopyTo(destSpan[16..]);
+        }
         else
         {
             result = default;
+            result.Type = id.Type;
 
             int bytes = prefixLength / 2;
             ((ReadOnlySpan<byte>)id.Id).Slice(0, bytes).CopyTo(result.Id);
@@ -572,6 +865,19 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         return result;
     }
 
+    /// <summary>
+    /// Compares the raw bytes of an ID with that found in a storage medium.
+    /// </summary>
+    /// <remarks>
+    /// Internal use only. Callers are expected to verify that arguments are sane.
+    /// </remarks>
+    /// <param name="id">The ID to compare against.</param>
+    /// <param name="rawId">The raw (not hexadecimal) ID bytes as stored. Must contain at least <c>ceil(prefixLength / 2)</c> bytes.</param>
+    /// <param name="prefixLength">The number of leading hexadecimal digits (nibbles) to compare. An odd value compares only the high half of the last byte.</param>
+    /// <returns><see langword="true"/> if the first <paramref name="prefixLength"/> digits of both IDs are identical.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="prefixLength"/> is zero, negative or greater than <see cref="MaxHexSize"/>, or <paramref name="rawId"/> is too short.
+    /// </exception>
     internal static bool RawEqualsCompare(in GitObjectID id, ReadOnlySpan<byte> rawId, int prefixLength)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(prefixLength);
@@ -593,9 +899,13 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
         return true;
     }
 
+    /// <summary>
+    /// A fixed-size inline buffer of <see cref="MaxByteSize"/> bytes holding the raw bytes of an ID.
+    /// </summary>
     [InlineArray(SHA256.HashSizeInBytes)]
     public struct IdByteArray
     {
+        /// <summary>Marks the element type of the inline array. Not intended to be used directly; index or slice the buffer instead.</summary>
         public byte Element;
     }
 

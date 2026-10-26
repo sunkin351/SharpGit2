@@ -23,49 +23,66 @@ internal sealed class GitLocalTransport : GitTransport
     public override GitObjectIDType OidType => this.repository.ObjectIdType;
     public override bool IsConnected => this.connected;
 
-    public override void Connect(Uri url, GitDirection direction, GitRemoteConnectOptions? options)
+    public override ValueTask ConnectAsync(
+        Uri url,
+        GitDirection direction,
+        GitRemoteConnectOptions? options,
+        CancellationToken cancelToken = default)
     {
-        if (!url.IsFile)
-        {
-            throw new ArgumentException("Url is expected to be a local file path!", nameof(url));
-        }
-
-        if (direction is not GitDirection.Fetch and not GitDirection.Push)
-        {
-            throw new ArgumentException("Direction is not a valid value!", nameof(direction));
-        }
-
-        if (this.connected)
-            return;
-
-        // Potentially should be different, as this is primarily for validating http headers
-        // and looking up the config for redirections if not specified, but neither are used in this
-        // local transport implementation for obvious reasons.
-        this.connectOptions = GitRemoteConnectOptions.NormalizeInternal(options, this.owner.Repository);
-
-        this.CancellationToken.ThrowIfCancellationRequested();
-
-        this.references.Clear();
-
-        this.url = url;
-        this.direction = direction;
-
-        this.repository = GitRepository.Open(url.AbsolutePath);
-
         try
         {
-            this.CancellationToken.ThrowIfCancellationRequested();
+            if (!url.IsFile)
+            {
+                throw new ArgumentException("Url is expected to be a local file path!", nameof(url));
+            }
 
-            this.StoreReferences();
+            if (direction is not GitDirection.Fetch and not GitDirection.Push)
+            {
+                throw new ArgumentException("Direction is not a valid value!", nameof(direction));
+            }
+
+            if (this.connected)
+            {
+                return ValueTask.CompletedTask;
+            }
+
+            // Potentially should be different, as this is primarily for validating http headers
+            // and looking up the config for redirections if not specified, but neither are used in this
+            // local transport implementation for obvious reasons.
+            this.connectOptions = GitRemoteConnectOptions.NormalizeInternal(options, this.owner.Repository);
+
+            if (cancelToken.IsCancellationRequested)
+            {
+                return ValueTask.FromCanceled(cancelToken);
+            }
+
+            this.references.Clear();
+
+            this.url = url;
+            this.direction = direction;
+
+            this.repository = GitRepository.Open(url.AbsolutePath);
+
+            try
+            {
+                cancelToken.ThrowIfCancellationRequested();
+
+                this.StoreReferences(cancelToken);
+            }
+            catch (Exception e)
+            {
+                this.repository.Dispose();
+                this.repository = null!;
+                return ValueTask.FromException(e);
+            }
+
+            this.connected = true;
+            return ValueTask.CompletedTask;
         }
-        catch
+        catch (Exception e)
         {
-            this.repository.Dispose();
-            this.repository = null!;
-            throw;
+            return ValueTask.FromException(e);
         }
-
-        this.connected = true;
     }
 
     public override void Close()
@@ -104,65 +121,74 @@ internal sealed class GitLocalTransport : GitTransport
         return this.references;
     }
 
-    public override void Push(GitPush push)
+    public override ValueTask PushAsync(GitPush push, CancellationToken cancelToken = default)
     {
-        var remoteCallbacks = this.connectOptions.Callbacks;
-
-        using var remoteRepo = GitRepository.Open(this.url!.AbsolutePath);
-
-        // Pushing to a non-bare repository isn't supported yet. Supporting it would mean checking the
-        // configuration to see whether the default refusal should be overridden.
-
-        // Only pushing to the current branch is affected, but every push to a non-bare repository is refused
-        if (!remoteRepo.IsBare)
+        try
         {
-            throw new InvalidOperationException("Local push doesn't (yet) support pushing to non-bare repositories.");
+            var remoteCallbacks = this.connectOptions.Callbacks;
+
+            using var remoteRepo = GitRepository.Open(this.url!.AbsolutePath);
+
+            // Pushing to a non-bare repository isn't supported yet. Supporting it would mean checking the
+            // configuration to see whether the default refusal should be overridden.
+
+            // Only pushing to the current branch is affected, but every push to a non-bare repository is refused
+            if (!remoteRepo.IsBare)
+            {
+                throw new InvalidOperationException("Local push doesn't (yet) support pushing to non-bare repositories.");
+            }
+
+            string objectsPath = remoteRepo.GetItemPath(GitRepositoryItemType.Objects);
+
+            push.PackBuilder.WriteTo(Path.Combine(objectsPath, "pack"), 0, (stats) => remoteCallbacks?.PushTransferProgress(stats.ReceivedObjects, stats.TotalObjects, (long)stats.ReceivedBytes));
+
+            push.UnpackOk = true;
+
+            foreach (var spec in push.Specs)
+            {
+                string? reference = spec.RefSpec.Destination;
+                string statusMessage = "";
+                bool okay = true;
+
+                try
+                {
+                    LocalPushUpdateRemoteReference(remoteRepo, spec.RefSpec.Source, reference, in spec.NewOid, in spec.OldOid);
+                }
+                catch (GitInvalidReferenceNameException)
+                {
+                    statusMessage = "funny refname";
+                    okay = false;
+                }
+                catch (GitReferenceNotFoundException)
+                {
+                    statusMessage = "Remote branch not found to delete";
+                    okay = false;
+                }
+                catch (Exception e)
+                {
+                    statusMessage = e.Message;
+                    okay = false;
+                }
+
+                push.Status.Add((reference!, statusMessage, okay));
+            }
+
+            if (push.Specs.Count > 0)
+            {
+                var url = this.url;
+                this.Close();
+                return this.ConnectAsync(url, GitDirection.Push, null, cancelToken);
+            }
+
+            return ValueTask.CompletedTask;
         }
-
-        string objectsPath = remoteRepo.GetItemPath(GitRepositoryItemType.Objects);
-
-        push.PackBuilder.WriteTo(Path.Combine(objectsPath, "pack"), 0, (stats) => remoteCallbacks?.PushTransferProgress(stats.ReceivedObjects, stats.TotalObjects, (long)stats.ReceivedBytes));
-
-        push.UnpackOk = true;
-
-        foreach (var spec in push.Specs)
+        catch (Exception e)
         {
-            string? reference = spec.RefSpec.Destination;
-            string statusMessage = "";
-            bool okay = true;
-
-            try
-            {
-                LocalPushUpdateRemoteReference(remoteRepo, spec.RefSpec.Source, reference, in spec.LeftOid, in spec.RightOid);
-            }
-            catch (GitInvalidReferenceNameException)
-            {
-                statusMessage = "funny refname";
-                okay = false;
-            }
-            catch (GitReferenceNotFoundException)
-            {
-                statusMessage = "Remote branch not found to delete";
-                okay = false;
-            }
-            catch (Exception e)
-            {
-                statusMessage = e.Message;
-                okay = false;
-            }
-
-            push.Status.Add((reference!, statusMessage, okay));
-        }
-
-        if (push.Specs.Count > 0)
-        {
-            var url = this.url;
-            this.Close();
-            this.Connect(url, GitDirection.Push, null);
+            return ValueTask.FromException(e);
         }
     }
 
-    public override void NegotiateFetch(GitRepository repository, in GitFetchNegotiation fetchData)
+    public override ValueTask NegotiateFetchAsync(GitRepository repository, GitFetchNegotiation fetchData, CancellationToken cancelToken)
     {
         if (fetchData.Depth != 0)
         {
@@ -179,7 +205,7 @@ internal sealed class GitLocalTransport : GitTransport
         return [];
     }
 
-    public override void DownloadPack(GitRepository repository, GitIndexerProgress stats)
+    public override ValueTask DownloadPackAsync(GitRepository repository, GitIndexerProgress stats, CancellationToken cancelToken)
     {
         var remoteRepository = this.repository!;
 
@@ -234,6 +260,8 @@ internal sealed class GitLocalTransport : GitTransport
         builder.WriteTo(writePack);
 
         writePack.Commit(stats);
+
+        return ValueTask.CompletedTask;
     }
 
     private void DownloadPack_Counting(GitPackBuilderStage stage, uint current, uint total)
@@ -262,7 +290,7 @@ internal sealed class GitLocalTransport : GitTransport
         callbacks.SideBandProgress(progressInfo);
     }
 
-    private void StoreReferences()
+    private void StoreReferences(CancellationToken cancelToken)
     {
         this.references.Clear();
 
@@ -275,10 +303,10 @@ internal sealed class GitLocalTransport : GitTransport
 
         foreach (string name in names)
         {
-            if (this.CancellationToken.IsCancellationRequested)
+            if (cancelToken.IsCancellationRequested)
             {
                 this.references.Clear();
-                throw new OperationCanceledException(this.CancellationToken);
+                throw new OperationCanceledException(cancelToken);
             }
 
             this.AddReference(name);
@@ -291,9 +319,7 @@ internal sealed class GitLocalTransport : GitTransport
     {
         const string peeled = "\0^{}";
 
-        var reference = this.repository.References.Lookup(referenceName);
-
-        if (reference == null)
+        if (!this.repository.References.TryLookup(referenceName, out var reference))
         {
             // This reference was deleted between the time it was enumerated and now.
             return;

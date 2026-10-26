@@ -69,7 +69,7 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
 
     internal GitObject(in GitObjectID oid, GitRepository repository)
     {
-        Debug.Assert(oid.IdType == repository.ObjectIdType);
+        Debug.Assert(!oid.IsZero && oid.IdType == repository.ObjectIdType);
 
         this.Oid = oid;
         this.Repository = repository;

@@ -94,62 +94,17 @@ public abstract class GitTransport : IAsyncDisposable
         throw new NotImplementedException();
     }
 
-    public CancellationToken CancellationToken { get; set; }
-
     public abstract GitRemoteCapabilities Capabilities { get; }
 
     public abstract GitObjectIDType OidType { get; }
 
     public abstract bool IsConnected { get; }
 
-    public abstract void Connect(Uri url, GitDirection direction, GitRemoteConnectOptions? options);
-
-    public virtual Task ConnectAsync(Uri url, GitDirection direction, GitRemoteConnectOptions options, CancellationToken cancellationToken = default)
-    {
-        if (cancellationToken.IsCancellationRequested)
-            return Task.FromCanceled(cancellationToken);
-
-        CancellationTokenSource? combinedSource = null;
-        var thisToken = this.CancellationToken;
-        bool switchedToken = false;
-
-        if (cancellationToken.CanBeCanceled)
-        {
-            if (thisToken.CanBeCanceled)
-            {
-                if (!thisToken.Equals(cancellationToken))
-                {
-                    combinedSource = CancellationTokenSource.CreateLinkedTokenSource(thisToken, cancellationToken);
-                    this.CancellationToken = combinedSource.Token;
-                    switchedToken = true;
-                }
-            }
-            else
-            {
-                this.CancellationToken = cancellationToken;
-                switchedToken = true;
-            }
-        }
-
-        try
-        {
-            this.Connect(url, direction, options);
-            return Task.CompletedTask;
-        }
-        catch (Exception e)
-        {
-            return Task.FromException(e);
-        }
-        finally
-        {
-            if (switchedToken)
-            {
-                this.CancellationToken = thisToken;
-            }
-
-            combinedSource?.Dispose();
-        }
-    }
+    public abstract ValueTask ConnectAsync(
+        Uri url,
+        GitDirection direction,
+        GitRemoteConnectOptions options,
+        CancellationToken cancelToken = default);
 
     public abstract void Close();
 
@@ -179,60 +134,13 @@ public abstract class GitTransport : IAsyncDisposable
         return this.EnumerateRemoteReferences().ToAsyncEnumerable();
     }
 
-    public abstract void Push(GitPush push);
+    public abstract ValueTask PushAsync(GitPush push, CancellationToken cancellationToken = default);
 
-    public virtual Task PushAsync(GitPush push, CancellationToken cancellationToken = default)
-    {
-        if (cancellationToken.IsCancellationRequested)
-            return Task.FromCanceled(cancellationToken);
-
-        CancellationTokenSource? combinedSource = null;
-        var thisToken = this.CancellationToken;
-        bool switchedToken = false;
-
-        if (cancellationToken.CanBeCanceled)
-        {
-            if (thisToken.CanBeCanceled)
-            {
-                if (!thisToken.Equals(cancellationToken))
-                {
-                    combinedSource = CancellationTokenSource.CreateLinkedTokenSource(thisToken, cancellationToken);
-                    this.CancellationToken = combinedSource.Token;
-                    switchedToken = true;
-                }
-            }
-            else
-            {
-                this.CancellationToken = cancellationToken;
-                switchedToken = true;
-            }
-        }
-
-        try
-        {
-            this.Push(push);
-            return Task.CompletedTask;
-        }
-        catch (Exception e)
-        {
-            return Task.FromException(e);
-        }
-        finally
-        {
-            if (switchedToken)
-            {
-                this.CancellationToken = thisToken;
-            }
-
-            combinedSource?.Dispose();
-        }
-    }
-
-    public abstract void NegotiateFetch(GitRepository repository, in GitFetchNegotiation fetchData);
+    public abstract ValueTask NegotiateFetchAsync(GitRepository repository, GitFetchNegotiation fetchData, CancellationToken cancelToken);
 
     public abstract IEnumerable<GitObjectID> GetShallowRoots();
 
-    public abstract void DownloadPack(GitRepository repository, GitIndexerProgress stats);
+    public abstract ValueTask DownloadPackAsync(GitRepository repository, GitIndexerProgress stats, CancellationToken cancelToken);
 
     public void SmartCertificateCheck(GitCertificate certificate, bool valid, string hostname)
     {
@@ -243,6 +151,4 @@ public abstract class GitTransport : IAsyncDisposable
     {
         throw new NotImplementedException();
     }
-
-
 }

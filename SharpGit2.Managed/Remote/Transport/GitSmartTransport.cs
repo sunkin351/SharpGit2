@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -29,7 +30,7 @@ public sealed class GitSmartTransport : GitTransport
     private IGitSmartSubTransport wrapped;
     private Stream? currentStream;
     private SmartCapabilities capabilities;
-    private GitValueList<GitPacket> references = new(16);
+    private List<GitPacket> references = new(16);
     private GitValueList<GitRemoteHead> heads = new(16);
     private GitValueList<GitPacketAck> common;
     private GitValueList<GitObjectID> shallowRoots;
@@ -89,15 +90,17 @@ public sealed class GitSmartTransport : GitTransport
         this.wrapped = callback(this) ?? throw new GitNetException("Smart sub-transport create callback returned null!");
     }
 
-    public override void Connect(Uri url, GitDirection direction, GitRemoteConnectOptions? options)
+    public override async ValueTask ConnectAsync(
+        Uri url,
+        GitDirection direction,
+        GitRemoteConnectOptions? options,
+        CancellationToken cancelToken = default)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
         ArgumentNullException.ThrowIfNull(url);
 
-        this.CancellationToken.ThrowIfCancellationRequested();
-
-        using var cancelRegistration = this.CancellationToken.Register(state => Interlocked.Exchange(ref ((GitSmartTransport)state!).cancelled, 1), this);
+        cancelToken.ThrowIfCancellationRequested();
 
         var service = direction switch
         {
@@ -114,7 +117,7 @@ public sealed class GitSmartTransport : GitTransport
 
         this.currentStream = this.wrapped.Action(url, service);
 
-        this.StoreRefs(this.rpc ? 2 : 1);
+        await this.StoreRefsAsync(this.rpc ? 2 : 1, cancelToken).ConfigureAwait(false);
 
         if (this.rpc)
         {
@@ -136,7 +139,7 @@ public sealed class GitSmartTransport : GitTransport
         var symrefs = new List<GitRefSpec>();
         if (TryDetectCapabilities(first, ref this.capabilities, symrefs))
         {
-            if (this.references.Count == 1 && first.Head.Name == "capabilities^{}" && first.Head.oid.IsZero)
+            if (this.references.Count == 1 && first.Head is { Name: "capabilities^{}", oid.IsZero: true })
             {
                 this.references.Clear();
             }
@@ -207,23 +210,376 @@ public sealed class GitSmartTransport : GitTransport
         return [.. this.heads.GetSpan()];
     }
 
-    public override void Push(GitPush push)
-    {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
-
-        throw new NotImplementedException();
-    }
-
-    public override Task PushAsync(GitPush push, CancellationToken cancellationToken = default)
+    public override async ValueTask PushAsync(GitPush push, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        throw new NotImplementedException();
+        var callbacks = this.connectOptions.Callbacks;
+
+        using var packetLine = new ArrayPoolBufferWriter<byte>(1024);
+
+        var packbuilder_payload = new PushPackBuilderStream()
+        {
+            builder = push.PackBuilder
+        };
+
+        if (callbacks != null)
+        {
+            packbuilder_payload.callback = callbacks.PushTransferProgress;
+        }
+
+        bool needPack = false;
+        foreach (var spec in push.Specs)
+        {
+            if (!string.IsNullOrEmpty(spec.RefSpec.Source))
+            {
+                needPack = true;
+            }
+        }
+
+        if (needPack)
+        {
+            // Prepare the pack before sending its header, so the connection doesn't time out
+            packbuilder_payload.builder.Prepare();
+        }
+
+        packbuilder_payload.stream = this.GetPushStream();
+
+        GenPacketLine(packetLine, push);
+
+        packbuilder_payload.stream.Write(packetLine.WrittenSpan);
+
+        if (needPack)
+        {
+            push.PackBuilder.WriteTo(packbuilder_payload);
+        }
+
+        // Nothing was sent, or the server doesn't report status, so the pack counts as unpacked
+        // successfully.
+
+        if (push.Specs.Count == 0 || !push.ReportStatus)
+        {
+            push.UnpackOk = true;
+        }
+        else
+        {
+            // Parse Report
+            packetLine.FastClear();
+            var sideBandRingBuffer = new NetworkRingBuffer();
+            GitObjectIDType oidType = default;
+            bool seenCapabilities = false;
+
+            while (true)
+            {
+                var packet = await this.ReceivePacketAsync(cancellationToken).ConfigureAwait(false);
+
+                bool iterationOver = false;
+
+                switch (packet)
+                {
+                    case GitPacketData dataPacket:
+                    {
+                        SequenceReader<byte> reader;
+                        if (sideBandRingBuffer.Length > 0)
+                        {
+                            sideBandRingBuffer.Write(dataPacket.Data);
+                            reader = new(sideBandRingBuffer.GetData());
+                        }
+                        else
+                        {
+                            reader = new(new ReadOnlySequence<byte>(dataPacket.Data));
+                        }
+
+                        while (reader.Remaining > 0)
+                        {
+                            if (!this.TryParsePacket(ref reader, ref oidType, ref seenCapabilities, out var packet2))
+                            {
+                                break;
+                            }
+
+                            switch (packet2)
+                            {
+                                case GitPacketOk okPacket:
+                                    push.Status.Add((okPacket.Reference, null!, false));
+                                    break;
+                                case GitPacketNG ngPacket:
+                                    push.Status.Add((ngPacket.Reference, ngPacket.Message, false));
+                                    break;
+                                case GitPacketUnpack unpackPacket:
+                                    push.UnpackOk = unpackPacket.UnpackOkay;
+                                    break;
+                                case GitPacketFlush:
+                                    break;
+                                default:
+                                    throw new GitNetException("report-status: Protocol Error");
+                            }
+                        }
+
+                        if (sideBandRingBuffer.Length == 0 && reader.Remaining > 0)
+                        {
+                            sideBandRingBuffer.Write(dataPacket.Data.AsSpan((int)reader.Consumed));
+                        }
+                        else
+                        {
+                            sideBandRingBuffer.Advance((int)reader.Consumed);
+                        }
+
+                        break;
+                    }
+                    case GitPacketError errorPacket:
+                        throw new GitNetException("report-status: " + errorPacket.Error);
+                    case GitPacketProgress progressPacket:
+                        if (callbacks != null)
+                        {
+                            string sideBandProgressData = Encoding.UTF8.GetString(progressPacket.Data);
+                            callbacks.SideBandProgress(sideBandProgressData);
+                        }
+
+                        break;
+                    case GitPacketOk okPacket:
+                        push.Status.Add((okPacket.Reference, null!, false));
+                        break;
+                    case GitPacketNG ngPacket:
+                        push.Status.Add((ngPacket.Reference, ngPacket.Message, false));
+                        break;
+                    case GitPacketUnpack unpackPacket:
+                        push.UnpackOk = unpackPacket.UnpackOkay;
+                        break;
+                    case GitPacketFlush:
+                        iterationOver = true;
+                        break;
+                    default:
+                        throw new GitNetException("report-status: Protocol Error");
+                }
+
+                if (iterationOver)
+                {
+                    if (sideBandRingBuffer.Length > 0)
+                    {
+                        throw new GitNetException("Incomplete side-band packet line!");
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        // If progress is being reported, send the final progress report
+        callbacks?.PushTransferProgress((uint)push.PackBuilder.WrittenObjects, (uint)push.PackBuilder.ObjectCount, packbuilder_payload.lastBytes);
+
+        if (push.Status.Count > 0)
+        {
+            UpdateRefsFromReport(this.references, ref push.Specs, push.Status);
+            this.UpdateHeads(null);
+        }
+
+        return;
+
+        static void GenPacketLine(IBufferWriter<byte> writer, GitPush push)
+        {
+            using var buffer = new ArrayPoolBufferWriter<byte>();
+
+            var builder = new Utf8BufferBuilder(buffer);
+
+            for (int i = 0; i < push.Specs.Count; ++i)
+            {
+                var spec = push.Specs[i];
+
+                builder.Write(spec.OldOid);
+                builder.Write(' ');
+                builder.Write(spec.NewOid);
+                builder.Write(' ');
+                builder.Write(spec.RefSpec.Destination);
+
+                if (i == 0)
+                {
+                    builder.Write('\0');
+
+                    // Core git always starts their capabilities with a space
+                    if (push.ReportStatus)
+                    {
+                        builder.Write(" report-status"u8);
+                    }
+
+                    if (push.RemotePushOptions.Count > 0)
+                    {
+                        builder.Write(" push-options"u8);
+                    }
+
+                    builder.Write(" side-band-64k"u8);
+                }
+
+                builder.Write('\n');
+                builder.Flush();
+
+                var span = writer.GetSpan(4);
+                bool success = (buffer.WrittenCount + 4).TryFormat(span, out int written, "x4");
+                Debug.Assert(success && written == 4);
+                writer.Advance(4);
+
+                writer.Write(buffer.WrittenSpan);
+                buffer.FastClear();
+            }
+
+            if (push.RemotePushOptions.Count > 0)
+            {
+                writer.Write("0000"u8);
+
+                foreach (string option in push.RemotePushOptions)
+                {
+                    uint bytes = (uint)Encoding.UTF8.GetByteCount(option);
+
+                    // TODO: Enforce this as argument validation
+                    Debug.Assert(bytes + 4 <= ushort.MaxValue);
+
+                    var span = writer.GetSpan(4);
+                    bool success = (bytes + 4).TryFormat(span, out int written, "x4");
+                    Debug.Assert(success && written == 4);
+                    writer.Advance(4);
+
+                    written = (int)Encoding.UTF8.GetBytes(option, writer);
+                    Debug.Assert(written == bytes);
+                }
+            }
+
+            writer.Write("0000"u8);
+        }
     }
 
-    public override void NegotiateFetch(GitRepository repository, in GitFetchNegotiation fetchData)
+    private static void UpdateRefsFromReport(
+        List<GitPacket> references,
+        ref GitValueList<GitPushSpec> pushSpecs,
+        List<(string referenceName, string message, bool okay)> pushReport)
+    {
+        if (pushSpecs.Count != pushReport.Count)
+        {
+            throw new GitNetException("report-status: Protocol Error");
+        }
+
+        pushSpecs.GetSpan().Sort();
+        pushReport.Sort((x, y) => string.Compare(x.referenceName, y.referenceName, StringComparison.InvariantCulture));
+
+        int i = 0;
+        for (int count = pushSpecs.Count; i < count; ++i)
+        {
+            var spec = pushSpecs[i];
+            var status = pushReport[i];
+
+            if (spec.RefSpec.Destination != status.referenceName)
+            {
+                throw new GitNetException("report-status: Protocol Error");
+            }
+        }
+
+        Comparison<GitPacket> sortCompare = (x, y) => string.Compare(
+            ((GitPacketRef)x).Head.Name,
+            ((GitPacketRef)y).Head.Name,
+            StringComparison.InvariantCulture);
+
+        try
+        {
+            references.Sort(sortCompare);
+        }
+        catch (InvalidCastException)
+        {
+            throw new GitNetException("report-status: Protocol Error"); // Packets other than GitPacketRef were found in the list
+        }
+
+        i = 0;
+        int j = 0, initialRefCount = references.Count;
+
+        while (i < pushSpecs.Count && j < initialRefCount)
+        {
+            var spec = pushSpecs[i];
+            var status = pushReport[i];
+            var reference = (GitPacketRef)references[j];
+
+            int cmp = string.Compare(spec.RefSpec.Destination, reference.Head.Name, StringComparison.InvariantCulture);
+
+            i += Unsafe.BitCast<bool, byte>(cmp <= 0);
+            j += Unsafe.BitCast<bool, byte>(cmp >= 0);
+
+            if (status.message == null)
+            {
+                if (cmp == 0)
+                {
+                    reference.Head.oid = spec.NewOid;
+                }
+                else if (cmp < 0)
+                {
+                    var added = new GitPacketRef()
+                    {
+                        Head = new GitRemoteHead() { oid = spec.NewOid, Name = spec.RefSpec.Destination! },
+                        Capabilities = null
+                    };
+
+                    references.Add(added);
+                }
+            }
+        }
+
+        for (; i < pushSpecs.Count; ++i)
+        {
+            var spec = pushSpecs[i];
+            var status = pushReport[i];
+
+            if (status.message == null)
+            {
+                var added = new GitPacketRef()
+                {
+                    Head = new GitRemoteHead() { oid = spec.NewOid, Name = spec.RefSpec.Destination! },
+                    Capabilities = null
+                };
+
+                references.Add(added);
+            }
+        }
+
+        references.RemoveAll(x => ((GitPacketRef)x).Head.oid.IsZero);
+        references.Sort(sortCompare);
+    }
+
+    private sealed class PushPackBuilderStream : GitWriteStream
+    {
+        public Stream stream;
+        public GitPackBuilder builder;
+        public Action<uint, uint, long>? callback;
+        public long lastBytes;
+        public DateTime lastProgressReportTime;
+
+        public override void Flush()
+        {
+            this.stream.Flush();
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            this.Write(buffer.AsSpan(offset, count));
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            this.stream.Write(buffer);
+
+            if (this.callback != null)
+            {
+                var currentTime = DateTime.UtcNow;
+                var elapsed = currentTime - this.lastProgressReportTime;
+
+                this.lastBytes += buffer.Length;
+
+                if (elapsed >= TimeSpan.FromSeconds(0.5))
+                {
+                    this.lastProgressReportTime = currentTime;
+                    this.callback((uint)this.builder.WrittenObjects, (uint)this.builder.ObjectCount, this.lastBytes);
+                }
+            }
+        }
+    }
+
+    public override async ValueTask NegotiateFetchAsync(GitRepository repository, GitFetchNegotiation fetchData, CancellationToken cancelToken)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
@@ -234,9 +590,7 @@ public sealed class GitSmartTransport : GitTransport
 
         using (var writer = new ArrayPoolBufferWriter<byte>(4 * 1024))
         {
-            Utf8BufferBuilder builder = new(writer);
-
-            this.capabilities.BufferWants(in fetchData, ref builder);
+            this.capabilities.BufferWants(in fetchData, writer);
 
             var walk = new GitRevWalk(repository);
 
@@ -244,8 +598,6 @@ public sealed class GitSmartTransport : GitTransport
 
             if (fetchData.Depth > 0)
             {
-                builder.Flush();
-
                 this.NegotiationStep(writer.WrittenSpan);
 
                 if (!this.rpc)
@@ -255,12 +607,7 @@ public sealed class GitSmartTransport : GitTransport
 
                 while (true)
                 {
-                    GitPacket? packet = this.ReceivePacket();
-
-                    if (packet == null)
-                    {
-                        break;
-                    }
+                    var packet = await this.ReceivePacketAsync(cancelToken).ConfigureAwait(false);
 
                     bool complete = false;
                     switch (packet)
@@ -295,7 +642,7 @@ public sealed class GitSmartTransport : GitTransport
                     break;
                 }
 
-                builder.WriteHavePacket(in oid);
+                writer.WriteHavePacket(in oid);
 
                 i += 1;
 
@@ -306,8 +653,7 @@ public sealed class GitSmartTransport : GitTransport
                         throw new OperationCanceledException("The fetch was cancelled by the user!");
                     }
 
-                    builder.Write("0000"u8); // Flush packet
-                    builder.Flush();
+                    writer.Write("0000"u8); // Flush packet
 
                     this.NegotiationStep(writer.WrittenSpan);
 
@@ -315,11 +661,11 @@ public sealed class GitSmartTransport : GitTransport
 
                     if (this.capabilities.MultiAck || this.capabilities.MultiAckDetailed)
                     {
-                        this.StoreCommon();
+                        await this.StoreCommonAsync(cancelToken).ConfigureAwait(false);
                     }
                     else
                     {
-                        var packetType = this.ReceivePacket()?.PacketType ?? (GitPacketType)(-1);
+                        var packetType = (await this.ReceivePacketAsync(cancelToken).ConfigureAwait(false)).PacketType;
 
                         if (packetType == GitPacketType.Ack)
                         {
@@ -340,28 +686,36 @@ public sealed class GitSmartTransport : GitTransport
                     break;
                 }
 
-                if (i % 20 == 0 && this.rpc)
+                if (this.rpc && i % 20 == 0)
                 {
-                    this.capabilities.BufferWants(in fetchData, ref builder);
+                    this.capabilities.BufferWants(in fetchData, writer);
+
+                    var builder = new Utf8BufferBuilder(writer);
 
                     foreach (var pkt in this.common)
                     {
                         builder.WriteHavePacket(pkt.Oid);
                     }
+
+                    builder.Flush();
                 }
             }
 
             if (this.rpc && this.common.Count > 0)
             {
-                this.capabilities.BufferWants(in fetchData, ref builder);
+                this.capabilities.BufferWants(in fetchData, writer);
+
+                var builder = new Utf8BufferBuilder(writer);
 
                 foreach (var pkt in this.common)
                 {
                     builder.WriteHavePacket(pkt.Oid);
                 }
+
+                builder.Flush();
             }
 
-            builder.Write("0009done\n"u8); // Done packet
+            writer.Write("0009done\n"u8); // Done packet
 
             if (this.cancelled != 0)
             {
@@ -373,7 +727,7 @@ public sealed class GitSmartTransport : GitTransport
 
         if (this.capabilities is { MultiAck: false, MultiAckDetailed: false })
         {
-            var pktType = this.ReceivePacket().PacketType;
+            var pktType = (await this.ReceivePacketAsync(cancelToken).ConfigureAwait(false)).PacketType;
 
             if (pktType is not GitPacketType.Ack and not GitPacketType.Nak)
             {
@@ -382,15 +736,15 @@ public sealed class GitSmartTransport : GitTransport
         }
         else
         {
-            this.WaitWhileAck();
+            await this.WaitWhileAckAsync(cancelToken);
         }
     }
 
-    private void StoreCommon()
+    private async ValueTask StoreCommonAsync(CancellationToken cancelToken)
     {
         while (true)
         {
-            var packet = this.ReceivePacket();
+            var packet = await this.ReceivePacketAsync(cancelToken).ConfigureAwait(false);
 
             if (this.rpc && packet is GitPacketShallow or GitPacketUnshallow or GitPacketFlush)
             {
@@ -406,11 +760,11 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
-    private void WaitWhileAck()
+    private async ValueTask WaitWhileAckAsync(CancellationToken cancelToken)
     {
         while (true)
         {
-            var packet = this.ReceivePacket();
+            var packet = await this.ReceivePacketAsync(cancelToken).ConfigureAwait(false);
 
             if (packet is GitPacketNak)
             {
@@ -424,38 +778,57 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
-    private GitPacket ReceivePacket()
+    private async ValueTask<GitPacket> ReceivePacketAsync(CancellationToken cancellationToken)
     {
         var oidType = this.Owner.Repository?.ObjectIdType ?? GitObjectIDType.SHA1;
         bool seenCapabilities = true;
 
         while (true)
         {
-            if (this.bufferedSize > 0 && this.TryParsePacket(ref oidType, ref seenCapabilities, out GitPacket? packet))
+            if (this.bufferedSize > 0)
             {
-                return packet;
+                var reader = new SequenceReader<byte>(new ReadOnlySequence<byte>(this.buffer, 0, this.bufferedSize));
+
+                if (this.TryParsePacket(ref reader, ref oidType, ref seenCapabilities, out GitPacket? packet))
+                {
+                    int consumed = (int)reader.Consumed;
+
+                    byte[] buffer = this.buffer;
+                    int size = this.bufferedSize;
+
+                    Debug.Assert(consumed <= size);
+
+                    if (consumed < size)
+                    {
+                        Array.Copy(buffer, consumed, buffer, 0, size - consumed);
+                    }
+
+                    this.bufferedSize = size - consumed;
+
+                    return packet;
+                }
             }
 
-            Receive();
-        }
-
-        void Receive()
-        {
-
+            await this.ReceiveAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
-    private bool TryParsePacket(ref GitObjectIDType oidType, ref bool seenCapabilities, [NotNullWhen(true)] out GitPacket? packet)
+    private bool TryParsePacket(
+        ref SequenceReader<byte> reader,
+        ref GitObjectIDType oidType,
+        ref bool seenCapabilities,
+        [NotNullWhen(true)] out GitPacket? packet)
     {
-        ReadOnlySpan<byte> span = this.buffer.AsSpan(0, this.bufferedSize);
+        InlineArray4<byte> hexLength = default;
+        Span<byte> packetLength = hexLength;
 
-        if (span.Length < 4)
+        if (!reader.TryCopyTo(packetLength)) // Does not advance
         {
             packet = null;
             return false;
         }
 
-        var packetLength = span[..4];
+        reader.Advance(4);
 
         if (packetLength.ContainsAnyExcept(Utilities.HexCharactersUtf8))
         {
@@ -470,16 +843,9 @@ public sealed class GitSmartTransport : GitTransport
 
         int length = int.Parse(packetLength, NumberStyles.HexNumber, null);
 
-        if ((uint)length > (uint)span.Length)
-        {
-            packet = null;
-            return false;
-        }
-
         switch (length)
         {
             case 0:
-                AdvanceBufferBy(4);
                 packet = GitPacketFlush.Instance;
                 return true;
             case < 4:
@@ -488,347 +854,420 @@ public sealed class GitSmartTransport : GitTransport
                 throw new GitNetException("Invalid empty packet!");
         }
 
-        span = span[4..length];
+        if (!reader.TryReadExact(length - 4, out var packetSequence)) // Advances
+        {
+            reader.Rewind(4);
+            packet = null;
+            return false;
+        }
 
         const int SideBandData = 1,
             SideBandProgress = 2,
             SideBandError = 3;
 
-        switch (span[0])
+        var packetReader = new SequenceReader<byte>(packetSequence);
+
+        bool success = packetReader.TryRead(out byte firstVal);
+        Debug.Assert(success);
+
+        static byte[] ReadRemainingToArray(ref SequenceReader<byte> reader)
+        {
+            byte[] array = new byte[reader.Remaining];
+
+            bool success = reader.TryCopyTo(array);
+            Debug.Assert(success);
+
+            reader.Advance(array.Length);
+
+            return array;
+        }
+
+        switch (firstVal)
         {
             case SideBandData:
                 packet = new GitPacketData()
                 {
-                    Data = span.ToArray()
+                    Data = ReadRemainingToArray(ref packetReader)
                 };
 
-                AdvanceBufferBy(length);
-                return true;
+                break;
             case SideBandProgress:
                 packet = new GitPacketProgress()
                 {
-                    Data = span.ToArray()
+                    Data = ReadRemainingToArray(ref packetReader)
                 };
 
-                AdvanceBufferBy(length);
-                return true;
+                break;
             case SideBandError:
                 packet = new GitPacketError()
                 {
-                    Error = Encoding.UTF8.GetString(span[1..])
+                    Error = Encoding.UTF8.GetString(packetReader.UnreadSequence)
                 };
 
-                AdvanceBufferBy(length);
-                return true;
+                break;
             default:
             {
-                if (span.StartsWith("ACK"u8))
+                byte[]? poolArray = null;
+
+                try
                 {
-                    if (span.Length <= 3 || span[3] != ' ')
+                    ReadOnlySpan<byte> span;
+
+                    if (packetSequence.IsSingleSegment)
                     {
-                        ThrowInvalidACK();
+                        span = packetSequence.FirstSpan;
+                    }
+                    else
+                    {
+                        int length2 = checked((int)(uint)packetSequence.Length); // Expected to be well within a 32-bit integer's range
+                        poolArray = ArrayPool<byte>.Shared.Rent(length2);
+
+                        packetSequence.CopyTo(poolArray);
+
+                        span = poolArray.AsSpan(0, length2);
                     }
 
-                    var line = span[4..];
-
-                    int hexSize = oidType.HexSize;
-
-                    if (line.Length < hexSize || !GitObjectID.TryParse(line[..hexSize], out var oid, oidType))
-                    {
-                        ThrowInvalidACK();
-                    }
-
-                    line = line[hexSize..];
-                    GitAckStatus status = GitAckStatus.None;
-
-                    if (line.StartsWith((byte)' '))
-                    {
-                        line = line[1..];
-
-                        if (line.StartsWith("continue"u8))
-                        {
-                            status = GitAckStatus.Continue;
-                        }
-                        else if (line.StartsWith("common"u8))
-                        {
-                            status = GitAckStatus.Common;
-                        }
-                        else if (line.StartsWith("ready"u8))
-                        {
-                            status = GitAckStatus.Ready;
-                        }
-                        else
-                        {
-                            Unsafe.SkipInit(out status);
-                            ThrowInvalidACK();
-                        }
-                    }
-
-                    packet = new GitPacketAck()
-                    {
-                        Status = status,
-                        Oid = oid
-                    };
-
-                    static void ThrowInvalidACK()
-                    {
-                        throw new GitNetException("Error parsing ACK packet line!");
-                    }
+                    packet = ParseTextPacket(span, ref oidType, ref seenCapabilities);
                 }
-                else if (span.StartsWith("NAK"u8))
+                finally
                 {
-                    packet = GitPacketNak.Instance;
-                }
-                else if (span.StartsWith("ERR"u8))
-                {
-                    if (span.Length <= 3 || span[3] != ' ')
+                    if (poolArray is not null)
                     {
-                        throw new GitNetException("Error parsing ERR packet line!");
+                        ArrayPool<byte>.Shared.Return(poolArray);
                     }
-
-                    packet = new GitPacketError()
-                    {
-                        Error = Encoding.UTF8.GetString(span[4..])
-                    };
-                }
-                else if (span.StartsWith((byte)'#'))
-                {
-                    packet = new GitPacketComment()
-                    {
-                        Comment = Encoding.UTF8.GetString(span[1..])
-                    };
-                }
-                else if (span.StartsWith("ok"u8))
-                {
-                    if (span.Length <= 2 || span[2] != ' ')
-                    {
-                        throw new GitNetException("Error parsing OK packet line!");
-                    }
-
-                    var line = span[3..];
-
-                    if (line.EndsWith((byte)'\n'))
-                    {
-                        line = line[..^1];
-                    }
-
-                    packet = new GitPacketOk()
-                    {
-                        Reference = Encoding.UTF8.GetString(line)
-                    };
-                }
-                else if (span.StartsWith("ng"u8))
-                {
-                    static void ThrowInvalidNG()
-                    {
-                        throw new GitNetException("Error parsing NG packet line!");
-                    }
-
-                    if (span.Length <= 2 || span[2] != ' ')
-                    {
-                        ThrowInvalidNG();
-                    }
-
-                    var line = span[3..];
-
-                    int idx = line.IndexOf((byte)' ');
-
-                    if (idx < 0)
-                    {
-                        ThrowInvalidNG();
-                    }
-
-                    ReadOnlySpan<byte> referenceSpan = line[..idx];
-
-                    line = line[(idx + 1)..];
-
-                    if ((idx = line.IndexOf((byte)'\n')) < 0)
-                    {
-                        ThrowInvalidNG();
-                    }
-
-                    packet = new GitPacketNG()
-                    {
-                        Reference = Encoding.UTF8.GetString(referenceSpan),
-                        Message = Encoding.UTF8.GetString(line[..idx])
-                    };
-                }
-                else if (span.StartsWith("unpack"u8))
-                {
-                    packet = new GitPacketUnpack()
-                    {
-                        UnpackOkay = span.StartsWith("unpack ok"u8)
-                    };
-                }
-                else if (span.StartsWith("shallow"u8))
-                {
-                    if (span.Length <= 8 || span[8] != ' '
-                        || span.Length - 8 != oidType.HexSize)
-                    {
-                        throw new GitNetException("Invalid shallow packet line!");
-                    }
-
-                    packet = new GitPacketShallow()
-                    {
-                        Oid = GitObjectID.Parse(span[8..])
-                    };
-                }
-                else if (span.StartsWith("unshallow"u8))
-                {
-                    if ((uint)span.Length != (uint)oidType.HexSize + 10
-                        || span[9] != ' '
-                        || !GitObjectID.TryParse(span[10..], out var id, oidType))
-                    {
-                        throw new GitNetException("Invalid unshallow packet line!");
-                    }
-
-                    packet = new GitPacketUnshallow()
-                    {
-                        Oid = id
-                    };
-                }
-                else // Ref Packet
-                {
-                    int idx;
-                    if (!seenCapabilities)
-                    {
-                        int capsIndex = span.IndexOf(byte.MinValue);
-
-                        ReadOnlySpan<byte> formatString = default;
-
-                        if (capsIndex >= 0 && capsIndex < span.Length - 1)
-                        {
-                            capsIndex += 1;
-
-                            var caps = span[capsIndex..];
-
-                            var searchTerm = "object-format="u8;
-                            int formatIdx;
-
-                            if (caps.StartsWith(searchTerm))
-                            {
-                                formatIdx = 0;
-                            }
-                            else
-                            {
-                                searchTerm = " object-format="u8;
-                                formatIdx = caps.IndexOf(searchTerm);
-                            }
-
-                            if (formatIdx >= 0)
-                            {
-                                formatIdx += searchTerm.Length;
-
-                                formatString = caps.Slice(formatIdx);
-
-                                idx = formatString.IndexOf((byte)' ');
-
-                                if (idx >= 0)
-                                {
-                                    formatString = formatString.Slice(0, idx);
-                                }
-                            }
-                        }
-
-                        GitObjectIDType remoteOidType = GitObjectIDType.SHA1;
-                        if (formatString.Length > 0)
-                        {
-                            if (formatString.SequenceEqual("sha1"u8))
-                            {
-                                remoteOidType = GitObjectIDType.SHA1;
-                            }
-                            else if (formatString.SequenceEqual("sha256"u8))
-                            {
-                                remoteOidType = GitObjectIDType.SHA256;
-                            }
-                            else
-                            {
-                                throw new GitNetException("Unknown remote object format!");
-                            }
-                        }
-
-                        if (oidType == default)
-                        {
-                            oidType = remoteOidType;
-                        }
-                        else if (oidType != remoteOidType)
-                        {
-                            throw new GitNetException($"The local object format {oidType} does not match the remote object format {remoteOidType}!");
-                        }
-                    }
-
-                    int oidHexSize = oidType.HexSize;
-
-                    var line = span;
-
-                    if (line.Length < oidHexSize || !GitObjectID.TryParse(line[..oidHexSize], out var head, oidType))
-                    {
-                        throw new GitNetException("Error parsing REF packet line!");
-                    }
-
-                    line = line[oidHexSize..];
-
-                    if (!line.StartsWith((byte)' '))
-                    {
-                        throw new GitNetException("Error parsing REF packet line!");
-                    }
-
-                    line = line[1..];
-
-                    if (line.EndsWith((byte)'\n'))
-                    {
-                        line = line[..^1];
-                    }
-
-                    idx = line.IndexOf(byte.MinValue);
-
-                    string? capabilities = null;
-                    if (idx >= 0)
-                    {
-                        if (seenCapabilities)
-                        {
-                            throw new GitNetException("Unexpected capabilities on REF packet line!");
-                        }
-
-                        capabilities = Encoding.UTF8.GetString(line[(idx + 1)..]);
-                        line = line[..idx];
-                    }
-
-                    string name = Encoding.UTF8.GetString(line);
-
-                    seenCapabilities = true;
-
-                    packet = new GitPacketRef()
-                    {
-                        Capabilities = capabilities,
-                        Head = new GitRemoteHead()
-                        {
-                            oid = head,
-                            Name = name
-                        }
-                    };
                 }
 
                 break;
             }
         }
 
-        AdvanceBufferBy(length);
         return true;
 
-        void AdvanceBufferBy(int byteCount)
+        static GitPacket ParseTextPacket(
+            ReadOnlySpan<byte> span,
+            ref GitObjectIDType oidType,
+            ref bool seenCapabilities)
         {
-            var buffer = this.buffer;
-            var size = this.bufferedSize;
-
-            Debug.Assert(byteCount <= size);
-
-            if (byteCount < size)
+            switch ((char)span[0])
             {
-                Array.Copy(buffer, byteCount, buffer, 0, size - byteCount);
+                case 'A':
+                    if (span.StartsWith("ACK"u8))
+                    {
+                        if (span.Length <= 3 || span[3] != ' ')
+                        {
+                            ThrowInvalidACK();
+                        }
+
+                        var line = span[4..];
+
+                        int hexSize = oidType.HexSize;
+
+                        if (line.Length < hexSize || !GitObjectID.TryParse(line[..hexSize], out var oid, oidType))
+                        {
+                            ThrowInvalidACK();
+                        }
+
+                        line = line[hexSize..];
+                        GitAckStatus status = GitAckStatus.None;
+
+                        if (line.StartsWith((byte)' '))
+                        {
+                            line = line[1..];
+
+                            if (line.StartsWith("continue"u8))
+                            {
+                                status = GitAckStatus.Continue;
+                            }
+                            else if (line.StartsWith("common"u8))
+                            {
+                                status = GitAckStatus.Common;
+                            }
+                            else if (line.StartsWith("ready"u8))
+                            {
+                                status = GitAckStatus.Ready;
+                            }
+                            else
+                            {
+                                Unsafe.SkipInit(out status);
+                                ThrowInvalidACK();
+                            }
+                        }
+
+                        return new GitPacketAck()
+                        {
+                            Status = status,
+                            Oid = oid
+                        };
+
+                        static void ThrowInvalidACK()
+                        {
+                            throw new GitNetException("Error parsing ACK packet line!");
+                        }
+                    }
+
+                    break;
+                case 'N':
+                    if (span.StartsWith("NAK"u8))
+                    {
+                        return GitPacketNak.Instance;
+                    }
+
+                    break;
+                case 'E':
+                    if (span.StartsWith("ERR"u8))
+                    {
+                        if (span.Length <= 3 || span[3] != ' ')
+                        {
+                            throw new GitNetException("Error parsing ERR packet line!");
+                        }
+
+                        return new GitPacketError()
+                        {
+                            Error = Encoding.UTF8.GetString(span[4..])
+                        };
+                    }
+
+                    break;
+                case '#':
+                    return new GitPacketComment()
+                    {
+                        Comment = Encoding.UTF8.GetString(span[1..])
+                    };
+
+                case 'o':
+                    if (span.StartsWith("ok"u8))
+                    {
+                        if (span.Length <= 2 || span[2] != ' ')
+                        {
+                            throw new GitNetException("Error parsing OK packet line!");
+                        }
+
+                        var line = span[3..];
+
+                        if (line.EndsWith((byte)'\n'))
+                        {
+                            line = line[..^1];
+                        }
+
+                        return new GitPacketOk()
+                        {
+                            Reference = Encoding.UTF8.GetString(line)
+                        };
+                    }
+
+                    break;
+                case 'n':
+                    if (span.StartsWith("ng"u8))
+                    {
+                        static void ThrowInvalidNG()
+                        {
+                            throw new GitNetException("Error parsing NG packet line!");
+                        }
+
+                        if (span.Length <= 2 || span[2] != ' ')
+                        {
+                            ThrowInvalidNG();
+                        }
+
+                        var line = span[3..];
+
+                        int idx = line.IndexOf((byte)' ');
+
+                        if (idx < 0)
+                        {
+                            ThrowInvalidNG();
+                        }
+
+                        ReadOnlySpan<byte> referenceSpan = line[..idx];
+
+                        line = line[(idx + 1)..];
+
+                        if ((idx = line.IndexOf((byte)'\n')) < 0)
+                        {
+                            ThrowInvalidNG();
+                        }
+
+                        return new GitPacketNG()
+                        {
+                            Reference = Encoding.UTF8.GetString(referenceSpan),
+                            Message = Encoding.UTF8.GetString(line[..idx])
+                        };
+                    }
+
+                    break;
+                case 'u':
+                    if (span.StartsWith("unpack"u8))
+                    {
+                        return new GitPacketUnpack()
+                        {
+                            UnpackOkay = span.StartsWith("unpack ok"u8)
+                        };
+                    }
+
+                    if (span.StartsWith("unshallow"u8))
+                    {
+                        if ((uint)span.Length != (uint)oidType.HexSize + 10
+                            || span[9] != ' '
+                            || !GitObjectID.TryParse(span[10..], out var id, oidType))
+                        {
+                            throw new GitNetException("Invalid unshallow packet line!");
+                        }
+
+                        return new GitPacketUnshallow()
+                        {
+                            Oid = id
+                        };
+                    }
+
+                    break;
+                case 's':
+                    if (span.StartsWith("shallow"u8))
+                    {
+                        if (span.Length <= 8 || span[8] != ' '
+                                             || span.Length - 8 != oidType.HexSize)
+                        {
+                            throw new GitNetException("Invalid shallow packet line!");
+                        }
+
+                        return new GitPacketShallow()
+                        {
+                            Oid = GitObjectID.Parse(span[8..])
+                        };
+                    }
+
+                    break;
             }
 
-            this.bufferedSize = size - byteCount;
+            // Ref Packet
+            string? capabilities = ParseRefPacket(span, ref oidType, ref seenCapabilities, out var head, out string name);
+
+            return new GitPacketRef()
+            {
+                Capabilities = capabilities,
+                Head = new GitRemoteHead()
+                {
+                    oid = head,
+                    Name = name
+                }
+            };
+        }
+
+        static string? ParseRefPacket(
+            ReadOnlySpan<byte> span,
+            ref GitObjectIDType oidType,
+            ref bool seenCapabilities,
+            out GitObjectID head,
+            out string name)
+        {
+            int idx;
+            if (!seenCapabilities)
+            {
+                int capsIndex = span.IndexOf(byte.MinValue);
+
+                ReadOnlySpan<byte> formatString = default;
+
+                if (capsIndex >= 0 && capsIndex < span.Length - 1)
+                {
+                    capsIndex += 1;
+
+                    var caps = span[capsIndex..];
+
+                    var searchTerm = "object-format="u8;
+                    int formatIdx;
+
+                    if (caps.StartsWith(searchTerm))
+                    {
+                        formatIdx = 0;
+                    }
+                    else
+                    {
+                        searchTerm = " object-format="u8;
+                        formatIdx = caps.IndexOf(searchTerm);
+                    }
+
+                    if (formatIdx >= 0)
+                    {
+                        formatIdx += searchTerm.Length;
+
+                        formatString = caps.Slice(formatIdx);
+
+                        idx = formatString.IndexOf((byte)' ');
+
+                        if (idx >= 0)
+                        {
+                            formatString = formatString.Slice(0, idx);
+                        }
+                    }
+                }
+
+                GitObjectIDType remoteOidType = GitObjectIDType.SHA1;
+                if (formatString.Length > 0)
+                {
+                    if (formatString.SequenceEqual("sha1"u8))
+                    {
+                        remoteOidType = GitObjectIDType.SHA1;
+                    }
+                    else if (formatString.SequenceEqual("sha256"u8))
+                    {
+                        remoteOidType = GitObjectIDType.SHA256;
+                    }
+                    else
+                    {
+                        throw new GitNetException("Unknown remote object format!");
+                    }
+                }
+
+                if (oidType == default)
+                {
+                    oidType = remoteOidType;
+                }
+                else if (oidType != remoteOidType)
+                {
+                    throw new GitNetException($"The local object format {oidType} does not match the remote object format {remoteOidType}!");
+                }
+            }
+
+            int oidHexSize = oidType.HexSize;
+
+            var line = span;
+
+            if (line.Length < oidHexSize || !GitObjectID.TryParse(line[..oidHexSize], out head, oidType))
+            {
+                throw new GitNetException("Error parsing REF packet line!");
+            }
+
+            line = line[oidHexSize..];
+
+            if (!line.StartsWith((byte)' '))
+            {
+                throw new GitNetException("Error parsing REF packet line!");
+            }
+
+            line = line[1..];
+
+            if (line.EndsWith((byte)'\n'))
+            {
+                line = line[..^1];
+            }
+
+            idx = line.IndexOf(byte.MinValue);
+
+            string? capabilities = null;
+            if (idx >= 0)
+            {
+                if (seenCapabilities)
+                {
+                    throw new GitNetException("Unexpected capabilities on REF packet line!");
+                }
+
+                capabilities = Encoding.UTF8.GetString(line[(idx + 1)..]);
+                line = line[..idx];
+            }
+
+            name = Encoding.UTF8.GetString(line);
+
+            seenCapabilities = true;
+            return capabilities;
         }
     }
 
@@ -883,7 +1322,7 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
-    public override void DownloadPack(GitRepository repository, GitIndexerProgress stats)
+    public override async ValueTask DownloadPackAsync(GitRepository repository, GitIndexerProgress stats, CancellationToken cancelToken)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
@@ -903,19 +1342,12 @@ public sealed class GitSmartTransport : GitTransport
                     Callbacks = callbacks,
                     Stats = stats
                 };
+
                 this.packetSizeCallback = npp.Callback;
 
-                if (this.bufferedSize > 0 && this.cancelled == 0)
+                if (this.bufferedSize > 0 && !cancelToken.IsCancellationRequested)
                 {
-                    try
-                    {
-                        this.packetSizeCallback(this.bufferedSize);
-                    }
-                    catch
-                    {
-                        this.cancelled = 1;
-                        throw;
-                    }
+                    this.packetSizeCallback(this.bufferedSize);
                 }
             }
 
@@ -934,9 +1366,10 @@ public sealed class GitSmartTransport : GitTransport
                     if (this.bufferedSize > 0)
                     {
                         writer.Append(this.buffer.AsSpan(0, this.bufferedSize), stats);
+                        this.bufferedSize = 0;
                     }
 
-                    received = this.Receive();
+                    received = await this.ReceiveAsync(cancelToken).ConfigureAwait(false);
                 }
                 while (received > 0);
             }
@@ -944,7 +1377,7 @@ public sealed class GitSmartTransport : GitTransport
             {
                 while (true)
                 {
-                    var packet = this.ReceivePacket();
+                    var packet = await this.ReceivePacketAsync(cancelToken).ConfigureAwait(false);
 
                     if (this.cancelled != 0)
                     {
@@ -982,7 +1415,7 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
-    internal void StoreRefs(int flushes)
+    internal async ValueTask StoreRefsAsync(int flushes, CancellationToken cancelToken)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
@@ -992,7 +1425,7 @@ public sealed class GitSmartTransport : GitTransport
 
         do
         {
-            var packet = this.ReceivePacket();
+            var packet = await this.ReceivePacketAsync(cancelToken).ConfigureAwait(false);
 
             if (packet is GitPacketError error)
             {
@@ -1011,9 +1444,11 @@ public sealed class GitSmartTransport : GitTransport
         while (flush < flushes);
     }
 
-    internal int Receive()
+    internal async ValueTask<int> ReceiveAsync(CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        token.ThrowIfCancellationRequested();
 
         byte[] buffer = this.buffer;
         int endOfBuffer = this.bufferedSize;
@@ -1021,7 +1456,7 @@ public sealed class GitSmartTransport : GitTransport
         if (endOfBuffer == buffer.Length)
             throw new GitNetException("Out of buffer space!");
 
-        int read = this.currentStream!.Read(buffer, endOfBuffer, buffer.Length - endOfBuffer);
+        int read = await this.currentStream!.ReadAsync(buffer.AsMemory(endOfBuffer, buffer.Length - endOfBuffer), token).ConfigureAwait(false);
 
         if (read <= 0)
         {
@@ -1032,7 +1467,7 @@ public sealed class GitSmartTransport : GitTransport
 
         this.bufferedSize = endOfBuffer + read;
 
-        if (this.packetSizeCallback != null && this.cancelled == 0)
+        if (this.packetSizeCallback != null && !token.IsCancellationRequested)
         {
             this.packetSizeCallback(read);
         }
@@ -1086,11 +1521,33 @@ public sealed class GitSmartTransport : GitTransport
         return stream;
     }
 
-    internal void UpdateHeads(List<GitRefSpec> symRefs)
+    internal void UpdateHeads(List<GitRefSpec>? symRefs)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
-        throw new NotImplementedException();
+        this.heads.Clear();
+
+        foreach (var packet in this.references)
+        {
+            if (packet is not GitPacketRef referencePacket)
+            {
+                continue;
+            }
+
+            if (symRefs is not null)
+            {
+                foreach (var spec in symRefs)
+                {
+                    string name = referencePacket.Head.Name;
+                    if (spec.SourceMatches(name) && spec.TryTransform(name, out string? transformed))
+                    {
+                        referencePacket.Head.SymRefTarget = transformed;
+                    }
+                }
+            }
+
+            this.heads.Add(referencePacket.Head);
+        }
     }
 
     internal static bool TryDetectCapabilities(GitPacketRef? packet, ref SmartCapabilities caps, List<GitRefSpec> symRefs)
@@ -1358,8 +1815,10 @@ public sealed class GitSmartTransport : GitTransport
             set => this.CapabilityFlags = value ? this.CapabilityFlags | (1u << 13) : this.CapabilityFlags & ~(1u << 13);
         }
 
-        public void BufferWants(in GitFetchNegotiation fetchData, ref Utf8BufferBuilder buffer)
+        public void BufferWants(in GitFetchNegotiation fetchData, IBufferWriter<byte> buffer)
         {
+            var builderDest = new Utf8BufferBuilder(buffer);
+
             var oidType = fetchData.Refs.Length > 0 ? fetchData.Refs[0].oid.IdType : GitObjectIDType.SHA1;
 
             var oidHexSize = oidType.HexSize;
@@ -1441,8 +1900,8 @@ public sealed class GitSmartTransport : GitTransport
                     throw new GitNetException($"Tried to produce packet with invalid capabilities length {len}!");
                 }
 
-                buffer.Write(len, "x4");
-                buffer.Write(tempBuffer.WrittenSpan);
+                builderDest.Write(len, "x4");
+                builderDest.Write(tempBuffer.WrittenSpan);
 
                 tempBuffer.FastClear();
 
@@ -1463,8 +1922,8 @@ public sealed class GitSmartTransport : GitTransport
 
                 Debug.Assert(checked((uint)tempBuffer.WrittenCount + 4) <= ushort.MaxValue);
 
-                buffer.Write(tempBuffer.WrittenCount + 4, "x4");
-                buffer.Write(tempBuffer.WrittenSpan);
+                builderDest.Write(tempBuffer.WrittenCount + 4, "x4");
+                builderDest.Write(tempBuffer.WrittenSpan);
                 tempBuffer.FastClear();
             }
 
@@ -1478,8 +1937,8 @@ public sealed class GitSmartTransport : GitTransport
                 var span = tempBuffer.WrittenSpan;
                 Debug.Assert(checked(span.Length + 4) <= ushort.MaxValue);
 
-                buffer.Write(span.Length + 4, "x4");
-                buffer.Write(span);
+                builderDest.Write(span.Length + 4, "x4");
+                builderDest.Write(span);
                 tempBuffer.FastClear();
             }
 
@@ -1493,11 +1952,12 @@ public sealed class GitSmartTransport : GitTransport
                 var span = tempBuffer.WrittenSpan;
                 Debug.Assert(checked(span.Length + 4) <= ushort.MaxValue);
 
-                buffer.Write(span.Length + 4, "x4");
-                buffer.Write(span);
+                builderDest.Write(span.Length + 4, "x4");
+                builderDest.Write(span);
             }
 
-            buffer.Write("0000"u8); // Flush
+            builderDest.Write("0000"u8); // Flush
+            builderDest.Flush();
         }
     }
 

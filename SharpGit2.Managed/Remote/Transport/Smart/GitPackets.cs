@@ -1,3 +1,5 @@
+using System.Buffers;
+
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.Remote.Transport.Smart;
@@ -6,6 +8,15 @@ internal static class GitPacketHelpers
 {
     public const int PacketLengthSize = 4;
     public const int PacketMaxSize = ushort.MaxValue;
+
+    public static void WriteHavePacket(this IBufferWriter<byte> buffer, in GitObjectID oid)
+    {
+        var builder = new Utf8BufferBuilder(buffer);
+
+        builder.WriteHavePacket(in oid);
+
+        builder.Flush();
+    }
 
     public static void WriteHavePacket(this ref Utf8BufferBuilder builder, in GitObjectID oid)
     {

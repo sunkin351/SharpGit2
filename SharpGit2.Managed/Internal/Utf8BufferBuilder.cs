@@ -14,6 +14,29 @@ public ref struct Utf8BufferBuilder(IBufferWriter<byte> bufferWriter)
     private Span<byte> span = bufferWriter.GetSpan(MinSizeHint);
     private int writtenCount = 0;
 
+    public Span<byte> GetSpan(int sizeHint = 0)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(sizeHint);
+
+        if (this.span.Length < sizeHint)
+        {
+            this.writer.Advance(this.writtenCount);
+            this.writtenCount = 0;
+
+            this.span = this.writer.GetSpan(Math.Max(sizeHint, MinSizeHint));
+        }
+
+        return this.span;
+    }
+
+    public void Advance(int written)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(written);
+
+        this.span = this.span.Slice(written);
+        this.writtenCount += written;
+    }
+
     public void Write(scoped ReadOnlySpan<byte> utf8)
     {
         this.EnsureBufferSize(utf8.Length);
@@ -201,12 +224,6 @@ public ref struct Utf8BufferBuilder(IBufferWriter<byte> bufferWriter)
         }
 
         this.span = default;
-    }
-
-    private void Advance(int written)
-    {
-        this.span = this.span.Slice(written);
-        this.writtenCount += written;
     }
 
     private void EnsureBufferSize(int expectedSize)

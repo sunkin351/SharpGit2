@@ -299,21 +299,6 @@ public sealed class GitRemote : IDisposable, ICloneable
         return null;
     }
 
-    public void Connect(GitDirection direction, GitRemoteConnectOptions options)
-    {
-        var transport = this.transport;
-
-        var url = this.UrlForDirection(direction, options.Callbacks);
-
-
-
-        transport ??= options.Callbacks?.GetTransportForRemote(this, url) ?? GitTransport.Create(this, url);
-
-        transport.Connect(url, direction, options);
-
-        this.transport = transport;
-    }
-
     public async Task ConnectAsync(
         GitDirection direction,
         GitRemoteConnectOptions options,
@@ -435,7 +420,7 @@ public sealed class GitRemote : IDisposable, ICloneable
         throw new NotImplementedException();
     }
 
-    internal void NegotiateFetch(in GitFetchOptions options)
+    internal ValueTask NegotiateFetchAsync(in GitFetchOptions options, CancellationToken cancelToken = default)
     {
         var transport = this.transport;
 
@@ -447,17 +432,13 @@ public sealed class GitRemote : IDisposable, ICloneable
 
         if (!this.needPack)
         {
-            return;
+            return ValueTask.CompletedTask;
         }
 
-        this.negotiation.Refs = [.. this.references];
-
-        this.negotiation.ShallowRoots = this.Repository?.GetShallowRoots() ?? [];
-
-        transport.NegotiateFetch(this.Repository, in this.negotiation);
-
-        this.negotiation.Refs = default;
-        this.negotiation.ShallowRoots = null!;
+        return transport.NegotiateFetchAsync(
+            this.Repository,
+            this.negotiation with { Refs = [.. this.references], ShallowRoots = this.Repository?.GetShallowRoots() ?? [] },
+            cancelToken);
     }
 
     private static readonly GitRefSpec FetchTagsSpec = GitRefSpec.Parse("refs/tags/*:refs/tags/*", true),

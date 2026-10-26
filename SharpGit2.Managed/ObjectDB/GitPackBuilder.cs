@@ -113,4 +113,9 @@ public sealed class GitPackBuilder
     {
         throw new NotImplementedException();
     }
+
+    internal void Prepare()
+    {
+        throw new NotImplementedException();
+    }
 }
