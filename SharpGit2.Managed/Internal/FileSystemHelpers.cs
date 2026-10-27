@@ -10,6 +10,7 @@ using System.Text;
 
 using Microsoft.Win32.SafeHandles;
 
+using Mono.Unix;
 using Mono.Unix.Native;
 
 using TerraFX.Interop.Windows;
@@ -175,15 +176,15 @@ internal static partial class FileSystemHelpers
             return;
         }
 
-        while (stack.TryPop(out makePath))
+        while (stack.TryPop(out string? component))
         {
             bool creationAttempted = false;
 
         retryLStat:
-            switch (TFileSystem.QueryLinkStat(makePath, out var current))
+            switch (TFileSystem.QueryLinkStat(component, out var current))
             {
                 case FileSystemResult.Success:
-                    CreateDirectoryValidateDirectory<TFileSystem>(makePath, ref current, mode, options);
+                    CreateDirectoryValidateDirectory<TFileSystem>(component, ref current, mode, options);
                     break;
                 case FileSystemResult.NotFound:
                     if (creationAttempted)
@@ -192,7 +193,7 @@ internal static partial class FileSystemHelpers
                     }
 
                     creationAttempted = true;
-                    var result = TFileSystem.CreateDirectory(makePath, mode);
+                    var result = TFileSystem.CreateDirectory(component, mode);
                     if (result != FileSystemResult.Success)
                     {
                         if (result == FileSystemResult.AlreadyExists)
@@ -201,16 +202,16 @@ internal static partial class FileSystemHelpers
                         }
 
                         throw new GitOSException(
-                            $"Failed to create directory '{makePath}'!",
+                            $"Failed to create directory '{component}'!",
                             TFileSystem.GetExceptionForLastError());
                     }
 
                     break;
                 default:
-                    throw new GitOSException($"Cannot access component in path '{makePath}'!", TFileSystem.GetExceptionForLastError());
+                    throw new GitOSException($"Cannot access component in path '{component}'!", TFileSystem.GetExceptionForLastError());
             }
 
-            CreateDirectoryValidateMode(path, ref current, stack.Count == 0, mode, options);
+            CreateDirectoryValidateMode(component, ref current, stack.Count == 0, mode, options);
         }
 
         if ((options & DirectoryCreateOptions.VerifyDirectory) != 0)
@@ -608,6 +609,31 @@ internal static partial class FileSystemHelpers
         }
 
         throw new GitFileSystemException($"Failed to create temporary file! Filename: '{builder}'");
+    }
+
+    public static void FSyncDirectory(string directoryPath)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            int fd = UnixSyscall.open(Path.GetFullPath(directoryPath), OpenFlags.O_RDONLY);
+
+            if (fd < 0)
+            {
+                UnixMarshal.ThrowExceptionForLastError();
+            }
+
+            try
+            {
+                if (UnixSyscall.fsync(fd) < 0)
+                {
+                    UnixMarshal.ThrowExceptionForLastError();
+                }
+            }
+            finally
+            {
+                _ = UnixSyscall.close(fd);
+            }
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]

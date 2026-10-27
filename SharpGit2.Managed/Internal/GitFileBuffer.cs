@@ -33,11 +33,13 @@ internal sealed class GitFileBuffer : IDisposable
     private readonly IncrementalHash? hashState;
 
     private readonly FileStream fileStream;
+    private readonly ZLibStream? compressor;
     private readonly Stream writeStream;
     private readonly bool fsync;
 
     public bool DidRename { get; private set; }
-    private bool disposed = false;
+    private bool streamsClosed;
+    private bool disposed;
 
     [ThreadStatic]
     private static FileStreamOptions? _lockFileOptions;
@@ -51,70 +53,79 @@ internal sealed class GitFileBuffer : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        if ((flags & Flags.HashSHA1) != 0)
+        // Once the temporary/lock file exists on disk, removing it again is our responsibility if
+        // construction fails, as there won't be an instance left for the caller to dispose.
+        // (If creating the file itself fails, we must leave whatever is at that path alone,
+        // as it may be another process's lock.)
+        FileStream? created = null;
+        try
         {
-            this.hashState = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
-        }
-        else if ((flags & Flags.HashSHA256) != 0)
-        {
-            this.hashState = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        }
-
-        if ((flags & Flags.Temporary) != 0)
-        {
-            this.fileStream = FileSystemHelpers.CreateTemporary(path, mode, out string tempPath, options: FileOptions.DeleteOnClose);
-            this.PathLock = tempPath;
-        }
-        else
-        {
-            string resolvedPath = ResolveSymlink(path);
-
-            this.PathOriginal = resolvedPath;
-            this.PathLock = resolvedPath + ".lock";
-
-            if (Directory.Exists(resolvedPath))
+            if ((flags & Flags.HashSHA1) != 0)
             {
-                throw new InvalidOperationException($"Path '{this.PathOriginal}' is a directory!");
+                this.hashState = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+            }
+            else if ((flags & Flags.HashSHA256) != 0)
+            {
+                this.hashState = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             }
 
-            if ((flags & Flags.CreateLeadingDirectories) != 0)
+            if ((flags & Flags.Temporary) != 0)
             {
-                string? parent = Path.GetDirectoryName(this.PathLock);
+                created = FileSystemHelpers.CreateTemporary(path, mode, out string tempPath);
+                this.PathLock = tempPath;
+            }
+            else
+            {
+                string resolvedPath = ResolveSymlink(path);
 
-                Debug.Assert(parent != null);
+                this.PathOriginal = resolvedPath;
+                this.PathLock = resolvedPath + ".lock";
 
-                FileSystemHelpers.CreateDirectory(parent, FileSystemHelpers.AllPerms);
+                if (Directory.Exists(resolvedPath))
+                {
+                    throw new InvalidOperationException($"Path '{this.PathOriginal}' is a directory!");
+                }
+
+                if ((flags & Flags.CreateLeadingDirectories) != 0)
+                {
+                    string? parent = Path.GetDirectoryName(this.PathLock);
+
+                    Debug.Assert(parent != null);
+
+                    FileSystemHelpers.CreateDirectory(parent, FileSystemHelpers.AllPerms);
+                }
+
+                var options = _lockFileOptions ??= new FileStreamOptions()
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.ReadWrite,
+                    Share = FileShare.None
+                };
+
+                options.BufferSize = bufferSize;
+
+                if (!OperatingSystem.IsWindows())
+                {
+                    options.UnixCreateMode = mode;
+                }
+
+                try
+                {
+                    created = new FileStream(this.PathLock, options);
+                }
+                catch (IOException e)
+                {
+                    string message = Path.Exists(this.PathLock)
+                        ? $"Failed to lock file '{this.PathLock}' for writing!"
+                        : $"Failed to create locked file '{this.PathLock}'!";
+
+                    throw new GitOSException(message, e);
+                }
             }
 
-            var options = _lockFileOptions ??= new FileStreamOptions()
-            {
-                Mode = FileMode.CreateNew,
-                Access = FileAccess.ReadWrite,
-                Share = FileShare.None,
-                Options = FileOptions.DeleteOnClose
-            };
+            this.fileStream = created;
 
-            options.BufferSize = bufferSize;
-            
-            if (!OperatingSystem.IsWindows())
-            {
-                options.UnixCreateMode = mode;
-            }
-
-            try
-            {
-                this.fileStream = new FileStream(this.PathLock, options);
-            }
-            catch (IOException e)
-            {
-                string message = Path.Exists(this.PathLock)
-                    ? $"Failed to lock file '{this.PathLock}' for writing!"
-                    : $"Failed to create locked file '{this.PathLock}'!";
-
-                throw new GitOSException(message, e);
-            }
-
-            if ((flags & Flags.Append) != 0 && Path.Exists(this.PathOriginal))
+            if ((flags & Flags.Append) != 0 && this.PathOriginal != null && Path.Exists(this.PathOriginal))
             {
                 // assert that compression isn't being used with append
                 Debug.Assert(compressionOptions == null, "Compression is being used with append!");
@@ -147,25 +158,42 @@ internal sealed class GitFileBuffer : IDisposable
                     }
                 }
             }
+
+            // Neither wrapper owns the file stream (or the compressor, in the case of the hashing stream),
+            // as we need to control the order they're closed in. See CloseStreams().
+            Stream writeStream = this.fileStream;
+
+            if (compressionOptions != null)
+            {
+                writeStream = this.compressor = new ZLibStream(writeStream, compressionOptions, true);
+            }
+
+            if (this.hashState != null || this.compressor == null)
+            {
+                writeStream = new HashingStream(writeStream, this.hashState, true);
+            }
+
+            this.writeStream = writeStream;
+
+            this.fsync = (flags & Flags.FSync) != 0;
         }
-
-        Stream writeStream = this.fileStream;
-
-        if (compressionOptions != null)
+        catch
         {
-            writeStream = new ZLibStream(writeStream, compressionOptions, true);
+            this.hashState?.Dispose();
+
+            if (created != null)
+            {
+                created.Dispose();
+                TryDelete(created.Name);
+            }
+
+            throw;
         }
-
-        if (this.hashState != null || writeStream == this.fileStream)
-        {
-            writeStream = new HashingStream(writeStream, this.hashState);
-        }
-
-        this.writeStream = writeStream;
-
-        this.fsync = (flags & Flags.FSync) != 0;
     }
 
+    /// <summary>
+    /// Discards the buffer if it hasn't been committed, deleting the temporary/lock file.
+    /// </summary>
     public void Dispose()
     {
         if (this.disposed)
@@ -173,15 +201,27 @@ internal sealed class GitFileBuffer : IDisposable
             return;
         }
 
-        if (this.writeStream != this.fileStream)
-        {
-            this.writeStream.Dispose();
-        }
-
-        this.fileStream.Dispose(); // Automatically deletes the file, as `DeleteOnClose` was passed in its creation
-        this.hashState?.Dispose();
-
         this.disposed = true;
+
+        try
+        {
+            this.CloseStreams(false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The contents are being thrown away, so failing to flush them is irrelevant.
+        }
+        finally
+        {
+            // This has to happen after the file is closed, as Windows can't delete open files.
+            // It's also the only thing that removes the file on a failed Commit().
+            if (!this.DidRename)
+            {
+                TryDelete(this.PathLock);
+            }
+
+            this.hashState?.Dispose();
+        }
     }
 
     public Stream GetWriteStream()
@@ -194,17 +234,12 @@ internal sealed class GitFileBuffer : IDisposable
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
         this.writeStream.Write(buffer);
-        this.hashState?.AppendData(buffer);
     }
 
     public int Hash(Span<byte> hashOut)
     {
-        if (this.hashState == null)
-        {
-            throw new InvalidOperationException($"Hashing was not enabled on this {nameof(GitFileBuffer)}!");
-        }
-
-        return this.hashState.GetCurrentHash(hashOut);
+        return this.hashState?.GetCurrentHash(hashOut)
+               ?? throw new InvalidOperationException($"Hashing was not enabled on this {nameof(GitFileBuffer)}!");
     }
 
     public void Commit()
@@ -222,6 +257,12 @@ internal sealed class GitFileBuffer : IDisposable
         this.Commit(targetPath, default);
     }
 
+    /// <summary>
+    /// Atomically replaces <paramref name="targetPath"/> with the buffered contents.
+    /// </summary>
+    /// <remarks>
+    /// If this throws, the buffer is not committed, and disposing it will delete the temporary/lock file.
+    /// </remarks>
     public void Commit(string targetPath, Span<byte> checksum)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
@@ -233,36 +274,70 @@ internal sealed class GitFileBuffer : IDisposable
             ArgumentOutOfRangeException.ThrowIfNotEqual(checksum.Length, this.hashState?.HashLengthInBytes ?? 0);
         }
 
-        if (this.writeStream is not FileStream)
-        {
-            this.writeStream.Flush();
-        }
-
-        using (var stream = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            var temp = this.fileStream;
-
-            temp.Position = 0;
-            temp.CopyTo(stream);
-
-            if (this.fsync)
-            {
-                stream.Flush(true);
-            }
-        }
-
-        this.DidRename = true;
-
-        this.writeStream.Dispose();
-        this.fileStream.Dispose();
+        // Closing the compressor is what writes the end of the zlib stream, so this has to
+        // happen before the file is moved. The file also needs to be closed to be moved on Windows.
+        this.CloseStreams(this.fsync);
 
         if (!checksum.IsEmpty && this.hashState != null)
         {
             this.hashState.GetCurrentHash(checksum);
         }
 
+        // A rename within a filesystem replaces the target atomically,
+        // so readers never observe a partially written file.
+        File.Move(this.PathLock, targetPath, true);
+
+        this.DidRename = true;
+
+        // TODO: When FSync is set, also fsync the parent directory of targetPath after the rename, so the new directory entry
+        // is durable and not just the file contents.
+        // .NET can't open a directory handle portably (File.OpenHandle throws on directories), so this needs a
+        // platform-specific approach, such as opening the directory and calling fsync on Unix.
+
         this.hashState?.Dispose();
         this.disposed = true;
+    }
+
+    /// <summary>
+    /// Finishes and closes the write pipeline, in order from the outermost wrapper to the file.
+    /// Safe to call more than once.
+    /// </summary>
+    private void CloseStreams(bool flushToDisk)
+    {
+        if (this.streamsClosed)
+        {
+            return;
+        }
+
+        // Set up front, so a failure here isn't retried (and the file is still released) by Dispose().
+        this.streamsClosed = true;
+
+        try
+        {
+            this.writeStream.Dispose();
+            this.compressor?.Dispose();
+
+            if (flushToDisk)
+            {
+                this.fileStream.Flush(true);
+            }
+        }
+        finally
+        {
+            this.fileStream.Dispose();
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Best effort, there's nothing useful that can be done about it.
+        }
     }
 
     public (DateTime, long) Stats()

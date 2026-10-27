@@ -5,7 +5,9 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using System.IO.Enumeration;
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
+
+using Mono.Unix;
+using Mono.Unix.Native;
 
 using SharpGit2.Managed.Internal;
 
@@ -31,12 +33,9 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         if (this.options.FileMode == 0)
             this.options.FileMode = Constants.ObjectsFileMode;
 
-        if (this.options.ObjectIdType == 0)
-            this.options.ObjectIdType = GitObjectIDType.Default;
-
         this.objectsDirectory = objectsDir;
 
-        this.oidHexSize = (ushort)options.ObjectIdType.HexSize;
+        this.oidHexSize = (ushort)this.options.ObjectIdType.HexSize;
         this.Database = null!;
     }
     
@@ -44,8 +43,6 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     {
         this.disposed = true;
     }
-
-    private static readonly SearchValues<char> _hexDigits = SearchValues.Create("0123456789abcdefABCDEF");
 
     private static readonly EnumerationOptions _options = new()
     {
@@ -89,7 +86,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
                 var name = entry.FileName;
 
                 return name.Length == this.oidHexSize - 2
-                    && !name.ContainsAnyExcept(_hexDigits);
+                    && !name.ContainsAnyExcept(Utilities.HexCharacters);
             }
 
             return false;
@@ -115,7 +112,9 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
                  | GitOdbBackendSupportedOperations.ExistsPrefix
                  | GitOdbBackendSupportedOperations.ReadPrefix
                  | GitOdbBackendSupportedOperations.ReadStream
-                 | GitOdbBackendSupportedOperations.ReadHeader;
+                 | GitOdbBackendSupportedOperations.ReadHeader
+                 | GitOdbBackendSupportedOperations.Write
+                 | GitOdbBackendSupportedOperations.WriteStream;
         }
     }
 
@@ -274,7 +273,9 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         fileBuffer.Write(buffer[..written]);
         fileBuffer.Write(objectData);
 
-        fileBuffer.Commit(this.GetObjectFileName(in id));
+        string outputFile = this.GetObjectFileName(in id);
+        this.ObjectMakeDirectory(outputFile);
+        fileBuffer.Commit(outputFile);
     }
 
     public GitOdbStream WriteStream(long sizeHint, GitObjectType type)
@@ -321,7 +322,29 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         if (location == null)
             return false;
 
-        File.SetLastAccessTimeUtc(location, DateTime.UtcNow);
+        // The path-based setters work on read-only files and, benchmarked, are cheaper than opening a handle just for this.
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var now = DateTime.UtcNow;
+                File.SetLastAccessTimeUtc(location, now);
+                File.SetLastWriteTimeUtc(location, now);
+            }
+            else
+            {
+                // Same as the Windows version above, in a single system call.
+                if (Syscall.utimensat(Syscall.AT_FDCWD, location, null, default) < 0)
+                {
+                    UnixMarshal.ThrowExceptionForLastError();
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
         return true;
     }
 
@@ -558,7 +581,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
                         throw new EndOfStreamException();
                     }
 
-                    if ((uint)read < (uint)buffer.Length)
+                    if ((uint)read >= (uint)buffer.Length)
                         ThrowHeaderTooLong();
 
                     buffer[read++] = 0;
@@ -687,7 +710,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
             bool fsync = (backend.options.Flags & GitObjectDatabaseLooseBackendFlags.FSync) != 0 || GitRepository.FSyncGitDir;
 
             this.streamDestination = new GitFileBuffer(
-                Path.Combine(backend.objectsDirectory, "object_tmp"),
+                Path.Combine(backend.objectsDirectory, "tmp_object"),
                 GitFileBuffer.Flags.Temporary | (fsync ? GitFileBuffer.Flags.FSync : 0),
                 backend.options.FileMode,
                 new ZLibCompressionOptions()
@@ -702,10 +725,6 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
                 int written = GitObjectDatabase.FormatObjectHeader(headerBuffer, expectedSize, type);
 
                 this.streamDestination.Write(headerBuffer[..written]);
-
-                var oidType = backend.options.ObjectIdType;
-
-                this.PostInitialize(IncrementalHash.CreateHash(oidType.GetHashAlgorithmName()), expectedSize, oidType);
             }
             catch
             {
@@ -733,7 +752,10 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         {
             ObjectDisposedException.ThrowIf(this.disposed, this);
 
-            string path = ((GitOdbLooseBackend)this.Backend).GetObjectFileName(in id);
+            var backend = (GitOdbLooseBackend)this.Backend;
+
+            string path = backend.GetObjectFileName(in id);
+            backend.ObjectMakeDirectory(path);
 
             this.streamDestination.Commit(path);
         }

@@ -89,8 +89,6 @@ public sealed class GitObjectDatabase : IDisposable
 
     public GitObjectDatabase(GitObjectIDType type = GitObjectIDType.Default)
     {
-        Debug.Assert(type != default);
-
         this.Options_OID_Type = type;
     }
 

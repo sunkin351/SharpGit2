@@ -163,7 +163,7 @@ public abstract class GitOdbStream : Stream
     // Actually not supported by this stream object
     // * * * * * * * * * * * * * * * * * * * * * * *
 
-    public override long Position
+    public sealed override long Position
     {
         get => throw new NotSupportedException();
         set => throw new NotSupportedException();
