@@ -516,15 +516,15 @@ internal static partial class FileSystemHelpers
     [ThreadStatic]
     private static FileStreamOptions? _makeTemporary_Options;
 
-    public static FileStream MakeAndOpenTemporary(ref string filename, UnixFileMode mode, FileOptions fileOptions = FileOptions.None)
+    public static FileStream MakeAndOpenTemporary(ref string filename, UnixFileMode mode, FileOptions fileOptions = FileOptions.None, FileShare share = FileShare.None)
     {
         var options = _makeTemporary_Options ??= new FileStreamOptions()
         {
             Mode = FileMode.CreateNew,
-            Access = FileAccess.ReadWrite,
-            Share = FileShare.None
+            Access = FileAccess.ReadWrite
         };
 
+        options.Share = share;
         options.Options = fileOptions;
 
         if (!OperatingSystem.IsWindows())

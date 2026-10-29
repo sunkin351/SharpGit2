@@ -91,6 +91,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     private long packSize, indexSize;
 
     private MemoryMappedViewAccessor? packAccessor;
+    private bool packOnly;
     private MemoryMappedViewAccessor? indexAccessor;
 
     internal Lock Lock { get; } = new();
@@ -372,6 +373,23 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     public GitObjectType Unpack(long objectOffset, IBufferWriter<byte> writer)
     {
+        this.UnpackCore(objectOffset, writer, true, out var type);
+
+        return type;
+    }
+
+    /// <summary>
+    /// Unpacks an object, returning <see langword="false"/> instead of throwing if it is a delta whose base object isn't known to this pack yet.
+    /// </summary>
+    public bool TryUnpack(long objectOffset, IBufferWriter<byte> writer, out GitObjectType type)
+    {
+        return this.UnpackCore(objectOffset, writer, false, out type);
+    }
+
+    private bool UnpackCore(long objectOffset, IBufferWriter<byte> writer, bool throwIfBaseMissing, out GitObjectType type)
+    {
+        type = default;
+
         this.Open();
 
         ValueCollections.ValueStack<PackChainElement> chain = new(64);
@@ -384,6 +402,11 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
             if (!this.GetPackDependencyChain(ref chain, currentPosition, out cached, out objectOffset))
             {
+                if (!throwIfBaseMissing)
+                {
+                    return false;
+                }
+
                 throw new GitObjectDatabaseException("Unable to unpack object!");
             }
 
@@ -449,7 +472,8 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                 }
             }
 
-            return baseType;
+            type = baseType;
+            return true;
         }
         finally
         {
@@ -625,7 +649,12 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
             }
             else if (type == REF_Delta_Object)
             {
-                var baseOid = new GitObjectID(this.OidType, new ReadOnlySpan<byte>(rawPointer, this.OidSize));
+                if (cp + this.OidSize > map.Capacity)
+                {
+                    throw new GitObjectDatabaseException("Buffer is too small!");
+                }
+
+                var baseOid = new GitObjectID(this.OidType, new ReadOnlySpan<byte>(rawPointer + cp, this.OidSize));
 
                 if (this.HasCache)
                 {
@@ -710,9 +739,40 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         if (this.indexAccessor != null && this.packAccessor != null)
             return;
 
+        if (this.packOnly && this.packAccessor != null)
+            return;
+
         lock (this.Lock)
         {
+            if (this.packOnly)
+            {
+                if (this.packAccessor == null)
+                {
+                    this.PackOpen(false);
+                }
+
+                return;
+            }
+
             this.OpenLocked();
+        }
+    }
+
+    /// <summary>
+    /// Makes this pack file usable without an index, for a pack which is still being indexed.
+    /// Objects can only be found by their offset, and by their ID for those in <see cref="IndexCache"/>.
+    /// </summary>
+    internal void OpenPackOnly()
+    {
+        lock (this.Lock)
+        {
+            this.packOnly = true;
+            this.HasCache = true;
+
+            if (this.packAccessor == null)
+            {
+                this.PackOpen(false);
+            }
         }
     }
 
@@ -877,9 +937,9 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     }
 
     [MemberNotNull(nameof(packAccessor))]
-    private void PackOpen()
+    private void PackOpen(bool requireIndex = true)
     {
-        Debug.Assert(this.indexAccessor != null);
+        Debug.Assert(!requireIndex || this.indexAccessor != null);
         Debug.Assert(this.packAccessor == null);
         Debug.Assert(this.Lock.IsHeldByCurrentThread);
 
@@ -914,25 +974,28 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
             if (signature != PackSignature
                 || version != 2
-                || this.ObjectCount != entryCount)
+                || (requireIndex && this.ObjectCount != entryCount))
             {
                 throw new GitObjectDatabaseException("Invalid Pack File");
             }
 
-            GitObjectID.IdByteArray indexChecksum = default, packChecksum = default;
-            Span<byte> indexChecksumSpan = indexChecksum, packChecksumSpan = packChecksum;
-
-            indexChecksumSpan = indexChecksumSpan.Slice(0, this.OidSize);
-            packChecksumSpan = packChecksumSpan.Slice(0, this.OidSize);
-
-            this.indexAccessor!.SafeMemoryMappedViewHandle.ReadSpan(
-                checked((ulong)this.indexAccessor.Capacity - (uint)this.OidSize * 2),
-                indexChecksumSpan);
-            RandomAccess.ReadExactly(handle, packChecksumSpan, size - this.OidSize);
-
-            if (!indexChecksumSpan.SequenceEqual(packChecksumSpan))
+            if (requireIndex)
             {
-                throw new GitObjectDatabaseException("Invalid Pack File");
+                GitObjectID.IdByteArray indexChecksum = default, packChecksum = default;
+                Span<byte> indexChecksumSpan = indexChecksum, packChecksumSpan = packChecksum;
+
+                indexChecksumSpan = indexChecksumSpan.Slice(0, this.OidSize);
+                packChecksumSpan = packChecksumSpan.Slice(0, this.OidSize);
+
+                this.indexAccessor!.SafeMemoryMappedViewHandle.ReadSpan(
+                    checked((ulong)this.indexAccessor.Capacity - (uint)this.OidSize * 2),
+                    indexChecksumSpan);
+                RandomAccess.ReadExactly(handle, packChecksumSpan, size - this.OidSize);
+
+                if (!indexChecksumSpan.SequenceEqual(packChecksumSpan))
+                {
+                    throw new GitObjectDatabaseException("Invalid Pack File");
+                }
             }
 
             using var mmf = MemoryMappedFile.CreateFromFile(

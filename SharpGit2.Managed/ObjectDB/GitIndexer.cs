@@ -1,52 +1,67 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.IO.Compression;
 using System.Runtime.CompilerServices;
-using System.Runtime.Intrinsics;
 using System.Security.Cryptography;
 
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Buffers;
 
 using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.ObjectDB.Backends.Pack;
 
 namespace SharpGit2.Managed.ObjectDB;
 
+/// <summary>
+/// Indexes a pack file as it is received, and finishes it off into a pack file and index file pair.
+/// Call <see cref="Append"/> with the data as it arrives, and then <see cref="Commit"/>.
+/// </summary>
 [SuppressMessage("ReSharper", "LocalVariableHidesMember")]
 public sealed class GitIndexer : IDisposable
 {
     private const GitObjectType Offset_Delta_Object = GitPackFile.Offset_Delta_Object,
         REF_Delta_Object = GitPackFile.REF_Delta_Object;
 
+    /// <summary>
+    /// An entry which is still arriving can't be carried on with where the last attempt to read it ended,
+    /// so it is read again from its start. Entries are retried at once until they have grown this large.
+    /// </summary>
+    private const long RetryAfterGrowingThreshold = 64 * 1024;
+
+    private const int MaxInitialCapacity = 64 * 1024;
+
     private FileStream packStream;
 
     private bool parsedHeader,
         packCommitted,
-        haveStream,
-        haveDelta,
-        doFsync,
-        doVerify;
+        doFsync;
+    private readonly bool doVerify;
     private readonly GitObjectIDType oidType;
     private GitPackHeader packHeader;
-    private UnixFileMode mode;
+    private readonly UnixFileMode mode;
     private long readPackPosition;
+    private long retryAtLength;
     private uint processedObjects;
-    private GitObjectType entryType;
-    //private GitPackFileStream stream;
     private uint objectCount;
-    private List<Entry> objects = [];
+    private readonly List<Entry> objects = [];
     internal List<DeltaInfo> deltas = [];
     private readonly uint[] fanout = new uint[256];
     private IncrementalHash hashContext;
-    private GitObjectID.IdByteArray checksum;
     private string? name;
     private readonly GitIndexerProgressCallback? progressCallback;
     private readonly byte[] objectBuffer = new byte[1024 * 8];
 
-    private readonly Dictionary<GitObjectID, GitObjectID> expectedOids = [];
+    /// <summary>The offset of every object in the pack which has been indexed, to find duplicates and bases of deltas.</summary>
+    private readonly Dictionary<GitObjectID, long> offsetsById = [];
 
-    private GitObjectDatabase? odb;
+    /// <summary>Objects which indexed objects refer to, but which are not (yet) in the pack or the object database. Only used when verifying.</summary>
+    private readonly HashSet<GitObjectID> expectedOids = [];
+
+    private readonly List<GitObjectID> referenceBuffer = [];
+    private ArrayPoolBufferWriter<byte>? verifyBuffer;
+
+    private readonly GitObjectDatabase? odb;
 
     private GitObjectID.IdByteArray inBuffer;
     private int inBufferLength;
@@ -82,7 +97,8 @@ public sealed class GitIndexer : IDisposable
 
             tmpPath = path;
 
-            this.packStream = FileSystemHelpers.MakeAndOpenTemporary(ref tmpPath, this.mode, FileOptions.RandomAccess);
+            // Others may read the pack while it's being written, as the deltas in it are resolved through a mapping of it.
+            this.packStream = FileSystemHelpers.MakeAndOpenTemporary(ref tmpPath, this.mode, FileOptions.RandomAccess, FileShare.Read);
         }
         catch
         {
@@ -101,7 +117,7 @@ public sealed class GitIndexer : IDisposable
             throw;
         }
     }
-    
+
     public void Dispose()
     {
         if (this.disposed)
@@ -111,24 +127,37 @@ public sealed class GitIndexer : IDisposable
 
         this.hashContext.Dispose();
         this.trailer.Dispose();
+        this.verifyBuffer?.Dispose();
 
         string path = this.packStream.Name;
 
         this.packStream.Dispose();
 
-        try
+        if (!this.packCommitted)
         {
-            File.Delete(path);
-        }
-        catch (FileNotFoundException)
-        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Nothing more can be done about a temporary file
+            }
         }
     }
 
-    internal string Name => this.name;
+    /// <summary>The name of the pack, which is the checksum at its end in hexadecimal. Only known once it has been committed.</summary>
+    internal string? Name => this.name;
 
-    public void Append(ReadOnlySpan<byte> data, GitIndexerProgress stats)
+    /// <summary>
+    /// Adds data to the pack. The data can be split up anywhere, including within the objects of the pack.
+    /// </summary>
+    /// <exception cref="OperationCanceledException">Cancellation was requested. The indexer can continue to be used afterwards.</exception>
+    public void Append(ReadOnlySpan<byte> data, GitIndexerProgress stats, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+        ArgumentNullException.ThrowIfNull(stats);
+
         this.AppendToPack(data);
 
         this.HashPartially(data);
@@ -149,8 +178,9 @@ public sealed class GitIndexer : IDisposable
 
             uint totalObjects = this.objectCount <= GitOptions.MaxPackObjects ? this.objectCount : throw new GitIndexerException("Too many objects!");
 
-            this.objects.EnsureCapacity(int.CreateSaturating(totalObjects));
-            this.deltas.EnsureCapacity((int)(totalObjects / 2));
+            // The header is not to be trusted with how much memory to set aside up front
+            this.objects.EnsureCapacity((int)Math.Min(totalObjects, MaxInitialCapacity));
+            this.deltas.EnsureCapacity((int)Math.Min(totalObjects / 2, MaxInitialCapacity));
 
             stats.ReceivedObjects = 0;
             stats.LocalObjects = 0;
@@ -159,29 +189,37 @@ public sealed class GitIndexer : IDisposable
             stats.IndexedObjects = 0;
             stats.TotalObjects = totalObjects;
 
-            this.progressCallback?.Invoke(stats);
+            this.ReportProgress(stats, cancellationToken);
         }
 
-        while (this.processedObjects < this.objectCount)
-        {
-            if (!this.ReadStreamObject(stats))
-                break;
-        }
+        this.ReadObjects(stats, false, cancellationToken);
     }
 
-    public void Commit(GitIndexerProgress stats)
+    /// <summary>
+    /// Finishes the pack: resolves its deltas, checks it, and writes it and its index into the pack directory.
+    /// </summary>
+    /// <exception cref="OperationCanceledException">Cancellation was requested. The indexer can't be committed any more.</exception>
+    public void Commit(GitIndexerProgress stats, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+        ArgumentNullException.ThrowIfNull(stats);
+
+        if (this.packCommitted)
+            throw new InvalidOperationException("The pack has already been committed!");
+
         if (!this.parsedHeader)
             throw new InvalidDataException("Incomplete pack header!");
 
-        int checksumSize = this.oidType.HashSize;
+        // All of the data is here now, so there is no more waiting for entries to grow
+        this.ReadObjects(stats, true, cancellationToken);
 
-        var flags = this.oidType switch
+        if (this.processedObjects < this.objectCount)
         {
-            GitObjectIDType.SHA1 => GitFileBuffer.Flags.HashSHA1,
-            GitObjectIDType.SHA256 => GitFileBuffer.Flags.HashSHA256,
-            _ => throw new UnreachableException()
-        };
+            throw new InvalidDataException(
+                $"Unexpected end of the pack! Only {this.processedObjects} of the {this.objectCount} objects it holds could be read. (early EOF)");
+        }
+
+        int checksumSize = this.oidType.HashSize;
 
         long expectedEnd = this.readPackPosition + checksumSize;
         long end = this.packStream.Length;
@@ -213,20 +251,62 @@ public sealed class GitIndexer : IDisposable
 
         stats.TotalDeltas = stats.TotalObjects - stats.IndexedObjects;
 
-        throw new NotImplementedException();
+        this.ResolveDeltas(stats, cancellationToken);
+
+        if (stats.IndexedObjects != stats.TotalObjects)
+        {
+            throw new InvalidDataException("Unexpected end of the pack! (early EOF)");
+        }
+
+        // Is the resulting graph fully connected? If not, the pack is incomplete and thus corrupt.
+        if (this.expectedOids.Count > 0)
+        {
+            throw new InvalidDataException($"The pack is missing {this.expectedOids.Count} objects!");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        this.objects.Sort(static (a, b) => a.Oid.CompareTo(b.Oid));
+
+        // The pack is named after its trailer, so that packs with different content have different names
+        this.name = Convert.ToHexStringLower(hash);
+
+        string packDirectory = Path.GetDirectoryName(this.packStream.Name)!;
+
+        this.WriteIndex(hash, packDirectory);
+
+        // The pack is finished with and put in its place after its index, so that a pack in place has an index to go with it
+        string tempPackPath = this.packStream.Name;
+
+        if (this.doFsync)
+        {
+            this.packStream.Flush(true);
+        }
+
+        this.packStream.Dispose();
+
+        File.Move(tempPackPath, Path.Combine(packDirectory, $"pack-{this.name}.pack"), overwrite: true);
+
+        if (this.doFsync)
+        {
+            FileSystemHelpers.FSyncDirectory(packDirectory);
+        }
+
+        this.packCommitted = true;
     }
 
     internal void SetFSync(bool doFsync) => this.doFsync = doFsync;
 
+    private void ReportProgress(GitIndexerProgress stats, CancellationToken cancellationToken)
+    {
+        this.progressCallback?.Invoke(stats);
+
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
     private void AppendToPack(ReadOnlySpan<byte> data)
     {
         this.packStream.Seek(0, SeekOrigin.End);
-        this.packStream.Write(data);
-    }
-
-    private void WriteAt(ReadOnlySpan<byte> data, long offset)
-    {
-        this.packStream.Position = offset;
         this.packStream.Write(data);
     }
 
@@ -286,208 +366,536 @@ public sealed class GitIndexer : IDisposable
         return header;
     }
 
-    private bool ReadStreamObject(GitIndexerProgress stats)
+    /// <summary>Reads as many of the objects which are available as can be told to be complete.</summary>
+    private void ReadObjects(GitIndexerProgress stats, bool final, CancellationToken cancellationToken)
+    {
+        while (this.processedObjects < this.objectCount)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (!this.ReadStreamObject(stats, final, cancellationToken))
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Reads the next entry of the pack if it is all there, indexing it if it is not a delta.
+    /// </summary>
+    /// <returns><see langword="false"/> if more data is needed to read the entry.</returns>
+    private bool ReadStreamObject(GitIndexerProgress stats, bool final, CancellationToken cancellationToken)
     {
         var packStream = this.packStream;
         long entryStart = this.readPackPosition;
         long fileLength = packStream.Length;
+        int oidSize = this.oidType.HashSize;
 
-        if (fileLength <= entryStart + this.oidType.HashSize)
+        if (fileLength <= entryStart + oidSize)
         {
             return false;
         }
 
+        if (!final && fileLength < this.retryAtLength)
+        {
+            return false;
+        }
+
+        Span<byte> header = stackalloc byte[32];
+        header.Clear();
+
         packStream.Position = entryStart;
 
-        Span<byte> buffer = this.objectBuffer.AsSpan(0, 32);
-        buffer.Clear();
+        int read = packStream.ReadAtLeast(header, header.Length, false);
 
-        int read = packStream.ReadAtLeast(buffer, 32, false);
-
-        Debug.Assert(read >= 0);
-
-        if (!GitPackFile.TryParseObjectHeader(
-            buffer.Slice(0, read),
-            out int consumed,
-            out var type,
-            out long size))
+        if (!GitPackFile.TryParseObjectHeader(header[..read], out int consumed, out var type, out long size))
         {
             return false;
         }
 
         Debug.Assert((uint)consumed < 16);
 
+        bool isDelta = type is Offset_Delta_Object or REF_Delta_Object;
+        long dataStart;
+        DeltaInfo delta = default;
+
         switch (type)
         {
             case REF_Delta_Object:
             {
-                long newPosition = packStream.Position + (consumed + this.oidType.HashSize - read);
+                dataStart = entryStart + consumed + oidSize;
 
-                if (newPosition > fileLength)
+                if (dataStart > fileLength)
+                {
                     return false;
+                }
 
-                packStream.Position = newPosition;
+                GitObjectID.IdByteArray baseId = default;
+                Span<byte> baseIdSpan = ((Span<byte>)baseId)[..oidSize];
+
+                packStream.Position = entryStart + consumed;
+                packStream.ReadExactly(baseIdSpan);
+
+                delta.BaseOffset = -1;
+                delta.BaseId = new GitObjectID(this.oidType, baseIdSpan);
                 break;
             }
             case Offset_Delta_Object:
             {
-                ReadOnlySpan<byte> input = buffer.Slice(consumed, 16);
-                int idx;
-                if (Vector128.IsHardwareAccelerated) // Special vector index-of
-                {
-                    // Vector128<byte> is 16 elements long, and we do not expect the length of a variable-length number to go beyond that.
-                    idx = Vector128.IndexOfWhereAllBitsSet(Vector128.LessThan(Vector128.Create(input), Vector128.Create((byte)128)));
-                }
-                else
-                {
-                    idx = input.IndexOfAnyInRange((byte)0, (byte)127);
-                }
+                // The offset of the base is a variable length number, counted backwards from the start of this entry
+                int i = consumed;
 
-                if ((uint)idx >= 9)
-                {
-                    throw new InvalidDataException("Pack delta offset too large!");
-                }
-
-                if (idx + 1 >= read - consumed)
+                if (i >= read)
                 {
                     return false;
                 }
 
-                long newPosition = packStream.Position - (read - (consumed + idx + 1));
-                packStream.Position = newPosition;
+                byte c = header[i++];
+                ulong distance = (uint)c & 127;
+
+                while ((c & 128) != 0)
+                {
+                    if (i >= read)
+                    {
+                        return false;
+                    }
+
+                    if (i - consumed >= 10)
+                    {
+                        throw new InvalidDataException("Pack delta offset too large!");
+                    }
+
+                    c = header[i++];
+
+                    distance++;
+
+                    if ((distance & (ulong.MaxValue << (sizeof(ulong) * 8 - 7))) != 0)
+                    {
+                        throw new InvalidDataException("Pack delta offset too large!");
+                    }
+
+                    distance = (distance << 7) | ((uint)c & 127);
+                }
+
+                if (distance == 0 || (ulong)entryStart <= distance)
+                {
+                    throw new InvalidDataException("Pack delta base is out of bounds!");
+                }
+
+                delta.BaseOffset = entryStart - (long)distance;
+                dataStart = entryStart + i;
+                break;
+            }
+            case GitObjectType.Commit or GitObjectType.Tree or GitObjectType.Blob or GitObjectType.Tag:
+            {
+                dataStart = entryStart + consumed;
+
+                // Prime the hash context with the object header
+                Span<byte> objectHeader = stackalloc byte[32];
+                int written = GitObjectDatabase.FormatObjectHeader(objectHeader, size, type);
+
+                this.hashContext.Reset();
+                this.hashContext.AppendData(objectHeader[..written]);
                 break;
             }
             default:
-            {
-                packStream.Position -= read - consumed;
-
-                // Prime the hash context with the object header
-                int written = GitObjectDatabase.FormatObjectHeader(buffer, size, type);
-
-                this.hashContext.Reset();
-                this.hashContext.AppendData(buffer[..written]);
-
-                break;
-            }
+                throw new InvalidDataException("Invalid Pack File type in header!");
         }
 
-        if (packStream.Position >= packStream.Length)
-            return false;
+        // The data of commits, trees and tags is needed to check that what they refer to is there
+        bool needsContents = this.doVerify && type is GitObjectType.Commit or GitObjectType.Tree or GitObjectType.Tag;
+        ArrayPoolBufferWriter<byte>? contents = null;
 
-        long actualSize = 0, nextPosition;
-
-        try
+        if (needsContents)
         {
-            buffer = this.objectBuffer;
-
-            using var zstream = new ZLibStream(packStream, CompressionMode.Decompress, leaveOpen: true);
-
-            if (type is Offset_Delta_Object or REF_Delta_Object)
-            {
-                while ((read = zstream.Read(buffer)) > 0)
-                {
-                    actualSize += read;
-                }
-            }
-            else
-            {
-                while ((read = zstream.Read(buffer)) > 0)
-                {
-                    actualSize += read;
-
-                    this.hashContext.AppendData(buffer[..read]);
-                }
-            }
-
-            nextPosition = packStream.Position - Utilities.GetExcessRead(zstream);
+            contents = this.verifyBuffer ??= new ArrayPoolBufferWriter<byte>();
+            contents.Clear();
         }
-        catch (EndOfStreamException)
+
+        var result = GitPackEntryInflater.Inflate(
+            packStream,
+            dataStart,
+            size,
+            this.objectBuffer,
+            isDelta ? null : this.hashContext,
+            contents,
+            out long nextPosition);
+
+        if (result == GitPackEntryInflateResult.Incomplete)
         {
+            long entryLength = fileLength - entryStart;
+
+            this.retryAtLength = entryLength > RetryAfterGrowingThreshold ? fileLength + entryLength : 0;
             return false;
         }
 
-        if (actualSize != size)
+        packStream.Position = entryStart;
+        uint crc = Utilities.GetCrc32ForStream(packStream, nextPosition - entryStart);
+
+        if (isDelta)
         {
-            throw new InvalidDataException("Decompressed object size does not match expected size!");
-        }
+            delta.Offset = entryStart;
+            delta.Crc32 = crc;
 
-        long position = this.readPackPosition;
-
-        packStream.Position = position;
-        uint crc = Utilities.GetCrc32ForStream(packStream, nextPosition - position);
-
-        if (type is Offset_Delta_Object or REF_Delta_Object)
-        {
-            this.deltas.Add(new DeltaInfo() { Offset = this.readPackPosition, Crc32 = crc });
+            this.deltas.Add(delta);
         }
         else
         {
             Entry entry = default;
 
-            entry.Offset = position;
+            entry.Offset = entryStart;
+            entry.Crc32 = crc;
+            entry.Oid.IdType = this.oidType;
 
             this.hashContext.GetHashAndReset(entry.Oid.Id);
-            entry.Oid.IdType = this.oidType;
-            entry.Crc32 = crc;
 
-            this.objects.Add(entry);
-
-            for (int i = entry.Oid.Id[0]; i < this.fanout.Length; ++i)
+            if (contents != null)
             {
-                this.fanout[i] += 1;
+                this.CheckConnectivity(entry.Oid, type, contents.WrittenSpan);
             }
+
+            this.AddEntry(in entry);
 
             stats.IndexedObjects += 1;
         }
 
+        stats.ReceivedObjects += 1;
+
         this.readPackPosition = nextPosition;
+        this.retryAtLength = 0;
         this.processedObjects += 1;
+
+        this.ReportProgress(stats, cancellationToken);
+
         return true;
     }
 
-    private void ResolveDeltas(ref GitIndexerProgress stats)
+    private void AddEntry(in Entry entry)
     {
-        bool progressed, nonnull;
-        while (this.deltas.Count > 0)
+        if (!this.offsetsById.TryAdd(entry.Oid, entry.Offset))
         {
-            progressed = false;
-            nonnull = false;
+            throw new InvalidDataException($"duplicate object {entry.Oid} found in pack");
+        }
+
+        this.objects.Add(entry);
+
+        for (int i = entry.Oid.Id[0]; i < this.fanout.Length; ++i)
+        {
+            this.fanout[i] += 1;
+        }
+    }
+
+    /// <summary>
+    /// Takes note of what the object refers to, which the pack or the object database must hold as well.
+    /// </summary>
+    private void CheckConnectivity(GitObjectID id, GitObjectType type, ReadOnlySpan<byte> contents)
+    {
+        // This is one of the objects which was expected
+        this.expectedOids.Remove(id);
+
+        // An object which is known already has everything it needs, as the object database is assumed to be complete
+        if (this.IsKnownByOdb(in id))
+        {
+            return;
+        }
+
+        this.referenceBuffer.Clear();
+
+        GitObjectReferences.Collect(type, contents, this.oidType, this.referenceBuffer);
+
+        foreach (var reference in this.referenceBuffer)
+        {
+            var referenced = reference;
+
+            if (!this.offsetsById.ContainsKey(referenced) && !this.IsKnownByOdb(in referenced))
+            {
+                this.expectedOids.Add(referenced);
+            }
+        }
+    }
+
+    // A lookup of many objects is no reason to keep refreshing the object database
+    private bool IsKnownByOdb(in GitObjectID id) => this.odb != null && this.odb.Exists(in id, GitObjectDatabaseLookupFlags.NoRefresh);
+
+    /// <summary>
+    /// Works out the object that each delta in the pack makes, and indexes them.
+    /// A delta can only be resolved once its base is, so the deltas are done in the order of what depends on what.
+    /// </summary>
+    private void ResolveDeltas(GitIndexerProgress stats, CancellationToken cancellationToken)
+    {
+        if (this.deltas.Count == 0)
+        {
+            return;
+        }
+
+        // Make what was written visible to the mapping of the file
+        this.packStream.Flush();
+
+        var pack = new GitPackFile(this.packStream.Name, this.oidType);
+        try
+        {
+            pack.OpenPackOnly();
+
+            foreach (var entry in this.objects)
+            {
+                pack.IndexCache[entry.Oid] = new GitPackEntry { PackFile = pack, Offset = entry.Offset, Id = entry.Oid };
+            }
+
+            var deltaByOffset = new Dictionary<long, int>(this.deltas.Count);
+            for (int i = 0; i < this.deltas.Count; ++i)
+            {
+                deltaByOffset.Add(this.deltas[i].Offset, i);
+            }
+
+            var waitingOnOffset = new Dictionary<long, List<int>>();
+            var waitingOnId = new Dictionary<GitObjectID, List<int>>();
+            var ready = new Queue<int>();
 
             for (int i = 0; i < this.deltas.Count; ++i)
             {
                 var delta = this.deltas[i];
 
-                if (delta.Offset == 0)
+                if (delta.BaseOffset >= 0)
+                {
+                    if (deltaByOffset.ContainsKey(delta.BaseOffset))
+                    {
+                        AddWaiting(waitingOnOffset, delta.BaseOffset, i);
+                        continue;
+                    }
+                }
+                else if (!this.offsetsById.ContainsKey(delta.BaseId))
+                {
+                    AddWaiting(waitingOnId, delta.BaseId, i);
                     continue;
+                }
 
-                nonnull = true;
-
-
-
-
-                this.deltas[i] = default;
+                ready.Enqueue(i);
             }
 
+            using var buffer = new ArrayPoolBufferWriter<byte>();
+            int resolved = 0;
 
-            if (!nonnull)
-                break;
+            while (ready.TryDequeue(out int index))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
 
-            if (!progressed)
+                var delta = this.deltas[index];
+
+                buffer.Clear();
+
+                if (!pack.TryUnpack(delta.Offset, buffer, out var type))
+                {
+                    throw new InvalidDataException("Unable to resolve a delta in the pack!");
+                }
+
+                var entry = new Entry { Offset = delta.Offset, Crc32 = delta.Crc32 };
+                entry.Oid = GitObjectDatabase.Hash(buffer.WrittenSpan, type, this.oidType);
+
+                if (this.doVerify)
+                {
+                    this.CheckConnectivity(entry.Oid, type, buffer.WrittenSpan);
+                }
+
+                this.AddEntry(in entry);
+
+                pack.IndexCache[entry.Oid] = new GitPackEntry { PackFile = pack, Offset = entry.Offset, Id = entry.Oid };
+
+                stats.IndexedObjects += 1;
+                stats.IndexedDeltas += 1;
+                resolved += 1;
+
+                this.ReportProgress(stats, cancellationToken);
+
+                // What was waiting for this delta can be done now
+                if (waitingOnOffset.Remove(delta.Offset, out var dependents))
+                {
+                    foreach (int dependent in dependents)
+                    {
+                        ready.Enqueue(dependent);
+                    }
+                }
+
+                if (waitingOnId.Remove(entry.Oid, out dependents))
+                {
+                    foreach (int dependent in dependents)
+                    {
+                        ready.Enqueue(dependent);
+                    }
+                }
+            }
+
+            if (resolved < this.deltas.Count)
             {
                 this.FixThinPack();
             }
         }
+        finally
+        {
+            pack.Free(false);
+        }
+
+        static void AddWaiting<TKey>(Dictionary<TKey, List<int>> waiting, TKey key, int index)
+            where TKey : notnull
+        {
+            if (!waiting.TryGetValue(key, out var list))
+            {
+                waiting[key] = list = [];
+            }
+
+            list.Add(index);
+        }
     }
 
+    /// <summary>
+    /// Deals with deltas whose base is not in the pack. Such a "thin" pack depends on the object database
+    /// of whoever it is sent to, and is made whole by adding the bases to the end of it.
+    /// </summary>
     private void FixThinPack()
     {
+        if (this.odb == null)
+        {
+            throw new GitIndexerException("cannot fix a thin pack without an ODB");
+        }
 
+        // TODO: Look up the missing bases in the object database, compress them onto the end of the pack,
+        // move the trailer, update the object count in the header, and calculate the checksum of the pack again.
+        throw new NotSupportedException("Fixing thin packs (adding the missing delta bases from the object database) is not implemented yet!");
+    }
+
+    private void WriteIndex(byte[] packChecksum, string packDirectory)
+    {
+        int oidSize = this.oidType.HashSize;
+
+        using var idxHash = IncrementalHash.CreateHash(this.oidType.GetHashAlgorithmName());
+
+        // The index is written to a temporary file, and moved into place once it is complete
+        using var file = new GitFileBuffer(
+            Path.Combine(packDirectory, "pack"),
+            GitFileBuffer.Flags.Temporary | (this.doFsync ? GitFileBuffer.Flags.FSync : 0),
+            this.mode);
+
+        using var output = new IndexOutput(file, idxHash);
+
+        // Header: signature, and version 2
+        output.WriteUInt32(GitPackFile.PackIdxSignature);
+        output.WriteUInt32(2);
+
+        // The fanout table
+        foreach (uint count in this.fanout)
+        {
+            output.WriteUInt32(count);
+        }
+
+        // The object names
+        foreach (var entry in this.objects)
+        {
+            output.Write(((ReadOnlySpan<byte>)entry.Oid.Id)[..oidSize]);
+        }
+
+        // The CRC32 values
+        foreach (var entry in this.objects)
+        {
+            output.WriteUInt32(entry.Crc32);
+        }
+
+        // The offsets, with those which don't fit in 31 bits pointing into the next table
+        uint longOffsets = 0;
+        foreach (var entry in this.objects)
+        {
+            output.WriteUInt32(entry.Offset > int.MaxValue ? 0x80000000u | longOffsets++ : (uint)entry.Offset);
+        }
+
+        foreach (var entry in this.objects)
+        {
+            if (entry.Offset > int.MaxValue)
+            {
+                output.WriteUInt64((ulong)entry.Offset);
+            }
+        }
+
+        // The checksum of the pack, and then of everything above and that
+        output.Write(packChecksum);
+
+        byte[] indexChecksum = output.FinishHash();
+
+        output.Write(indexChecksum, hash: false);
+        output.Flush();
+
+        file.Commit(Path.Combine(packDirectory, $"pack-{this.name}.idx"));
+    }
+
+    /// <summary>Writes to the index file, in big endian, while hashing what's written.</summary>
+    private sealed class IndexOutput : IDisposable
+    {
+        private readonly GitFileBuffer file;
+        private readonly IncrementalHash hash;
+        private readonly byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        private int used;
+
+        public IndexOutput(GitFileBuffer file, IncrementalHash hash)
+        {
+            this.file = file;
+            this.hash = hash;
+        }
+
+        public void Dispose() => ArrayPool<byte>.Shared.Return(this.buffer);
+
+        public void Write(ReadOnlySpan<byte> data, bool hash = true)
+        {
+            while (!data.IsEmpty)
+            {
+                if (this.used == this.buffer.Length)
+                {
+                    this.Flush();
+                }
+
+                int count = Math.Min(data.Length, this.buffer.Length - this.used);
+
+                data[..count].CopyTo(this.buffer.AsSpan(this.used));
+                this.used += count;
+                data = data[count..];
+
+                if (hash)
+                {
+                    // Hashed as it goes into the buffer, so that the checksum is of what has been written so far
+                    this.hash.AppendData(this.buffer, this.used - count, count);
+                }
+            }
+        }
+
+        public void WriteUInt32(uint value)
+        {
+            Span<byte> bytes = stackalloc byte[sizeof(uint)];
+
+            BinaryPrimitives.WriteUInt32BigEndian(bytes, value);
+
+            this.Write(bytes);
+        }
+
+        public void WriteUInt64(ulong value)
+        {
+            Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+
+            BinaryPrimitives.WriteUInt64BigEndian(bytes, value);
+
+            this.Write(bytes);
+        }
+
+        public byte[] FinishHash() => this.hash.GetCurrentHash();
+
+        public void Flush()
+        {
+            this.file.Write(this.buffer.AsSpan(0, this.used));
+            this.used = 0;
+        }
     }
 
     internal struct DeltaInfo
     {
         public long Offset;
         public uint Crc32;
+
+        /// <summary>The offset of the entry that this delta is made against, or -1 if it is made against <see cref="BaseId"/>.</summary>
+        public long BaseOffset;
+        public GitObjectID BaseId;
     }
 
     private struct Entry

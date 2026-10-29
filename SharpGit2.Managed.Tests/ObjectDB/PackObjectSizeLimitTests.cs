@@ -335,16 +335,22 @@ public class PackObjectSizeLimitTests : SharpGit2BasicTests
         Assert.InRange(merger.ExpectedOutputSize, 90L * 1024 * 1024, 110L * 1024 * 1024);
     }
 
-    private const string IndexerCommitNotImplemented =
-        "GitIndexer.Commit() doesn't resolve deltas yet, so the limit can't be exercised through the indexer. "
-        + "Enable this once it does; the same limit is covered at the delta level above.";
+    private static void DeleteDirectory(string directory)
+    {
+        foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+        }
 
-    [Fact(DisplayName = "Indexing a pack with an object over the limit fails (libgit2: pack/limits max_object_size)", Skip = IndexerCommitNotImplemented)]
+        Directory.Delete(directory, true);
+    }
+
+    [Fact(DisplayName = "Indexing a pack with an object over the limit fails (libgit2: pack/limits max_object_size)")]
     public void IndexerMaxObjectSize()
     {
         byte[] pack = File.ReadAllBytes(Fixture("delta_100mb.pack"));
         string directory = Path.Combine(Path.GetTempPath(), nameof(PackObjectSizeLimitTests) + "_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(directory, "pack"));
+        Directory.CreateDirectory(directory);
 
         try
         {
@@ -359,10 +365,37 @@ public class PackObjectSizeLimitTests : SharpGit2BasicTests
 
                 Assert.Contains("Overly large object", exception.Message);
             });
+
+            Assert.Empty(Directory.GetFiles(directory)); // Nothing was left behind
         }
         finally
         {
-            Directory.Delete(directory, true);
+            DeleteDirectory(directory);
+        }
+    }
+
+    [Fact(DisplayName = "The same pack is indexed when the limit allows its objects")]
+    public void IndexerWithinLimit()
+    {
+        byte[] pack = File.ReadAllBytes(Fixture("delta_100mb.pack"));
+        string directory = Path.Combine(Path.GetTempPath(), nameof(PackObjectSizeLimitTests) + "_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            using var indexer = new GitIndexer(directory, 0, null, null);
+            var stats = new GitIndexerProgress();
+
+            indexer.Append(pack, stats);
+            indexer.Commit(stats);
+
+            Assert.Equal(2u, stats.IndexedObjects);
+            Assert.Equal(1u, stats.IndexedDeltas);
+            Assert.Equal(2, Directory.GetFiles(directory).Length); // The pack and its index
+        }
+        finally
+        {
+            DeleteDirectory(directory);
         }
     }
 }

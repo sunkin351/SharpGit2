@@ -343,7 +343,6 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
         ArgumentNullException.ThrowIfNull(objectDatabase);
-        ArgumentNullException.ThrowIfNull(progressCallback);
         
         var indexer = new GitIndexer(this.packFolder, 0, objectDatabase, progressCallback);
 
@@ -665,14 +664,14 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
             this.Indexer.Dispose();
         }
 
-        public void Append(ReadOnlySpan<byte> data, GitIndexerProgress stats)
+        public void Append(ReadOnlySpan<byte> data, GitIndexerProgress stats, CancellationToken cancellationToken = default)
         {
-            this.Indexer.Append(data, stats);
+            this.Indexer.Append(data, stats, cancellationToken);
         }
 
-        public void Commit(GitIndexerProgress stats)
+        public void Commit(GitIndexerProgress stats, CancellationToken cancellationToken = default)
         {
-            this.Indexer.Commit(stats);
+            this.Indexer.Commit(stats, cancellationToken);
         }
     }
 }
