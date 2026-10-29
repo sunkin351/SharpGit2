@@ -2,7 +2,9 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.IO.Compression;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
 using CommunityToolkit.HighPerformance;
@@ -180,6 +182,7 @@ public sealed class GitIndexer : IDisposable
 
             // The header is not to be trusted with how much memory to set aside up front
             this.objects.EnsureCapacity((int)Math.Min(totalObjects, MaxInitialCapacity));
+            this.offsetsById.EnsureCapacity((int)Math.Min(totalObjects, MaxInitialCapacity));
             this.deltas.EnsureCapacity((int)Math.Min(totalObjects / 2, MaxInitialCapacity));
 
             stats.ReceivedObjects = 0;
@@ -251,7 +254,11 @@ public sealed class GitIndexer : IDisposable
 
         stats.TotalDeltas = stats.TotalObjects - stats.IndexedObjects;
 
-        this.ResolveDeltas(stats, cancellationToken);
+        if (this.ResolveDeltas(stats, cancellationToken))
+        {
+            // Bases were added to the pack, so it has a new checksum
+            hash = this.trailer.GetCurrentHash();
+        }
 
         if (stats.IndexedObjects != stats.TotalObjects)
         {
@@ -618,14 +625,46 @@ public sealed class GitIndexer : IDisposable
     /// <summary>
     /// Works out the object that each delta in the pack makes, and indexes them.
     /// A delta can only be resolved once its base is, so the deltas are done in the order of what depends on what.
+    /// What is left when the bases that are in the pack are used up is a thin pack, which gets the missing bases added.
     /// </summary>
-    private void ResolveDeltas(GitIndexerProgress stats, CancellationToken cancellationToken)
+    /// <returns><see langword="true"/> if the pack was changed by adding bases to it.</returns>
+    private bool ResolveDeltas(GitIndexerProgress stats, CancellationToken cancellationToken)
     {
         if (this.deltas.Count == 0)
         {
-            return;
+            return false;
         }
 
+        List<int> pending = new(this.deltas.Count);
+        CollectionsMarshal.SetCount(pending, this.deltas.Count);
+        CollectionsMarshal.AsSpan(pending).InitToIndexes();
+
+        bool fixedThinPack = false;
+
+        while (true)
+        {
+            pending = this.ResolveRound(pending, stats, cancellationToken);
+
+            if (pending.Count == 0)
+            {
+                break;
+            }
+
+            this.FixThinPack(pending, stats, cancellationToken);
+            fixedThinPack = true;
+        }
+
+        if (fixedThinPack)
+        {
+            this.FinishThinPack(stats);
+        }
+
+        return fixedThinPack;
+    }
+
+    /// <returns>The indexes of the deltas which could not be resolved as their base is not there.</returns>
+    private List<int> ResolveRound(List<int> pending, GitIndexerProgress stats, CancellationToken cancellationToken)
+    {
         // Make what was written visible to the mapping of the file
         this.packStream.Flush();
 
@@ -634,13 +673,16 @@ public sealed class GitIndexer : IDisposable
         {
             pack.OpenPackOnly();
 
+            // By now the objects are known, so this isn't a guess from the header
+            pack.IndexCache.EnsureCapacity(this.objects.Count);
+
             foreach (var entry in this.objects)
             {
                 pack.IndexCache[entry.Oid] = new GitPackEntry { PackFile = pack, Offset = entry.Offset, Id = entry.Oid };
             }
 
-            var deltaByOffset = new Dictionary<long, int>(this.deltas.Count);
-            for (int i = 0; i < this.deltas.Count; ++i)
+            var deltaByOffset = new Dictionary<long, int>(pending.Count);
+            foreach (int i in pending)
             {
                 deltaByOffset.Add(this.deltas[i].Offset, i);
             }
@@ -649,7 +691,7 @@ public sealed class GitIndexer : IDisposable
             var waitingOnId = new Dictionary<GitObjectID, List<int>>();
             var ready = new Queue<int>();
 
-            for (int i = 0; i < this.deltas.Count; ++i)
+            foreach (int i in pending)
             {
                 var delta = this.deltas[i];
 
@@ -671,7 +713,6 @@ public sealed class GitIndexer : IDisposable
             }
 
             using var buffer = new ArrayPoolBufferWriter<byte>();
-            int resolved = 0;
 
             while (ready.TryDequeue(out int index))
             {
@@ -687,7 +728,7 @@ public sealed class GitIndexer : IDisposable
                 }
 
                 var entry = new Entry { Offset = delta.Offset, Crc32 = delta.Crc32 };
-                entry.Oid = GitObjectDatabase.Hash(buffer.WrittenSpan, type, this.oidType);
+                entry.Oid = GitObjectDatabase.Hash(buffer.WrittenSpan, type, this.hashContext, this.oidType);
 
                 if (this.doVerify)
                 {
@@ -696,11 +737,8 @@ public sealed class GitIndexer : IDisposable
 
                 this.AddEntry(in entry);
 
-                pack.IndexCache[entry.Oid] = new GitPackEntry { PackFile = pack, Offset = entry.Offset, Id = entry.Oid };
-
                 stats.IndexedObjects += 1;
                 stats.IndexedDeltas += 1;
-                resolved += 1;
 
                 this.ReportProgress(stats, cancellationToken);
 
@@ -715,6 +753,9 @@ public sealed class GitIndexer : IDisposable
 
                 if (waitingOnId.Remove(entry.Oid, out dependents))
                 {
+                    // Only a delta which is waiting on the ID needs to find this entry through it
+                    pack.IndexCache[entry.Oid] = new GitPackEntry { PackFile = pack, Offset = entry.Offset, Id = entry.Oid };
+
                     foreach (int dependent in dependents)
                     {
                         ready.Enqueue(dependent);
@@ -722,10 +763,20 @@ public sealed class GitIndexer : IDisposable
                 }
             }
 
-            if (resolved < this.deltas.Count)
+            // Everything which was not done is still waiting for its base
+            pending.Clear();
+
+            foreach (var list in waitingOnOffset.Values)
             {
-                this.FixThinPack();
+                pending.AddRange(list);
             }
+
+            foreach (var list in waitingOnId.Values)
+            {
+                pending.AddRange(list);
+            }
+
+            return pending;
         }
         finally
         {
@@ -748,16 +799,154 @@ public sealed class GitIndexer : IDisposable
     /// Deals with deltas whose base is not in the pack. Such a "thin" pack depends on the object database
     /// of whoever it is sent to, and is made whole by adding the bases to the end of it.
     /// </summary>
-    private void FixThinPack()
+    /// <remarks>
+    /// The pack is left with a placeholder where the checksum goes, as the rest of the pack code expects a trailer to be there.
+    /// <see cref="FinishThinPack"/> puts the real one in.
+    /// </remarks>
+    private void FixThinPack(List<int> pending, GitIndexerProgress stats, CancellationToken cancellationToken)
     {
         if (this.odb == null)
         {
             throw new GitIndexerException("cannot fix a thin pack without an ODB");
         }
 
-        // TODO: Look up the missing bases in the object database, compress them onto the end of the pack,
-        // move the trailer, update the object count in the header, and calculate the checksum of the pack again.
-        throw new NotSupportedException("Fixing thin packs (adding the missing delta bases from the object database) is not implemented yet!");
+        var missing = new HashSet<GitObjectID>();
+
+        foreach (int i in pending)
+        {
+            var delta = this.deltas[i];
+
+            if (delta.BaseOffset < 0 && !this.offsetsById.ContainsKey(delta.BaseId))
+            {
+                missing.Add(delta.BaseId);
+            }
+        }
+
+        if (missing.Count == 0)
+        {
+            // Every base is there, so these are deltas which depend on each other in a circle
+            throw new InvalidDataException("Unable to resolve the deltas in the pack: they depend on each other!");
+        }
+
+        int oidSize = this.oidType.HashSize;
+        var packStream = this.packStream;
+
+        // The trailer is overwritten by the bases
+        packStream.SetLength(packStream.Length - oidSize);
+
+        using var contents = new ArrayPoolBufferWriter<byte>();
+        using var compressed = new MemoryStream();
+        Span<byte> header = stackalloc byte[16];
+
+        foreach (var id in missing)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            contents.Clear();
+
+            var baseId = id;
+
+            if (!this.odb.TryRead(in baseId, contents, out var type))
+            {
+                throw new GitIndexerException("missing delta bases");
+            }
+
+            int headerLength = WriteObjectHeader(header, type, contents.WrittenCount);
+
+            compressed.SetLength(0);
+
+            using (var zstream = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+            {
+                zstream.Write(contents.WrittenSpan);
+            }
+
+            long entryStart = packStream.Length;
+
+            packStream.Seek(0, SeekOrigin.End);
+            packStream.Write(header[..headerLength]);
+            packStream.Write(compressed.GetBuffer().AsSpan(0, (int)compressed.Length));
+
+            packStream.Position = entryStart;
+            uint crc = Utilities.GetCrc32ForStream(packStream, packStream.Length - entryStart);
+
+            var entry = new Entry { Oid = id, Offset = entryStart, Crc32 = crc };
+
+            this.AddEntry(in entry);
+            this.expectedOids.Remove(id);
+
+            stats.LocalObjects += 1;
+
+            this.ReportProgress(stats, cancellationToken);
+        }
+
+        // A placeholder for the trailer
+        packStream.Seek(0, SeekOrigin.End);
+        packStream.Write(stackalloc byte[oidSize]);
+    }
+
+    /// <summary>
+    /// Updates the number of objects in the header of a pack which had bases added to it, and works out and writes its checksum again.
+    /// </summary>
+    private void FinishThinPack(GitIndexerProgress stats)
+    {
+        int oidSize = this.oidType.HashSize;
+        var packStream = this.packStream;
+
+        this.packHeader.HeaderEntries = BinaryPrimitives.ReverseEndianness(this.objectCount + stats.LocalObjects);
+
+        packStream.Position = 0;
+        packStream.Write(in this.packHeader); // CommunityToolkit.HighPerformance extension
+
+        packStream.Flush();
+
+        this.trailer.GetHashAndReset();
+
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
+        {
+            packStream.Position = 0;
+
+            for (long remaining = packStream.Length - oidSize; remaining > 0;)
+            {
+                int read = packStream.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+
+                if (read <= 0)
+                {
+                    throw new EndOfStreamException();
+                }
+
+                this.trailer.AppendData(buffer, 0, read);
+                remaining -= read;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        packStream.Seek(-oidSize, SeekOrigin.End);
+        packStream.Write(this.trailer.GetCurrentHash());
+        packStream.Flush();
+    }
+
+    /// <summary>Writes the header of an entry in a pack: its type and size, with the size in groups of 7 bits after the first 4.</summary>
+    private static int WriteObjectHeader(Span<byte> destination, GitObjectType type, long size)
+    {
+        int length = 0;
+        byte c = (byte)(((int)type << 4) | (int)(size & 15));
+
+        size >>= 4;
+
+        while (size != 0)
+        {
+            destination[length++] = (byte)(c | 0x80);
+            c = (byte)(size & 0x7f);
+            size >>= 7;
+        }
+
+        destination[length++] = c;
+
+        return length;
     }
 
     private void WriteIndex(byte[] packChecksum, string packDirectory)

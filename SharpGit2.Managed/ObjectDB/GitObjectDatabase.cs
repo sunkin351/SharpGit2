@@ -1205,10 +1205,20 @@ public sealed class GitObjectDatabase : IDisposable
         GitObjectType type,
         GitObjectIDType oidType = GitObjectIDType.SHA1)
     {
+        using var hash = IncrementalHash.CreateHash(oidType.GetHashAlgorithmName());
+
+        return Hash(data, type, hash, oidType);
+    }
+
+    /// <summary>Hashes with a hash object which is kept by the caller, to hash many objects without making one for each. The hash must have no data in it, and will be left that way.</summary>
+    internal static GitObjectID Hash(
+        ReadOnlySpan<byte> data,
+        GitObjectType type,
+        IncrementalHash hash,
+        GitObjectIDType oidType)
+    {
         Span<byte> buffer = stackalloc byte[32];
         int length = FormatObjectHeader(buffer, data.Length, type);
-
-        using var hash = IncrementalHash.CreateHash(oidType.GetHashAlgorithmName());
 
         hash.AppendData(buffer.Slice(0, length));
         hash.AppendData(data);

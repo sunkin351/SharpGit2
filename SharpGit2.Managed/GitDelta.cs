@@ -328,11 +328,15 @@ internal static class GitDelta
         private List<Instruction>? instructionBuffer;
         private byte[]? insertData;
 
-        private bool Initialized;
+        private bool initialized;
+        private bool disposed;
 
         public int LastDeltaByteSize { get; private set; }
 
-        public void Dispose()
+        /// <summary>
+        /// Makes the merger ready to merge a different chain of deltas, as if it was new, keeping the memory it has grown.
+        /// </summary>
+        public void Reset()
         {
             if (this.insertData != null)
             {
@@ -342,6 +346,21 @@ internal static class GitDelta
 
             this.currentInstructions.Clear();
             this.instructionBuffer?.Clear();
+
+            this.initialized = false;
+            this.ExpectedInputSize = 0;
+            this.ExpectedOutputSize = 0;
+            this.LastDeltaByteSize = 0;
+        }
+
+        /// <summary>Ends the life of the merger. It can't be used afterwards, unlike after <see cref="Reset"/>.</summary>
+        public void Dispose()
+        {
+            if (this.disposed)
+                return;
+
+            this.Reset();
+            this.disposed = true;
         }
 
         public void AddDelta(Stream rawDelta)
@@ -357,22 +376,24 @@ internal static class GitDelta
         private void AddDelta<TSource>(TSource source)
             where TSource : IDataSource, allows ref struct
         {
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+
             var buffer = new DataBuffer<TSource>(source, stackalloc byte[256]);
             InsertDataBuilder insertDataBuilder = default;
             long[]? offsetArray = null;
+            bool succeeded = false;
 
             try
             {
-                if (this.Initialized)
+                if (this.initialized)
                 {
                     Debug.Assert(this.insertData != null);
-                    Debug.Assert(this.currentInstructions.Count > 0);
 
                     (long input, long output) = ReadHeader(ref buffer);
 
                     if (this.ExpectedOutputSize != input)
                     {
-                        throw new GitException("Invalid Delta: Unexpected input size!");
+                        throw new InvalidDataException("Invalid Delta: Unexpected input size!");
                     }
 
                     ThrowIfObjectTooLarge(output);
@@ -513,7 +534,6 @@ internal static class GitDelta
                 else
                 {
                     (this.ExpectedInputSize, this.ExpectedOutputSize) = ReadHeader(ref buffer);
-                    Debug.Assert(this.ExpectedInputSize > 0 && this.ExpectedOutputSize > 0);
 
                     ThrowIfObjectTooLarge(this.ExpectedOutputSize);
 
@@ -543,10 +563,11 @@ internal static class GitDelta
                     MergeConsecutiveInstructions(this.currentInstructions);
 
                     this.insertData = insertDataBuilder.GetResultArray();
-                    this.Initialized = true;
+                    this.initialized = true;
                 }
 
                 this.LastDeltaByteSize = buffer.ReadAmount;
+                succeeded = true;
             }
             finally
             {
@@ -555,13 +576,10 @@ internal static class GitDelta
 
                 insertDataBuilder.Dispose();
 
-                if (this.Initialized)
+                // A delta which failed part way leaves the lists and sizes out of step with each other
+                if (!succeeded)
                 {
-                    this.instructionBuffer?.Clear();
-                }
-                else
-                {
-                    this.currentInstructions.Clear();
+                    this.Reset();
                 }
             }
         }
@@ -660,10 +678,19 @@ internal static class GitDelta
         /// <param name="instructions"></param>
         private static void MergeConsecutiveInstructions(List<Instruction> instructions)
         {
-            for (int i = 0; i < instructions.Count - 1;)
+            if (instructions.Count < 2)
             {
-                var currentInstruction = instructions[i];
-                var nextInstruction = instructions[i + 1];
+                return;
+            }
+
+            // One pass, moving what is kept to the front, as removing from the middle of a list moves everything after it
+            var span = CollectionsMarshal.AsSpan(instructions);
+            int last = 0;
+
+            for (int i = 1; i < span.Length; ++i)
+            {
+                var currentInstruction = span[last];
+                var nextInstruction = span[i];
 
                 Debug.Assert(Enum.IsDefined(currentInstruction.Type) && currentInstruction.Type != InstructionType.Invalid);
                 Debug.Assert(Enum.IsDefined(nextInstruction.Type) && nextInstruction.Type != InstructionType.Invalid);
@@ -681,8 +708,7 @@ internal static class GitDelta
 
                             if (offset + length == offset2 && (uint)length + (uint)length2 <= 0x00ffffff)
                             {
-                                instructions[i] = new Instruction(InstructionType.BaseOffsetLength, (int)(uint)offset, length + length2);
-                                instructions.RemoveAt(i + 1);
+                                span[last] = new Instruction(InstructionType.BaseOffsetLength, (int)(uint)offset, length + length2);
                                 continue;
                             }
 
@@ -691,11 +717,10 @@ internal static class GitDelta
                         case InstructionType.Insert:
                             if (currentInstruction.Offset + currentInstruction.Length == nextInstruction.Offset)
                             {
-                                instructions[i] = new Instruction(
+                                span[last] = new Instruction(
                                     InstructionType.Insert,
                                     currentInstruction.Offset,
                                     currentInstruction.Length + nextInstruction.Length);
-                                instructions.RemoveAt(i + 1);
                                 continue;
                             }
 
@@ -703,12 +728,16 @@ internal static class GitDelta
                     }
                 }
 
-                i += 1;
+                span[++last] = nextInstruction;
             }
+
+            instructions.RemoveRange(last + 1, instructions.Count - (last + 1));
         }
 
         public void Apply(ReadOnlySpan<byte> inputData, IBufferWriter<byte> output)
         {
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+
             if (inputData.Length != this.ExpectedInputSize)
             {
                 ThrowDeltaInputSizeMismatch();
@@ -762,6 +791,8 @@ internal static class GitDelta
 
         public void Apply(Stream inputStream, IBufferWriter<byte> output)
         {
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+
             ArgumentNullException.ThrowIfNull(inputStream);
             ArgumentNullException.ThrowIfNull(output);
 
@@ -832,6 +863,8 @@ internal static class GitDelta
 
         public void Apply(Stream inputStream, Stream outputStream)
         {
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+
             ArgumentNullException.ThrowIfNull(inputStream);
             ArgumentNullException.ThrowIfNull(outputStream);
 

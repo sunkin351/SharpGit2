@@ -14,7 +14,7 @@ namespace SharpGit2.Managed.Tests.ObjectDB;
 /// </summary>
 public sealed class GitIndexerTests : IDisposable
 {
-    private readonly string root = Path.Combine(Path.GetTempPath(), nameof(GitIndexerTests) + "_" + Guid.NewGuid().ToString("N"));
+    private readonly string root = Path.Combine(Path.GetTempPath(), $"{nameof(GitIndexerTests)}_{Guid.NewGuid():N}");
 
     private string ObjectsDirectory => Path.Combine(this.root, "objects");
     private string PackDirectory => Path.Combine(this.ObjectsDirectory, "pack");
@@ -215,21 +215,19 @@ public sealed class GitIndexerTests : IDisposable
         Assert.Contains("thin pack without an ODB", exception.Message);
     }
 
-    [Fact(DisplayName = "Indexer: fixing a thin pack is not implemented yet")]
-    public void ThinPackNotImplemented()
+    [Fact(DisplayName = "Indexer: a thin pack can't be fixed if the object database lacks the base")]
+    public void ThinPackMissingBase()
     {
-        using var odb = this.NewOdbWithBase();
+        using var odb = new GitObjectDatabase(GitObjectIDType.SHA1);
         using var indexer = this.NewIndexer(odb: odb);
         var stats = new GitIndexerProgress();
 
         indexer.Append(IndexerPackData.Thin, stats);
 
-        Assert.Throws<NotSupportedException>(() => indexer.Commit(stats));
+        Assert.Throws<GitIndexerException>(() => indexer.Commit(stats));
     }
 
-    private const string ThinPacksNotImplemented = "Fixing thin packs is not implemented yet";
-
-    [Fact(DisplayName = "Indexer: fix thin (libgit2: fix_thin)", Skip = ThinPacksNotImplemented)]
+    [Fact(DisplayName = "Indexer: fix thin (libgit2: fix_thin)")]
     public void FixThin()
     {
         using var odb = this.NewOdbWithBase();
@@ -257,16 +255,19 @@ public sealed class GitIndexerTests : IDisposable
         Assert.Equal(0u, secondStats.LocalObjects);
     }
 
-    [Fact(DisplayName = "Indexer: a thin pack with a corrupt length fails (libgit2: corrupt_length)", Skip = ThinPacksNotImplemented)]
+    [Fact(DisplayName = "Indexer: a thin pack with a corrupt length fails (libgit2: corrupt_length)")]
     public void CorruptLength()
     {
         using var odb = this.NewOdbWithBase();
         using var indexer = this.NewIndexer(odb: odb);
         var stats = new GitIndexerProgress();
 
-        indexer.Append(IndexerPackData.CorruptThin, stats);
-
-        Assert.Throws<InvalidDataException>(() => indexer.Commit(stats));
+        // The size of a delta is checked before it is resolved, so a bad one fails here rather than at commit
+        Assert.Throws<InvalidDataException>(() =>
+        {
+            indexer.Append(IndexerPackData.CorruptThin, stats);
+            indexer.Commit(stats);
+        });
     }
 
     private GitObjectDatabase NewOdbWithBase()

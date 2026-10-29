@@ -10,6 +10,8 @@ using System.Runtime.CompilerServices;
 
 using SharpGit2.Managed.Internal;
 
+using ValueCollections;
+
 namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
 
 internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
@@ -91,6 +93,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     private long packSize, indexSize;
 
     private MemoryMappedViewAccessor? packAccessor;
+    private GitDelta.Merger? spareMerger;
     private bool packOnly;
     private MemoryMappedViewAccessor? indexAccessor;
 
@@ -392,9 +395,10 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
         this.Open();
 
-        ValueCollections.ValueStack<PackChainElement> chain = new(64);
+        ValueStack<PackChainElement> chain = new(64);
         GitPackCacheEntry? cached = null;
         ZLibStream? baseStream = null;
+        GitDelta.Merger? mergerInUse = null;
 
         try
         {
@@ -430,7 +434,10 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
             if (chain.Count > 0)
             {
-                using var deltaMerger = new GitDelta.Merger();
+                // A merger is expensive to make for the small deltas which are common, so one is kept for the next call.
+                // Others may be unpacking at the same time, in which case they just make their own.
+                var deltaMerger = Interlocked.Exchange(ref this.spareMerger, null) ?? new GitDelta.Merger();
+                mergerInUse = deltaMerger;
 
                 if (chain.TryPop(out element))
                 {
@@ -479,6 +486,12 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         {
             baseStream?.Dispose();
             chain.Dispose();
+
+            if (mergerInUse != null)
+            {
+                mergerInUse.Reset();
+                this.spareMerger = mergerInUse;
+            }
 
             if (cached != null)
             {
@@ -733,13 +746,10 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         return GitOdbPrefixResult.Found;
     }
 
-    [MemberNotNull(nameof(indexAccessor), nameof(packAccessor))]
+    [MemberNotNull(nameof(packAccessor))]
     internal void Open()
     {
-        if (this.indexAccessor != null && this.packAccessor != null)
-            return;
-
-        if (this.packOnly && this.packAccessor != null)
+        if ((this.indexAccessor != null || this.packOnly) && this.packAccessor != null)
             return;
 
         lock (this.Lock)
@@ -1180,7 +1190,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     }
 
     private bool GetPackDependencyChain(
-        ref ValueCollections.ValueStack<PackChainElement> chain,
+        ref ValueStack<PackChainElement> chain,
         long objectOffset,
         out GitPackCacheEntry? cachedOut,
         out long cachedOffset)

@@ -459,7 +459,7 @@ internal static partial class Utilities
                     @ref = ref Unsafe.Add(ref @ref, Vector<int>.Count);
                 }
 
-                value = Vector.Create(span.Length - Vector<int>.Count) + Vector<int>.Indices;
+                value = Vector.CreateSequence(span.Length - Vector<int>.Count, 1);
                 value.StoreUnsafe(ref lenMinusOne);
             }
             else
@@ -475,7 +475,7 @@ internal static partial class Utilities
                     @ref = ref Unsafe.Add(ref @ref, Vector128<int>.Count);
                 }
 
-                value = Vector128.Create(span.Length - Vector128<int>.Count) + Vector128<int>.Indices;
+                value = Vector128.CreateSequence(span.Length - Vector128<int>.Count, 1);
                 value.StoreUnsafe(ref lenMinusOne);
             }
         }
