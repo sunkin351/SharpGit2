@@ -1,6 +1,7 @@
 using CommunityToolkit.HighPerformance.Buffers;
 
 using SharpGit2.Managed.ObjectDB;
+using SharpGit2.Managed.ObjectDB.Backends.Loose;
 
 namespace SharpGit2.Managed.Tests.ObjectDB;
 
@@ -140,5 +141,43 @@ public sealed class LooseBackendDirectTests : IDisposable
         var id = GitObjectDatabase.Hash(BlobData, GitObjectType.Blob, GitObjectIDType.SHA1);
 
         Assert.False(this.backend.Freshen(in id));
+    }
+
+    [Fact(DisplayName = "Loose: The database's fsync setting applies even when it is set after the backend was added")]
+    public void FsyncFollowsDatabaseSetting()
+    {
+        var loose = (GitOdbLooseBackend)this.backend;
+
+        Assert.False(loose.ShouldFsync); // Standalone, with no flags
+
+        using var odb = new GitObjectDatabase(GitObjectIDType.SHA1);
+        odb.AddBackend(loose, 0);
+
+        Assert.False(loose.ShouldFsync);
+
+        odb.FsyncObjectFiles = true; // What the owning repository does once it has read its configuration
+
+        Assert.True(loose.ShouldFsync);
+
+        // Both the direct and the streamed write paths work with it on
+        var id = this.WriteBlob();
+        Assert.True(File.Exists(this.ObjectPath(id)));
+
+        byte[] other = "Another blob, streamed.\n"u8.ToArray();
+        using (var stream = odb.OpenWriteStream(other.Length, GitObjectType.Blob))
+        {
+            stream.Write(other);
+            Assert.True(odb.Exists(stream.FinalizeWrite()));
+        }
+    }
+
+    [Fact(DisplayName = "Loose: The FSync option turns fsync on for a standalone backend")]
+    public void FsyncOption()
+    {
+        using var other = (GitOdbLooseBackend)GitObjectDatabase.LooseBackend(
+            this.objectsDirectory,
+            new GitObjectDatabaseLooseBackendOptions { Flags = GitObjectDatabaseLooseBackendFlags.FSync, ObjectIdType = GitObjectIDType.SHA1 });
+
+        Assert.True(other.ShouldFsync);
     }
 }

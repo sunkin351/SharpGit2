@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -15,13 +16,18 @@ internal static class GitDelta
     {
         ArgumentNullException.ThrowIfNull(destination);
 
-        int baseSZ = checked((int)HeaderSize(rawDelta, out int consumed)),
-            resultSZ = checked((int)HeaderSize(rawDelta.Slice(consumed), out int consumed2));
+        // Malformed size headers throw. Valid but huge ones, up to ulong.MaxValue, fail the checks below
+        ulong baseSize = HeaderSize(rawDelta, out int consumed);
+        ulong resultSize = HeaderSize(rawDelta.Slice(consumed), out int consumed2);
 
-        if (baseSZ != @base.Length)
+        if (baseSize != (ulong)@base.Length)
         {
             throw new ArgumentException("Failed to apply delta: Base size does not match given data!");
         }
+
+        ThrowIfObjectTooLarge(resultSize);
+
+        int resultSZ = (int)resultSize; // The limit cannot exceed int.MaxValue
 
         int i = consumed + consumed2;
         long written = 0;
@@ -127,12 +133,27 @@ internal static class GitDelta
                     throw new InvalidDataException("Failed to apply delta! Invalid offset + length");
                 }
 
+                if (len > resultSZ - written)
+                {
+                    goto fail_result_overrun;
+                }
+
                 destination.Write(@base.Slice(off, len));
                 written += len;
             }
             else if (cmd != 0)
             {
                 int length = cmd;
+
+                if (length > rawDelta.Length - i)
+                {
+                    goto fail_delta_too_short;
+                }
+
+                if (length > resultSZ - written)
+                {
+                    goto fail_result_overrun;
+                }
 
                 destination.Write(rawDelta.Slice(i, length));
 
@@ -155,6 +176,28 @@ internal static class GitDelta
 
     fail_delta_too_short:
         throw new InvalidDataException("Failed to apply delta! Delta truncated!");
+
+    fail_result_overrun:
+        throw new InvalidDataException("Failed to apply delta: Result size does not match given data!");
+    }
+
+    private static void ThrowIfObjectTooLarge(ulong size)
+    {
+        if (size > (ulong)GitOptions.MaxPackObjectSize)
+        {
+            ThrowObjectTooLarge(size);
+        }
+    }
+
+    // A negative size is not valid either, so it ends up as a huge ulong that is reported as too large
+    private static void ThrowIfObjectTooLarge(long size) => ThrowIfObjectTooLarge(unchecked((ulong)size));
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowObjectTooLarge(ulong size)
+    {
+        throw new GitObjectDatabaseException(
+            $"Failed to apply delta: Overly large object! ({size} bytes, but the limit is {GitOptions.MaxPackObjectSize} bytes)");
     }
 
     internal static ulong HeaderSize(ReadOnlySpan<byte> delta, out int consumed)
@@ -224,8 +267,15 @@ internal static class GitDelta
         ulong x = HeaderSize(data, out int consumed);
         ulong y = HeaderSize(data.Slice(consumed), out int consumed2);
 
-        long baseSize = checked((long)x);
-        long resultSize = checked((long)y);
+        // No real object has a size that doesn't fit in 63 bits. This is not about the object size limit, which is
+        // enforced where memory is about to be used, as this is also what reads the header of an object to report its size.
+        if (x > long.MaxValue || y > long.MaxValue)
+        {
+            throw new InvalidDataException("Invalid Delta: Invalid size in header!");
+        }
+
+        long baseSize = (long)x;
+        long resultSize = (long)y;
 
         source.bufferPosition += consumed + consumed2;
 
@@ -325,6 +375,8 @@ internal static class GitDelta
                         throw new GitException("Invalid Delta: Unexpected input size!");
                     }
 
+                    ThrowIfObjectTooLarge(output);
+
                     var originalInstructions = this.currentInstructions;
 
                     offsetArray = ArrayPool<long>.Shared.Rent(originalInstructions.Count);
@@ -348,6 +400,12 @@ internal static class GitDelta
                     while (TryReadInstruction(ref buffer, ref insertDataBuilder, outputLength, out var instruction))
                     {
                         actualOutputSize += instruction.Length;
+
+                        // Don't keep collecting instructions once the delta has produced more than it declared
+                        if (actualOutputSize > output)
+                        {
+                            throw new InvalidDataException("Invalid Delta: Output size does not match expected size!");
+                        }
 
                         if (instruction.Type == InstructionType.Insert)
                         {
@@ -457,11 +515,29 @@ internal static class GitDelta
                     (this.ExpectedInputSize, this.ExpectedOutputSize) = ReadHeader(ref buffer);
                     Debug.Assert(this.ExpectedInputSize > 0 && this.ExpectedOutputSize > 0);
 
+                    ThrowIfObjectTooLarge(this.ExpectedOutputSize);
+
                     insertDataBuilder = new InsertDataBuilder();
+
+                    // The declared output size is only worth anything if the instructions are made to match it.
+                    // A copy instruction can produce 16 MiB each, so a tiny delta could otherwise expand to far more than declared.
+                    long producedSize = 0;
 
                     while (TryReadInstruction(ref buffer, ref insertDataBuilder, this.ExpectedInputSize, out var instruction))
                     {
+                        producedSize += instruction.Length;
+
+                        if (producedSize > this.ExpectedOutputSize)
+                        {
+                            throw new InvalidDataException("Invalid Delta: Output size does not match expected size!");
+                        }
+
                         this.currentInstructions.Add(instruction);
+                    }
+
+                    if (producedSize != this.ExpectedOutputSize)
+                    {
+                        throw new InvalidDataException("Invalid Delta: Output size does not match expected size!");
                     }
 
                     MergeConsecutiveInstructions(this.currentInstructions);

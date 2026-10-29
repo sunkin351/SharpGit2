@@ -68,6 +68,144 @@ public class SanityTests
         }
     }
 
+    // A zlib stream is a 2 byte header, the deflate data, then a 4 byte Adler-32 checksum of the uncompressed data.
+    private const int ZLibChecksumSize = 4;
+
+    private static byte[] ZLibSampleData { get; } = Encoding.UTF8.GetBytes(
+        string.Concat(Enumerable.Range(0, 200).Select(i => $"line {i} of some compressible text\n")));
+
+    private static byte[] ZLibCompress(byte[] data)
+    {
+        using var output = new MemoryStream();
+
+        using (var compressor = new ZLibStream(output, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            compressor.Write(data);
+        }
+
+        return output.ToArray();
+    }
+
+    /// <summary>Reads a zlib stream until it ends, returning everything read before that.</summary>
+    private static byte[] ZLibReadToEnd(byte[] compressed)
+    {
+        using var decompressor = new ZLibStream(new MemoryStream(compressed), CompressionMode.Decompress);
+        using var result = new MemoryStream();
+
+        decompressor.CopyTo(result);
+
+        return result.ToArray();
+    }
+
+    [Fact]
+    public void ZLibStreamReadsValidStream()
+    {
+        byte[] compressed = ZLibCompress(ZLibSampleData);
+
+        Assert.Equal(ZLibSampleData, ZLibReadToEnd(compressed));
+    }
+
+    /// <summary>
+    /// A zlib stream that is missing (some of) its checksum is read without any complaint. All of the data is returned,
+    /// and then the stream just ends, exactly as it does for a complete stream.
+    /// There's no way to tell from ZLibStream that the stream was never properly finished.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)] // The entire checksum
+    [InlineData(5)] // The checksum, and the last byte of the deflate data, which here holds nothing but the end-of-block marker
+    public void ZLibStreamAcceptsMissingChecksum(int bytesMissing)
+    {
+        byte[] compressed = ZLibCompress(ZLibSampleData);
+
+        Assert.Equal(ZLibSampleData, ZLibReadToEnd(compressed[..^bytesMissing]));
+    }
+
+    /// <summary>
+    /// A stream that is cut off within its deflate data isn't an error either. What was decompressed so far is returned,
+    /// then the stream ends. Callers have to know how much data to expect, as nothing else will tell them.
+    /// </summary>
+    [Theory]
+    [InlineData(6)]
+    [InlineData(100)]
+    [InlineData(250)]
+    public void ZLibStreamAcceptsTruncatedData(int bytesMissing)
+    {
+        byte[] compressed = ZLibCompress(ZLibSampleData);
+
+        byte[] result = ZLibReadToEnd(compressed[..^bytesMissing]);
+
+        Assert.True(result.Length < ZLibSampleData.Length);
+        Assert.Equal(ZLibSampleData.AsSpan(0, result.Length).ToArray(), result);
+    }
+
+    /// <summary>
+    /// A checksum which is present is checked, unlike a missing one. The error comes from the read that
+    /// reaches the end of the data, and so is not seen by someone who stops reading early.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void ZLibStreamRejectsIncorrectChecksum(int checksumByteIndex)
+    {
+        byte[] compressed = ZLibCompress(ZLibSampleData);
+        compressed[compressed.Length - ZLibChecksumSize + checksumByteIndex] ^= 0x01;
+
+        Assert.Throws<InvalidDataException>(() => ZLibReadToEnd(compressed));
+
+        using var decompressor = new ZLibStream(new MemoryStream(compressed), CompressionMode.Decompress);
+
+        // All of the data is decompressed correctly, but the read which would complete it is what fails
+        byte[] buffer = new byte[ZLibSampleData.Length];
+        Assert.Throws<InvalidDataException>(() => decompressor.ReadExactly(buffer));
+
+        // Stopping short of the end doesn't verify anything
+        using var partial = new ZLibStream(new MemoryStream(compressed), CompressionMode.Decompress);
+        byte[] start = new byte[100];
+        partial.ReadExactly(start);
+        Assert.Equal(ZLibSampleData.AsSpan(0, 100).ToArray(), start);
+    }
+
+    [Fact]
+    public void ZLibStreamRejectsZeroedChecksum()
+    {
+        byte[] compressed = ZLibCompress(ZLibSampleData);
+        compressed.AsSpan(^ZLibChecksumSize..).Clear();
+
+        Assert.Throws<InvalidDataException>(() => ZLibReadToEnd(compressed));
+    }
+
+    [Fact]
+    public void ZLibStreamRejectsCorruptStreams()
+    {
+        byte[] compressed = ZLibCompress(ZLibSampleData);
+
+        byte[] corruptData = compressed.ToArray();
+        corruptData[corruptData.Length / 2] ^= 0xff;
+        Assert.Throws<InvalidDataException>(() => ZLibReadToEnd(corruptData));
+
+        byte[] corruptHeader = compressed.ToArray();
+        corruptHeader[0] = 0;
+        Assert.Throws<InvalidDataException>(() => ZLibReadToEnd(corruptHeader));
+    }
+
+    /// <summary>
+    /// Data after the end of a complete stream is ignored, just as it is for <see cref="DeflateStream"/> in
+    /// <see cref="CompressionSanityChecks"/>. A checksum can't be told apart from other data that way,
+    /// so a missing checksum can't be found by looking at what follows the stream either.
+    /// </summary>
+    [Fact]
+    public void ZLibStreamIgnoresDataAfterTheStream()
+    {
+        byte[] compressed = [.. ZLibCompress(ZLibSampleData), 1, 2, 3, 4, 5, 6, 7, 8];
+
+        Assert.Equal(ZLibSampleData, ZLibReadToEnd(compressed));
+    }
+
     [Fact]
     public unsafe void MemoryMappedFileSanityChecks()
     {

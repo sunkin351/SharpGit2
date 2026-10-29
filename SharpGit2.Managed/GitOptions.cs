@@ -41,6 +41,7 @@ public static class GitOptions
         bool? StrictHashVerification => null;
         bool? UnsavedIndexSafety => null;
         uint? MaxPackObjects => null;
+        int? MaxPackObjectSize => null;
         bool? DisablePackKeepFileChecks => null;
         int? PackedDatabasePriority => null;
         int? LooseDatabasePriority => null;
@@ -143,6 +144,27 @@ public static class GitOptions
                     nameof(value),
                     $"Due to .NET ecosystem limitations, (specifically it using `int` for all BCL collection `.Count` properties,) we cannot support values above `int.MaxValue` ({int.MaxValue}) at this time.");
             }
+
+            field = value;
+        }
+    } = int.MaxValue;
+
+    /// <summary>
+    /// The max size, in bytes, of an object that SharpGit2 will accept from a Pack file when applying deltas.
+    /// This can be used to limit the maximum memory usage when reading packs, such as when fetching from a remote.
+    /// The default, and the maximum, is <see cref="Int32.MaxValue"/> (2 GiB - 1).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">If set to a negative value.</exception>
+    /// <remarks>
+    /// Values above <see cref="Int32.MaxValue"/> cannot be supported, because .NET buffers are indexed by <see cref="Int32"/>.
+    /// </remarks>
+    public static int MaxPackObjectSize
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => _testOverrides?.MaxPackObjectSize ?? field;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(value);
 
             field = value;
         }

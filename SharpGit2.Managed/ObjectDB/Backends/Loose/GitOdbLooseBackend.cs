@@ -121,6 +121,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     public bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
 
         string? location = this.FindObject(in id);
 
@@ -145,6 +146,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     public GitOdbPrefixResult TryReadPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId, IBufferWriter<byte> destination, out GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in prefixId, this.options.ObjectIdType);
 
         var result = this.FindObjectWithPrefix(in prefixId, prefixLength, out foundId, out string? location);
 
@@ -172,6 +174,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     public bool TryReadHeader(in GitObjectID id, out long size, out GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
 
         string? location = this.FindObject(in id);
 
@@ -198,6 +201,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     public GitOdbPrefixResult TryReadHeaderPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId, out long size, out GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in prefixId, this.options.ObjectIdType);
 
         var result = this.FindObjectWithPrefix(in prefixId, prefixLength, out foundId, out string? location);
 
@@ -226,6 +230,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     public bool TryReadStream(in GitObjectID id, out GitObjectType type, [NotNullWhen(true)] out Stream? stream)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
 
         string? location = this.FindObject(in id);
 
@@ -254,10 +259,11 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     public void Write(in GitObjectID id, ReadOnlySpan<byte> objectData, GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
 
         var flags = GitFileBuffer.Flags.Temporary;
 
-        if ((this.options.Flags & GitObjectDatabaseLooseBackendFlags.FSync) != 0 || GitRepository.FSyncGitDir)
+        if (this.ShouldFsync)
             flags |= GitFileBuffer.Flags.FSync;
 
         using var fileBuffer = new GitFileBuffer(
@@ -288,6 +294,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     public bool Exists(in GitObjectID id)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
 
         return this.FindObject(in id) != null;
     }
@@ -295,6 +302,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     public GitOdbPrefixResult ExistsPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in prefixId, this.options.ObjectIdType);
 
         return this.FindObjectWithPrefix(in prefixId, prefixLength, out foundId, out _);
     }
@@ -316,6 +324,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     public bool Freshen(in GitObjectID id)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
 
         string? location = this.FindObject(in id);
 
@@ -347,6 +356,12 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
 
         return true;
     }
+
+    // The database's setting is looked up on every write, as it's only known once the repository that owns it has been set up,
+    // which happens after this backend was created. Without a database (a standalone backend), only the options apply.
+    internal bool ShouldFsync => (this.options.Flags & GitObjectDatabaseLooseBackendFlags.FSync) != 0
+                                 || GitRepository.FSyncGitDir
+                                 || (this.Database?.FsyncObjectFiles ?? false);
 
     private string GetObjectFileName(in GitObjectID id)
     {
@@ -652,7 +667,8 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
 
     private GitOdbPrefixResult FindObjectWithPrefix(in GitObjectID id, ushort prefixLength, out GitObjectID out_id, out string? location)
     {
-        out_id = default;
+        // Not `default`, as that would be an ID of the default algorithm
+        out_id = new GitObjectID(this.options.ObjectIdType);
         location = null;
 
         Span<char> hex = stackalloc char[GitObjectID.MaxHexSize];
@@ -707,7 +723,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
 
         public LooseWriteStream(GitOdbLooseBackend backend, long expectedSize, GitObjectType type) : base(backend, GitOdbStreamType.WriteOnly)
         {
-            bool fsync = (backend.options.Flags & GitObjectDatabaseLooseBackendFlags.FSync) != 0 || GitRepository.FSyncGitDir;
+            bool fsync = backend.ShouldFsync;
 
             this.streamDestination = new GitFileBuffer(
                 Path.Combine(backend.objectsDirectory, "tmp_object"),
@@ -760,11 +776,9 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
             this.streamDestination.Commit(path);
         }
 
-        public override void Write(ReadOnlySpan<byte> buffer)
+        protected override void WriteCore(ReadOnlySpan<byte> buffer)
         {
-            ObjectDisposedException.ThrowIf(this.disposed, this);
             this.streamDestination.Write(buffer);
-            this.HashContext!.AppendData(buffer);
         }
     }
 }

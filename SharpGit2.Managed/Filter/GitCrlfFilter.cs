@@ -79,30 +79,30 @@ internal sealed class GitCrlfFilter : IGitFilter
                 {
                     crlf_action = CrlfType.TextCrlf;
                 }
-
-                attr_action = crlf_action;
             }
 
-            if (crlf_action == CrlfType.Text)
+            attr_action = crlf_action;
+        }
+
+        if (crlf_action == CrlfType.Text)
+        {
+            crlf_action = TextEolIsCRLF(autoCrlf, coreEol) ? CrlfType.TextCrlf : CrlfType.TextInput;
+        }
+        else if (crlf_action == CrlfType.Undefined)
+        {
+            switch (autoCrlf)
             {
-                crlf_action = TextEolIsCRLF(autoCrlf, coreEol) ? CrlfType.TextCrlf : CrlfType.TextInput;
-            }
-            else if (crlf_action == CrlfType.Undefined)
-            {
-                switch (autoCrlf)
-                {
-                    case GitConfigMapValues.AutoCrlfFalse:
-                        crlf_action = CrlfType.Binary;
-                        break;
-                    case GitConfigMapValues.AutoCrlfTrue:
-                        crlf_action = CrlfType.AutoCrlf;
-                        break;
-                    case GitConfigMapValues.AutoCrlfInput:
-                        crlf_action = CrlfType.AutoInput;
-                        break;
-                    default:
-                        throw new GitInternalException("Internal Exception! A bug-check has failed!");
-                }
+                case GitConfigMapValues.AutoCrlfFalse:
+                    crlf_action = CrlfType.Binary;
+                    break;
+                case GitConfigMapValues.AutoCrlfTrue:
+                    crlf_action = CrlfType.AutoCrlf;
+                    break;
+                case GitConfigMapValues.AutoCrlfInput:
+                    crlf_action = CrlfType.AutoInput;
+                    break;
+                default:
+                    throw new GitInternalException("Internal Exception! A bug-check has failed!");
             }
         }
 

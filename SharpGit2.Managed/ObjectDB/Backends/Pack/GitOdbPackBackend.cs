@@ -16,7 +16,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     private readonly List<GitPackFile> midxPacks = [], packs = [];
     private GitPackFile? lastFound;
     private readonly string? packFolder;
-    private volatile bool disposed = false;
+    private volatile bool disposed;
 
     public GitOdbPackBackend(int initialCapacity, in GitObjectDatabasePackBackendOptions options)
     {
@@ -84,7 +84,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
                   | GitOdbBackendSupportedOperations.Exists
                   | GitOdbBackendSupportedOperations.ExistsPrefix
                   | GitOdbBackendSupportedOperations.ReadPrefix
-                  | GitOdbBackendSupportedOperations.ReadStream;
+                  | GitOdbBackendSupportedOperations.ReadHeader;
 
             return this.packFolder == null
                 ? baseCapabilities
@@ -125,6 +125,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     public bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
         
         if (!this.TryFindPackEntry(in id, out var entry))
         {
@@ -144,6 +145,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         out GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in prefixId, this.options.ObjectIdType);
 
         int maxLength = this.options.ObjectIdType.HexSize;
         ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, maxLength);
@@ -185,6 +187,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     public bool TryReadHeader(in GitObjectID id, out long size, out GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
 
         if (this.TryFindPackEntry(in id, out var entry))
         {
@@ -205,6 +208,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         out GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in prefixId, this.options.ObjectIdType);
 
         int maxLength = this.options.ObjectIdType.HexSize;
         ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, maxLength);
@@ -251,8 +255,10 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     public bool TryReadStream(in GitObjectID id, out GitObjectType type, [NotNullWhen(true)] out Stream? stream)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
 
-        throw new NotImplementedException();
+        // Only the loose backend can stream objects. This is not advertised in SupportedOperations, so the database never asks.
+        throw new NotSupportedException();
     }
 
     public void Write(in GitObjectID id, ReadOnlySpan<byte> objectData, GitObjectType type)
@@ -268,6 +274,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     public bool Exists(in GitObjectID id)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
 
         return this.TryFindPackEntry(in id, out _);
     }
@@ -275,6 +282,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     public GitOdbPrefixResult ExistsPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in prefixId, this.options.ObjectIdType);
 
         var result = this.TryFindPackEntry(in prefixId, prefixLength, out var entry);
         
@@ -368,6 +376,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     public bool Freshen(in GitObjectID id)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
 
         if (!this.TryFindPackEntry(in id, out GitPackEntry entry))
         {
