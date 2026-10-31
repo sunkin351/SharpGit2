@@ -356,6 +356,9 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                                     throw new InvalidDataException("Pack Index data was corrupted! (Has an out of bounds read)");
 
                                 offset = (long)Utilities.ReadUInt64BigEndianFromPointer(rawPointer + largeOffsetTable + (nuint)index * sizeof(long));
+
+                                if (offset < 0)
+                                    throw new InvalidDataException("Pack Index data was corrupted! (Has a negative offset)");
                             }
                         }
                         finally
@@ -516,25 +519,31 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     private ZLibStream UnpackCompressed(long currentPosition)
     {
-        var view = this.packAccessor!;
-
-        var mappedStream = new UnmanagedMemoryStream(
-            view.SafeMemoryMappedViewHandle,
-            currentPosition,
-            view.Capacity - currentPosition,
-            FileAccess.Read);
-
-        return new ZLibStream(mappedStream, CompressionMode.Decompress);
+        return OpenCompressedStream(this.packAccessor!, currentPosition);
     }
 
     public Stream OpenStream(long position)
     {
         this.Open();
 
-        var view = this.packAccessor;
-        var rawStream = new UnmanagedMemoryStream(view.SafeMemoryMappedViewHandle, position, view.Capacity - position, FileAccess.Read);
+        return OpenCompressedStream(this.packAccessor, position);
+    }
 
-        return new ZLibStream(rawStream, CompressionMode.Decompress);
+    private static ZLibStream OpenCompressedStream(MemoryMappedViewAccessor view, long position)
+    {
+        // The position comes from the pack data, so it can't be trusted to be inside of the mapping.
+        if ((ulong)position >= (ulong)view.Capacity)
+        {
+            throw GetExceptionForPackError("Object offset is out of bounds");
+        }
+
+        var mappedStream = new UnmanagedMemoryStream(
+            view.SafeMemoryMappedViewHandle,
+            position,
+            view.Capacity - position,
+            FileAccess.Read);
+
+        return new ZLibStream(mappedStream, CompressionMode.Decompress);
     }
 
     public unsafe (long size, GitObjectType type) UnpackHeader(ref long currentPosition)
@@ -545,12 +554,18 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
         var view = this.packAccessor;
 
+        long cp = currentPosition;
+
+        // The position comes from the pack or its index, so it can't be trusted to be inside the mapping.
+        if ((ulong)cp >= (ulong)view.Capacity)
+        {
+            throw GetExceptionForPackError("Object offset is out of bounds");
+        }
+
         byte* rawPointer = null;
         view.SafeMemoryMappedViewHandle.AcquirePointer(ref rawPointer);
         try
         {
-            long cp = currentPosition;
-
             var input = new ReadOnlySpan<byte>(
                 rawPointer + view.PointerOffset + cp,
                 (int)Math.Clamp(view.Capacity - cp - this.OidSize, 0, int.MaxValue));
@@ -749,11 +764,16 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     [MemberNotNull(nameof(packAccessor))]
     internal void Open()
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         if ((this.indexAccessor != null || this.packOnly) && this.packAccessor != null)
             return;
 
         lock (this.Lock)
         {
+            // Free() sets this before taking the lock, so a pack which is freed meanwhile isn't mapped again.
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+
             if (this.packOnly)
             {
                 if (this.packAccessor == null)
@@ -776,6 +796,8 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     {
         lock (this.Lock)
         {
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+
             this.packOnly = true;
             this.HasCache = true;
 
@@ -789,6 +811,8 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     [MemberNotNull(nameof(indexAccessor), nameof(packAccessor))]
     private void OpenLocked()
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
         if (this.indexAccessor == null)
         {
             this.IndexOpen();
@@ -916,7 +940,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
                         if (nr != 0)
                         {
-                            maxSize += (nr - 1) * 8;
+                            maxSize += (ulong)(nr - 1) * 8;
                         }
 
                         if (indexSize < minSize || indexSize > maxSize)
@@ -1180,13 +1204,20 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
             index += (nuint)this.ObjectCount * 4 + unchecked((nuint)(off32 & 0x7fffffff)) * 8;
         }
 
-        if (index >= end - 8)
+        // The entry has to end before the pack and index checksums at the end of the file.
+        if (index + 8 > end - 2 * oidSize)
         {
             throw new GitInternalException("Index out of bounds!");
         }
 
-        long value64 = *(long*)index;
-        return BitConverter.IsLittleEndian ? BinaryPrimitives.ReverseEndianness(value64) : value64;
+        long value64 = unchecked((long)Utilities.ReadUInt64BigEndianFromPointer(index));
+
+        if (value64 < 0)
+        {
+            throw GetExceptionForPackError("Index has a negative offset");
+        }
+
+        return value64;
     }
 
     private bool GetPackDependencyChain(

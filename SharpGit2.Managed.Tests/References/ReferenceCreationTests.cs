@@ -1,8 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
-
-using Xunit.v3;
-
 namespace SharpGit2.Managed.Tests.References;
 
 public class ReferenceCreationTests : SharpGit2RepositoryTestBase
@@ -65,7 +60,7 @@ public class ReferenceCreationTests : SharpGit2RepositoryTestBase
 
         var id = GitObjectID.Parse(current_master_tip, GitObjectIDType.SHA1);
 
-        Assert.ThrowsAny<ArgumentException>(() =>
+        Assert.Throws<GitInvalidReferenceNameException>(() =>
         {
             _ = this.Repository!.References.Create(newHeadTracker, arbitraryData, false);
         });

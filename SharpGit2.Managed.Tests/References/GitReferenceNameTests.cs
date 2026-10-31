@@ -9,6 +9,6 @@ public class GitReferenceNameTests
     [InlineData("^", GitReferenceFormat.AllowOneLevel)]
     public void InvalidNamesShouldThrow(string? referenceName, GitReferenceFormat formatFlags)
     {
-        Assert.Throws<ArgumentException>(() => GitReference.ThrowIfInvalidReferenceName(referenceName, formatFlags));
+        Assert.Throws<GitInvalidReferenceNameException>(() => GitReference.ThrowIfInvalidReferenceName(referenceName, formatFlags));
     }
 }

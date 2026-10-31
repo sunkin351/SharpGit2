@@ -11,6 +11,8 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 using SharpGit2.Managed.Internal;
 
+using ValueCollections;
+
 namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
 
 internal sealed unsafe class GitMultiPackIndexFile : IDisposable
@@ -24,21 +26,6 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
     private const uint MidxOidLookupId = 0x4f49444c; // "OIDL"
     private const uint MidxObjectOffsetsId = 0x4f4f4646; // "OOFF"
     private const uint MidxObjectLargeOffsetsId = 0x4c4f4646; // "LOFF"
-
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static uint ReadUInt32BigEndianPointer(void* location)
-    {
-        var value = Unsafe.ReadUnaligned<uint>(location);
-        return BitConverter.IsLittleEndian ? BinaryPrimitives.ReverseEndianness(value) : value;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ulong ReadUInt64BigEndianPointer(void* location)
-    {
-        var value = Unsafe.ReadUnaligned<ulong>(location);
-        return BitConverter.IsLittleEndian ? BinaryPrimitives.ReverseEndianness(value) : value;
-    }
 
     internal MemoryMappedViewAccessor IndexMap { get; }
     internal readonly List<string> PackFileNames = [];
@@ -215,8 +202,8 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
 
             for (int i = 0; i < header.Chunks; ++i, chunkHeader += 12)
             {
-                uint chunkId = ReadUInt32BigEndianPointer(chunkHeader);
-                long chunkOffset = checked((long)ReadUInt64BigEndianPointer(unchecked(chunkHeader + 4)));
+                uint chunkId = Utilities.ReadUInt32BigEndianFromPointer(chunkHeader);
+                long chunkOffset = checked((long)Utilities.ReadUInt64BigEndianFromPointer(unchecked(chunkHeader + 4)));
 
                 Debug.Assert(lastChunkOffset > 0);
                 if (chunkOffset < (uint)lastChunkOffset)
@@ -335,7 +322,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
                 throw new GitObjectDatabaseException("Non-.idx packfile name!");
             }
 
-            if (name.AsSpan().IndexOfAny(['/', '\\']) >= 0)
+            if (name.AsSpan().IndexOfAny('/', '\\') >= 0)
             {
                 throw new GitObjectDatabaseException("Nonlocal Packfile!");
             }
@@ -368,7 +355,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
         uint count = 0;
         for (int i = 0; i < 256; ++i)
         {
-            uint n = ReadUInt32BigEndianPointer(oidFanout + i);
+            uint n = Utilities.ReadUInt32BigEndianFromPointer(oidFanout + i);
 
             if (n < count)
             {
@@ -450,10 +437,10 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
         try
         {
             uint fanoutPosition = id.Id[0];
-            uint hi = ReadUInt32BigEndianPointer(checked(rawPointer + (nuint)this.OidFanout + fanoutPosition * 4));
+            uint hi = Utilities.ReadUInt32BigEndianFromPointer(checked(rawPointer + (nuint)this.OidFanout + fanoutPosition * 4));
             uint lo = fanoutPosition == 0
                 ? 0
-                : ReadUInt32BigEndianPointer(checked(rawPointer + (nuint)this.OidFanout + (fanoutPosition - 1) * 4));
+                : Utilities.ReadUInt32BigEndianFromPointer(checked(rawPointer + (nuint)this.OidFanout + (fanoutPosition - 1) * 4));
 
             byte* oidLookupTable = rawPointer + this.OidLookup;
             (bool found, uint position) = LookupIdInternal(
@@ -499,14 +486,14 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
 
             byte* objectOffsets = checked(rawPointer + (nuint)this.ObjectOffsets + (nuint)position * 8);
 
-            int packIndex = checked((int)ReadUInt32BigEndianPointer(objectOffsets));
+            int packIndex = checked((int)Utilities.ReadUInt32BigEndianFromPointer(objectOffsets));
 
             if (packIndex >= this.PackFileNames.Count)
             {
                 throw new InvalidDataException("Invalid index into the pack file names table!");
             }
 
-            long offset = ReadUInt32BigEndianPointer(objectOffsets + 4);
+            long offset = Utilities.ReadUInt32BigEndianFromPointer(objectOffsets + 4);
 
             if (this.LargeObjectOffsets != 0 && (offset & 0x80000000) != 0)
             {
@@ -520,7 +507,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
                 byte* largeObjectOffsetsIndex =
                     checked(rawPointer + this.LargeObjectOffsets + largeObjectOffsetsPosition * 8);
 
-                offset = checked((long)ReadUInt64BigEndianPointer(largeObjectOffsetsIndex));
+                offset = checked((long)Utilities.ReadUInt64BigEndianFromPointer(largeObjectOffsetsIndex));
             }
 
             entry = new GitMultiPackIndexEntry
@@ -662,8 +649,8 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
         public void Add(string indexPath)
         {
             indexPath = GitRepository.PrettifyPath(indexPath, this.PackDirectory);
-            var pack = GitMWindow.GetPack(indexPath, this.OidType);
-            this.Packs.Add(pack!);
+            var pack = GitPackFile.GetPack(indexPath, this.OidType);
+            this.Packs.Add(pack);
         }
 
         public void Write(Stream destination)
@@ -828,7 +815,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
             Write(MemoryMarshal.AsBytes(fanout));
 
             using var buffer2 = new ArrayPoolBufferWriter<byte>();
-            using ValueCollections.ValueList<ulong> largeOffsets = [];
+            using ValueList<ulong> largeOffsets = [];
 
             foreach (var (id, other) in objectEntries)
             {

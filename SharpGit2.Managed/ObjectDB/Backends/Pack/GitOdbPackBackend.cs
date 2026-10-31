@@ -3,6 +3,9 @@ using System.Collections;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
+using Mono.Unix;
+using Mono.Unix.Native;
+
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
@@ -31,14 +34,15 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
         if (Directory.Exists(packDir))
         {
-            this.packFolder = packDir;
+            // Loaded packs always have full paths, and so do the files enumerated from a full folder path.
+            this.packFolder = Path.GetFullPath(packDir);
             this.Refresh();
         }
     }
 
     public static GitOdbPackBackend OpenOnePack(string indexFile, in GitObjectDatabasePackBackendOptions options)
     {
-        var pack = GitMWindow.GetPack(indexFile, options.ObjectIdType)
+        var pack = GitPackFile.GetPack(indexFile, options.ObjectIdType)
             ?? throw new GitObjectDatabaseException("Invalid pack file!");
         
         var backend = new GitOdbPackBackend(1, in options);
@@ -55,22 +59,23 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
             return;
         }
         
-        this.midxFile?.Dispose();
-        this.midxFile = null;
-        
-        foreach (var pack in this.packs)
-        {
-            pack.Dispose();
-        }
-        
+        // Take ownership of everything first, so the backend is already empty while the packs are being released.
+        var owned = new List<GitPackFile>(this.packs.Count + this.midxPacks.Count);
+        owned.AddRange(this.packs);
+        owned.AddRange(this.midxPacks);
+        var index = this.midxFile;
+
         this.packs.Clear();
-        
-        foreach (var pack in this.midxPacks)
+        this.midxPacks.Clear();
+        this.midxFile = null;
+        this.lastFound = null;
+
+        foreach (var pack in owned)
         {
             pack.Dispose();
         }
-        
-        this.midxPacks.Clear();
+
+        index?.Dispose();
     }
 
     public GitObjectDatabase Database { get; set; }
@@ -284,8 +289,31 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         ObjectDisposedException.ThrowIf(this.disposed, this);
         GitObjectDatabase.ThrowIfWrongIdType(in prefixId, this.options.ObjectIdType);
 
+        int maxLength = this.options.ObjectIdType.HexSize;
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, maxLength);
+
+        if (prefixLength < Constants.MinimumObjectIDPrefixLength)
+        {
+            foundId = default;
+            return GitOdbPrefixResult.Ambiguous;
+        }
+
+        if (prefixLength == maxLength)
+        {
+            foundId = prefixId;
+            foundId.IdType = this.options.ObjectIdType;
+
+            if (this.TryFindPackEntry(in foundId, out _))
+            {
+                return GitOdbPrefixResult.Found;
+            }
+
+            foundId = default;
+            return GitOdbPrefixResult.NotFound;
+        }
+
         var result = this.TryFindPackEntry(in prefixId, prefixLength, out var entry);
-        
+
         if (result == GitOdbPrefixResult.Found)
         {
             foundId = entry.Id;
@@ -306,17 +334,28 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         if (!FileSystemHelpers.p_stat(this.packFolder, out var stat) || !stat.st_mode.IsDirectory)
             throw new GitObjectDatabaseException("Failed to refresh pack files!");
 
+        var loaded = new Dictionary<string, GitPackFile>(this.midxPacks.Count + this.packs.Count, PackNameComparer.Instance);
+
+        foreach (var pack in this.midxPacks)
+        {
+            loaded[pack.PackName] = pack;
+        }
+
+        foreach (var pack in this.packs)
+        {
+            loaded[pack.PackName] = pack;
+        }
+
+        var lookup = loaded.GetAlternateLookup<ReadOnlySpan<char>>();
+        var present = new HashSet<GitPackFile>(loaded.Count);
+
         foreach (string indexFile in Directory.EnumerateFiles(this.packFolder, "*.idx"))
         {
-            var prefix = indexFile.AsSpan(0, indexFile.Length - dotIdxExtension.Length);
+            var stem = indexFile.AsSpan(0, indexFile.Length - dotIdxExtension.Length);
 
-            if (this.midxPacks.FindIndex(
-                    static (packFile, prefix) => packFile.PackName.StartsWith(prefix),
-                    prefix) >= 0
-                || this.packs.FindIndex(
-                    static (packFile, prefix) => packFile.PackName.StartsWith(prefix),
-                    prefix) >= 0)
+            if (lookup.TryGetValue(stem, out var existing))
             {
+                present.Add(existing);
                 continue;
             }
 
@@ -324,10 +363,31 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
             if (pack == null)
                 continue;
-            
+
+            present.Add(pack);
             this.packs.Add(pack);
         }
-        
+
+        // Only swept once the whole folder was listed, so a failed listing never makes us forget packs that still exist.
+        // Packs of the multi-pack-index are kept: their positions are referenced by the index, which is dropped as a whole
+        // when it goes stale.
+        this.packs.RemoveAll(pack =>
+        {
+            if (present.Contains(pack))
+            {
+                return false;
+            }
+
+            if (pack == this.lastFound)
+            {
+                this.lastFound = null;
+            }
+
+            // The pack is refcounted, so anyone else still using it keeps it open.
+            pack.Dispose();
+            return true;
+        });
+
         try
         {
             this.RefreshMultiPackIndex();
@@ -389,13 +449,27 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
             return true;
         }
 
+        // The path-based setters work on read-only files, which packs usually are.
         try
         {
-            File.SetLastAccessTimeUtc(entry.PackFile.PackName, now);
+            if (OperatingSystem.IsWindows())
+            {
+                File.SetLastAccessTimeUtc(entry.PackFile.PackName, now);
+                File.SetLastWriteTimeUtc(entry.PackFile.PackName, now);
+            }
+            else
+            {
+                // Same as the Windows version above, in a single system call.
+                if (Syscall.utimensat(Syscall.AT_FDCWD, entry.PackFile.PackName, null, default) < 0)
+                {
+                    UnixMarshal.ThrowExceptionForLastError();
+                }
+            }
+
             entry.PackFile.LastFreshen = now;
             return true;
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return false;
         }
@@ -417,7 +491,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
     private static int ByNameSearchCompare(string path, GitPackFile pack)
     {
-        return pack.PackName.CompareTo(path, StringComparison.InvariantCulture);
+        return string.CompareOrdinal(pack.PackName, path);
     }
 
     private bool TryFindPackEntry(in GitObjectID id, out GitPackEntry entry)
@@ -531,6 +605,11 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
         foreach (var pack in this.packs)
         {
+            if (pack == lastFound)
+            {
+                continue;
+            }
+
             result = pack.FindEntry(in id, prefixLength, out var tmpEntry);
             Debug.Assert(Enum.IsDefined(result));
 
@@ -576,12 +655,47 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     }
 
     private const string dotIdxExtension = ".idx";
+    private const string dotPackExtension = ".pack";
+
+    /// <summary>
+    /// Compares pack file names with the stem of an index file path, without having to slice either into a new string.
+    /// </summary>
+    private sealed class PackNameComparer : IEqualityComparer<string>, IAlternateEqualityComparer<ReadOnlySpan<char>, string>
+    {
+        public static readonly PackNameComparer Instance = new();
+
+        public bool Equals(string? x, string? y)
+        {
+            return string.Equals(x, y, StringComparison.Ordinal);
+        }
+
+        public int GetHashCode(string obj)
+        {
+            return GetHashCode(obj.AsSpan(0, obj.Length - dotPackExtension.Length));
+        }
+
+        public bool Equals(ReadOnlySpan<char> alternate, string other)
+        {
+            return other.Length - dotPackExtension.Length == alternate.Length
+                   && other.AsSpan(0, alternate.Length).SequenceEqual(alternate);
+        }
+
+        public int GetHashCode(ReadOnlySpan<char> alternate)
+        {
+            return string.GetHashCode(alternate);
+        }
+
+        public string Create(ReadOnlySpan<char> alternate)
+        {
+            throw new NotSupportedException();
+        }
+    }
 
     private void ProcessMultiPackIndexPack(string packFileName)
     {
         string packPath = GitPath.PosixJoin(this.packFolder, packFileName);
 
-        if (packPath.Length <= dotIdxExtension.Length || !packPath.EndsWith(dotIdxExtension))
+        if (packPath.Length <= dotIdxExtension.Length || !packPath.EndsWith(dotIdxExtension, StringComparison.Ordinal))
         {
             throw new GitObjectDatabaseException("Multi-pack index file contained a non-index!");
         }
@@ -589,8 +703,8 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         int foundPosition = this.packs.FindIndex(
             (packFile, indexPrefix) =>
             {
-                Debug.Assert(packFile.PackName.EndsWith(".pack"));
-                return packFile.PackName.AsSpan()[..^5].Equals(indexPrefix, StringComparison.InvariantCulture);
+                Debug.Assert(packFile.PackName.EndsWith(".pack", StringComparison.Ordinal));
+                return packFile.PackName.AsSpan()[..^5].SequenceEqual(indexPrefix);
             },
             packPath.AsSpan(0, packPath.Length - dotIdxExtension.Length));
 
@@ -638,7 +752,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
     private string GetIndexPath(GitPackFile packFile)
     {
-        if (!packFile.PackName.EndsWith(".pack"))
+        if (!packFile.PackName.EndsWith(".pack", StringComparison.Ordinal))
             throw new GitObjectDatabaseException("Pack file name does not end in '.pack'!");
         
         string idxPath = GitRepository.PrettifyPath(packFile.PackName, this.packFolder);
