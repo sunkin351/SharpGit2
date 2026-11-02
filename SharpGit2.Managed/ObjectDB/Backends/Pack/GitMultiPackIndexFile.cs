@@ -290,7 +290,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
 
         if (chunkSize > int.MaxValue)
         {
-            throw new NotImplementedException($"Support for a pack file names chunk larger than {int.MaxValue} is currently not implemented.");
+            throw new GitObjectDatabaseException($"Pack file names chunk is larger than the supported {int.MaxValue} bytes!");
         }
 
         var chunkSpan = new ReadOnlySpan<byte>(packFileName, (int)chunkSize);

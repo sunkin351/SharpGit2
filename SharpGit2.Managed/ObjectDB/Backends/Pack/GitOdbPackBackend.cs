@@ -392,9 +392,10 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         {
             this.RefreshMultiPackIndex();
         }
-        catch
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or GitObjectDatabaseException)
         {
-            // Failing here is fine: the multi-pack-index just isn't used.
+            // Failing here is fine, for example if the file is corrupt or was replaced while it was read.
+            // The multi-pack-index is then not used.
         }
     }
 
@@ -721,6 +722,17 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     private void RefreshMultiPackIndex()
     {
         string midxPath = GitPath.PosixJoin(this.packFolder, Constants.MultiPackIndexFileName);
+
+        // Most repositories have none, so don't depend on an exception to find that out.
+        if (!File.Exists(midxPath))
+        {
+            if (this.midxFile != null)
+            {
+                this.RemoveMultiPackIndex();
+            }
+
+            return;
+        }
 
         if (this.midxFile != null)
         {

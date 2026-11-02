@@ -13,62 +13,11 @@ internal struct GitPackIdxHeader
     public uint IdxVersion;
 }
 
-internal sealed class GitPackCacheEntry
-{
-    public long LastUsage;
-    public volatile int RefCount;
-    public GitRawObject Raw;
-}
-
 internal struct PackChainElement
 {
-    public long BaseKey;
     public long Offset;
     public long Size;
     public GitObjectType Type;
-}
-
-internal sealed class GitPackCache
-{
-    public readonly Lock Lock = new();
-    public readonly Dictionary<long, GitPackCacheEntry> Entries = new();
-    public long MemoryUsed;
-    public long MemoryLimit = Constants.PackCacheMemoryLimit;
-    public long UseCtr;
-    
-    public GitPackCacheEntry? Get(long offset)
-    {
-        lock (this.Lock)
-        {
-            if (this.Entries.TryGetValue(offset, out var entry))
-            {
-                Interlocked.Increment(ref entry.RefCount);
-                return entry;
-            }
-        }
-
-        return null;
-    }
-
-    public bool Add(long baseKey, GitRawObject rawObj)
-    {
-        var entry = new GitPackCacheEntry()
-        {
-            RefCount = 1,
-            Raw = rawObj
-        };
-
-        lock (this.Lock)
-        {
-            if (this.Entries.TryAdd(baseKey, entry))
-            {
-                this.MemoryUsed += rawObj.Data.Length;
-                return true;
-            }
-
-            return false;
-        }
-    }
 }
 
 internal struct GitPackEntry

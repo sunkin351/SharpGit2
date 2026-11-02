@@ -63,7 +63,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     internal static string Name(string path)
     {
-        if (!path.EndsWith(".idx"))
+        if (!path.EndsWith(".idx", StringComparison.Ordinal))
         {
             throw new ArgumentException("Invalid pack file path!");
         }
@@ -86,16 +86,23 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     /// </summary>
     internal const GitObjectType REF_Delta_Object = (GitObjectType)7;
 
+    /// <summary>
+    /// The longest chain of deltas which is followed. Git creates chains of at most 4095 deltas.
+    /// </summary>
+    internal const int MaxDeltaChainDepth = 4096;
+
     internal static bool DisablePackKeepFileChecks { get; set; } = false;
 
     public string PackName { get; }
 
     private long packSize, indexSize;
 
-    private MemoryMappedViewAccessor? packAccessor;
+    // Written under Lock, but read without it by Open(). Being volatile makes what was set up before an accessor was assigned
+    // (ObjectCount, IndexVersion, ...) visible to whoever sees the accessor, which plain fields don't guarantee on weaker memory models.
+    private volatile MemoryMappedViewAccessor? packAccessor;
     private GitDelta.Merger? spareMerger;
-    private bool packOnly;
-    private MemoryMappedViewAccessor? indexAccessor;
+    private volatile bool packOnly;
+    private volatile MemoryMappedViewAccessor? indexAccessor;
 
     internal Lock Lock { get; } = new();
     internal volatile int RefCount;
@@ -110,10 +117,8 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     internal bool PackLocal, PackKeep, HasCache;
 
     internal int IndexVersion;
-    internal DateTime ModifiedTime;
+    internal readonly DateTime ModifiedTime;
     internal Dictionary<GitObjectID, GitPackEntry> IndexCache = new();
-
-    internal readonly GitPackCache Bases;
 
     internal DateTime LastFreshen;
 
@@ -132,7 +137,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
         this.PackName = path;
 
-        if (path.EndsWith(dotIdx))
+        if (path.EndsWith(dotIdx, StringComparison.Ordinal))
         {
             if (!DisablePackKeepFileChecks)
             {
@@ -157,8 +162,6 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         this.OidType = oidType == default ? GitObjectIDType.Default : oidType;
         this.OidSize = (ushort)this.OidType.HashSize;
         this.OidHexSize = (ushort)this.OidType.HexSize;
-
-        this.Bases = new GitPackCache();
     }
 
     public void Dispose()
@@ -222,158 +225,128 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         }
     }
 
+    // Iterators can't keep a pointer across a yield, so the mapping is pinned once for the whole enumeration and the
+    // address is carried as an nint, which the helpers below turn back into a pointer for each entry.
+    private static nint AcquireBase(MemoryMappedViewAccessor view)
+    {
+        unsafe
+        {
+            byte* rawPointer = null;
+            view.SafeMemoryMappedViewHandle.AcquirePointer(ref rawPointer);
+            return (nint)rawPointer;
+        }
+    }
+
+    private unsafe GitObjectID ReadId(nint basePointer, nuint position)
+    {
+        return new GitObjectID(this.OidType, new ReadOnlySpan<byte>((byte*)basePointer + position, this.OidSize));
+    }
+
     public IEnumerator<GitObjectID> GetEnumerator()
     {
-        this.Open();
+        var view = this.OpenIndex();
+        uint objectCount = this.ObjectCount;
+        nuint initialOffset = (nuint)(this.IndexVersion > 1 ? Unsafe.SizeOf<PackIndexHeader>() : 0) + 256 * 4;
+        initialOffset += (nuint)checked((nint)view.PointerOffset);
 
-        var view = this.indexAccessor;
-        nint initialOffset = (nint)(this.IndexVersion > 1 ? Unsafe.SizeOf<PackIndexHeader>() : 0) + 256 * 4;
-        initialOffset += checked((nint)view.PointerOffset);
-
-        switch (this.IndexVersion)
+        if (this.IndexVersion is not (1 or 2))
         {
-            case 1:
-                for (uint i = 0; i < this.ObjectCount; ++i)
-                {
-                    GitObjectID id;
-                    unsafe
-                    {
-                        byte* rawPointer = null;
-                        view.SafeMemoryMappedViewHandle.AcquirePointer(ref rawPointer);
-                        try
-                        {
-                            rawPointer += initialOffset + (nint)i * (this.OidSize + 4) + 4;
-                            id = new GitObjectID(this.OidType, new ReadOnlySpan<byte>(rawPointer, this.OidSize));
-                        }
-                        finally
-                        {
-                            view.SafeMemoryMappedViewHandle.ReleasePointer();
-                        }
-                    }
+            throw new GitInternalException("Invalid index version was allowed to be opened!");
+        }
 
-                    yield return id;
-                }
+        nuint stride = this.IndexVersion == 1 ? (nuint)this.OidSize + 4 : this.OidSize;
+        nuint idStart = initialOffset + (this.IndexVersion == 1 ? 4u : 0u);
 
-                break;
-            case 2:
-                for (uint i = 0; i < this.ObjectCount; ++i)
-                {
-                    GitObjectID id;
-                    unsafe
-                    {
-                        byte* rawPointer = null;
-                        view.SafeMemoryMappedViewHandle.AcquirePointer(ref rawPointer);
-                        try
-                        {
-                            rawPointer += initialOffset + (nint)i * this.OidSize;
-                            id = new GitObjectID(this.OidType, new ReadOnlySpan<byte>(rawPointer, this.OidSize));
-                        }
-                        finally
-                        {
-                            view.SafeMemoryMappedViewHandle.ReleasePointer();
-                        }
-                    }
-
-                    yield return id;
-                }
-
-                break;
-            default:
-                throw new GitInternalException("Invalid index version was allowed to be opened!");
+        nint basePointer = AcquireBase(view);
+        try
+        {
+            for (uint i = 0; i < objectCount; ++i)
+            {
+                yield return this.ReadId(basePointer, idStart + i * stride);
+            }
+        }
+        finally
+        {
+            view.SafeMemoryMappedViewHandle.ReleasePointer();
         }
     }
 
     IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
 
+    private unsafe long ReadEntryOffsetV1(nint basePointer, nuint position)
+    {
+        return Utilities.ReadUInt32BigEndianFromPointer((byte*)basePointer + position);
+    }
+
+    private unsafe long ReadEntryOffsetV2(nint basePointer, nuint offsetTable, nuint largeOffsetTable, nuint upperBound, uint i)
+    {
+        byte* rawPointer = (byte*)basePointer;
+        int offset32 = Utilities.ReadInt32BigEndianFromPointer(rawPointer + offsetTable + (nuint)i * 4);
+
+        if (offset32 >= 0)
+        {
+            return offset32;
+        }
+
+        int index = offset32 & 0x7fffffff;
+
+        if (largeOffsetTable + (nuint)index * sizeof(long) >= upperBound)
+            throw new InvalidDataException("Pack Index data was corrupted! (Has an out of bounds read)");
+
+        long offset = (long)Utilities.ReadUInt64BigEndianFromPointer(rawPointer + largeOffsetTable + (nuint)index * sizeof(long));
+
+        if (offset < 0)
+            throw new InvalidDataException("Pack Index data was corrupted! (Has a negative offset)");
+
+        return offset;
+    }
+
     public IEnumerable<(long offset, GitObjectID id)> EnumerateEntryOffsets()
     {
-        this.Open();
-
-        var view = this.indexAccessor;
+        var view = this.OpenIndex();
         nuint initialOffset = (nuint)(this.IndexVersion > 1 ? Unsafe.SizeOf<PackIndexHeader>() : 0) + 256 * 4;
         initialOffset += (nuint)checked((nint)view.PointerOffset);
 
         uint objectCount = this.ObjectCount;
 
-        switch (this.IndexVersion)
+        if (this.IndexVersion is not (1 or 2))
         {
-            case 1:
-                for (uint i = 0; i < objectCount; ++i)
-                {
-                    GitObjectID id;
-                    long offset;
-                    unsafe
-                    {
-                        byte* rawPointer = null;
-                        view.SafeMemoryMappedViewHandle.AcquirePointer(ref rawPointer);
-                        try
-                        {
-                            rawPointer += initialOffset + i * (nuint)(this.OidSize + 4);
+            throw new GitInternalException("Invalid index version was allowed to be opened!");
+        }
 
-                            offset = Utilities.ReadUInt32BigEndianFromPointer(rawPointer);
-                            id = new GitObjectID(this.OidType, new ReadOnlySpan<byte>(rawPointer + 4, this.OidSize));
-                        }
-                        finally
-                        {
-                            view.SafeMemoryMappedViewHandle.ReleasePointer();
-                        }
-                    }
+        bool v1 = this.IndexVersion == 1;
+        nuint oidSize = this.OidSize;
+        nuint idTable = initialOffset,
+            offsetTable = initialOffset + oidSize * objectCount + (nuint)4 * objectCount,
+            largeOffsetTable = offsetTable + 4 * objectCount,
+            upperBound = (nuint)view.Capacity - oidSize * 2 - (sizeof(long) - 1);
 
-                    yield return (offset, id);
-                }
-
-                break;
-            case 2:
+        nint basePointer = AcquireBase(view);
+        try
+        {
+            for (uint i = 0; i < objectCount; ++i)
             {
-                nuint idTable = initialOffset,
-                    offsetTable = initialOffset + (nuint)this.OidSize * objectCount + (nuint)4 * objectCount,
-                    largeOffsetTable = offsetTable + 4 * objectCount,
-                    upperBound = (nuint)view.Capacity - (nuint)this.OidSize * 2 - (sizeof(long) - 1);
+                long offset;
+                GitObjectID id;
 
-                for (uint i = 0; i < this.ObjectCount; ++i)
+                if (v1)
                 {
-                    GitObjectID id;
-                    long offset;
-                    unsafe
-                    {
-                        byte* rawPointer = null;
-                        view.SafeMemoryMappedViewHandle.AcquirePointer(ref rawPointer);
-                        try
-                        {
-                            id = new GitObjectID(this.OidType, new ReadOnlySpan<byte>(rawPointer + idTable + (nuint)i * this.OidSize, this.OidSize));
-
-                            int offset32 = Utilities.ReadInt32BigEndianFromPointer(rawPointer + offsetTable + (nuint)i * 4);
-
-                            if (offset32 >= 0)
-                            {
-                                offset = offset32;
-                            }
-                            else
-                            {
-                                int index = offset32 & 0x7fffffff;
-
-                                if (largeOffsetTable + (nuint)index * sizeof(long) >= upperBound)
-                                    throw new InvalidDataException("Pack Index data was corrupted! (Has an out of bounds read)");
-
-                                offset = (long)Utilities.ReadUInt64BigEndianFromPointer(rawPointer + largeOffsetTable + (nuint)index * sizeof(long));
-
-                                if (offset < 0)
-                                    throw new InvalidDataException("Pack Index data was corrupted! (Has a negative offset)");
-                            }
-                        }
-                        finally
-                        {
-                            view.SafeMemoryMappedViewHandle.ReleasePointer();
-                        }
-                    }
-
-                    yield return (offset, id);
+                    nuint entry = initialOffset + i * (oidSize + 4);
+                    offset = this.ReadEntryOffsetV1(basePointer, entry);
+                    id = this.ReadId(basePointer, entry + 4);
+                }
+                else
+                {
+                    id = this.ReadId(basePointer, idTable + i * oidSize);
+                    offset = this.ReadEntryOffsetV2(basePointer, offsetTable, largeOffsetTable, upperBound, i);
                 }
 
-                break;
+                yield return (offset, id);
             }
-            default:
-                throw new GitInternalException("Invalid index version was allowed to be opened!");
+        }
+        finally
+        {
+            view.SafeMemoryMappedViewHandle.ReleasePointer();
         }
     }
 
@@ -396,10 +369,9 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     {
         type = default;
 
-        this.Open();
+        var view = this.Open();
 
         ValueStack<PackChainElement> chain = new(64);
-        GitPackCacheEntry? cached = null;
         ZLibStream? baseStream = null;
         GitDelta.Merger? mergerInUse = null;
 
@@ -407,7 +379,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         {
             long currentPosition = objectOffset;
 
-            if (!this.GetPackDependencyChain(ref chain, currentPosition, out cached, out objectOffset))
+            if (!this.GetPackDependencyChain(view, ref chain, currentPosition))
             {
                 if (!throwIfBaseMissing)
                 {
@@ -427,7 +399,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                 case GitObjectType.Tree:
                 case GitObjectType.Blob:
                 case GitObjectType.Tag:
-                    baseStream = this.UnpackCompressed(element.Offset);
+                    baseStream = OpenCompressedStream(view, element.Offset);
                     break;
                 case Offset_Delta_Object or REF_Delta_Object:
                     throw new GitObjectDatabaseException("Pack Dependency Chain ends in a delta!");
@@ -444,7 +416,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
                 if (chain.TryPop(out element))
                 {
-                    this.AddCompressedDelta(deltaMerger, element.Offset, element.Size);
+                    this.AddCompressedDelta(view, deltaMerger, element.Offset, element.Size);
 
                     if (deltaMerger.ExpectedInputSize != size)
                     {
@@ -453,7 +425,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
                     while (chain.TryPop(out element))
                     {
-                        this.AddCompressedDelta(deltaMerger, element.Offset, element.Size);
+                        this.AddCompressedDelta(view, deltaMerger, element.Offset, element.Size);
                     }
                 }
 
@@ -463,7 +435,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
             {
                 long totalRead = 0;
                 int read;
-                while ((read = baseStream.Read(writer.GetSpan(256))) > 0)
+                while ((read = baseStream.Read(writer.GetSpan(4096))) > 0)
                 {
                     totalRead += read;
                     if (totalRead > size)
@@ -493,20 +465,14 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
             if (mergerInUse != null)
             {
                 mergerInUse.Reset();
-                this.spareMerger = mergerInUse;
-            }
-
-            if (cached != null)
-            {
-                Interlocked.Decrement(ref cached.RefCount);
-                cached = null;
+                Interlocked.CompareExchange(ref this.spareMerger, mergerInUse, null);
             }
         }
     }
 
-    private void AddCompressedDelta(GitDelta.Merger merger, long currentPosition, long elementSize)
+    private void AddCompressedDelta(MemoryMappedViewAccessor view, GitDelta.Merger merger, long currentPosition, long elementSize)
     {
-        using var zstream = this.UnpackCompressed(currentPosition);
+        using var zstream = OpenCompressedStream(view, currentPosition);
 
         merger.AddDelta(zstream);
 
@@ -517,16 +483,9 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         }
     }
 
-    private ZLibStream UnpackCompressed(long currentPosition)
-    {
-        return OpenCompressedStream(this.packAccessor!, currentPosition);
-    }
-
     public Stream OpenStream(long position)
     {
-        this.Open();
-
-        return OpenCompressedStream(this.packAccessor, position);
+        return OpenCompressedStream(this.Open(), position);
     }
 
     private static ZLibStream OpenCompressedStream(MemoryMappedViewAccessor view, long position)
@@ -546,14 +505,13 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         return new ZLibStream(mappedStream, CompressionMode.Decompress);
     }
 
-    public unsafe (long size, GitObjectType type) UnpackHeader(ref long currentPosition)
+    public (long size, GitObjectType type) UnpackHeader(ref long currentPosition)
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
+        return this.UnpackHeader(this.Open(), ref currentPosition);
+    }
 
-        this.Open();
-
-        var view = this.packAccessor;
-
+    private unsafe (long size, GitObjectType type) UnpackHeader(MemoryMappedViewAccessor view, ref long currentPosition)
+    {
         long cp = currentPosition;
 
         // The position comes from the pack or its index, so it can't be trusted to be inside the mapping.
@@ -587,30 +545,35 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     public (long size, GitObjectType type) ResolveHeader(long offset)
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
+        var view = this.Open();
 
         long currentPosition = offset;
 
-        (long size, var type) = this.UnpackHeader(ref currentPosition);
+        (long size, var type) = this.UnpackHeader(view, ref currentPosition);
 
         long resultSize;
         if (type is Offset_Delta_Object or REF_Delta_Object)
         {
-            long baseOffset = this.GetDeltaBase(ref currentPosition, type, offset);
+            long baseOffset = this.GetDeltaBase(view, ref currentPosition, type, offset);
 
-            using (var stream = this.OpenStream(currentPosition))
+            using (var stream = OpenCompressedStream(view, currentPosition))
             {
                 (_, resultSize) = GitDelta.ReadHeaderFromStream(stream);
             }
 
-            while (true)
+            for (int depth = 1; ; ++depth)
             {
+                if (depth > MaxDeltaChainDepth)
+                {
+                    throw GetExceptionForPackError("Delta chain is too deep, or loops back onto itself");
+                }
+
                 currentPosition = baseOffset;
-                (_, type) = this.UnpackHeader(ref currentPosition);
+                (_, type) = this.UnpackHeader(view, ref currentPosition);
 
                 if (type is Offset_Delta_Object or REF_Delta_Object)
                 {
-                    baseOffset = this.GetDeltaBase(ref currentPosition, type, baseOffset);
+                    baseOffset = this.GetDeltaBase(view, ref currentPosition, type, baseOffset);
                     continue;
                 }
 
@@ -625,14 +588,14 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         return (resultSize, type);
     }
 
-    public unsafe long GetDeltaBase(ref long currentPosition, GitObjectType type, long deltaObjectOffset)
+    public long GetDeltaBase(ref long currentPosition, GitObjectType type, long deltaObjectOffset)
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
+        return this.GetDeltaBase(this.Open(), ref currentPosition, type, deltaObjectOffset);
+    }
 
+    private unsafe long GetDeltaBase(MemoryMappedViewAccessor map, ref long currentPosition, GitObjectType type, long deltaObjectOffset)
+    {
         ArgumentOutOfRangeException.ThrowIfNegative(deltaObjectOffset);
-        Debug.Assert(this.packAccessor != null, "Pack file object was not initialized/opened!");
-
-        var map = this.packAccessor;
 
         byte* rawPointer = null;
         map.SafeMemoryMappedViewHandle.AcquirePointer(ref rawPointer);
@@ -761,13 +724,21 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         return GitOdbPrefixResult.Found;
     }
 
-    [MemberNotNull(nameof(packAccessor))]
-    internal void Open()
+    /// <summary>
+    /// Maps the pack if that wasn't done yet.
+    /// </summary>
+    /// <returns>
+    /// The view of the pack. Use this, and not the field, for what follows: <see cref="Free"/> clears the field, but a view
+    /// which was already obtained keeps its memory valid for as long as it is being read from.
+    /// </returns>
+    internal MemoryMappedViewAccessor Open()
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
-        if ((this.indexAccessor != null || this.packOnly) && this.packAccessor != null)
-            return;
+        // The pack is opened last, so seeing it means everything else has been published as well.
+        var pack = this.packAccessor;
+        if (pack != null && (this.indexAccessor != null || this.packOnly))
+            return pack;
 
         lock (this.Lock)
         {
@@ -781,10 +752,36 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                     this.PackOpen(false);
                 }
 
-                return;
+                return this.packAccessor;
             }
 
             this.OpenLocked();
+
+            return this.packAccessor;
+        }
+    }
+
+    /// <summary>
+    /// Maps the index and the pack if that wasn't done yet.
+    /// </summary>
+    /// <returns>The view of the index. See <see cref="Open"/> for how to use it.</returns>
+    private MemoryMappedViewAccessor OpenIndex()
+    {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+
+        // Same order as in Open()
+        var pack = this.packAccessor;
+        var index = this.indexAccessor;
+        if (pack != null && index != null)
+            return index;
+
+        lock (this.Lock)
+        {
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+
+            this.OpenLocked();
+
+            return this.indexAccessor;
         }
     }
 
@@ -1068,109 +1065,100 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     {
         ulong ofs_delta = 0;
 
-        lock (this.Lock)
-        {
-            this.OpenLocked();
+        // Once mapped the index is only read, so looking things up doesn't need the lock.
+        var view = this.OpenIndex();
+        var viewHandle = view.SafeMemoryMappedViewHandle;
 
-            if (this.indexAccessor == null)
+        byte* rawPointer = null;
+        viewHandle.AcquirePointer(ref rawPointer);
+        try
+        {
+            rawPointer += view.PointerOffset;
+
+            byte* index = rawPointer;
+            uint* level1_ofs = (uint*)index;
+
+            if (this.IndexVersion > 1)
             {
-                throw new GitInternalException("this.indexAccessor was null!");
+                level1_ofs += 2;
+                ofs_delta = 2;
+                index += 8;
             }
 
-            var view = this.indexAccessor;
-            var viewHandle = view.SafeMemoryMappedViewHandle;
-
-            byte* rawPointer = null;
-            viewHandle.AcquirePointer(ref rawPointer);
-            try
+            if (shortOid.Id[0] + ofs_delta >= viewHandle.ByteLength)
             {
-                rawPointer += view.PointerOffset;
+                throw new GitInternalException("First byte of Oid out of bounds!");
+            }
 
-                byte* index = rawPointer;
-                uint* level1_ofs = (uint*)index;
+            index += 4 * 256;
 
-                if (this.IndexVersion > 1)
-                {
-                    level1_ofs += 2;
-                    ofs_delta = 2;
-                    index += 8;
-                }
+            uint hi = Utilities.ReadUInt32BigEndianFromPointer(level1_ofs + shortOid.Id[0]);
+            uint lo = shortOid.Id[0] == 0 ? 0 : Utilities.ReadUInt32BigEndianFromPointer(level1_ofs + (shortOid.Id[0] - 1));
 
-                if (shortOid.Id[0] + ofs_delta >= viewHandle.ByteLength)
-                {
-                    throw new GitInternalException("First byte of Oid out of bounds!");
-                }
+            int oidSize = this.OidSize;
 
-                index += 4 * 256;
+            int stride;
+            if (this.IndexVersion > 1)
+            {
+                stride = oidSize;
+            }
+            else
+            {
+                stride = oidSize + 4;
+                index += 4;
+            }
 
-                uint hi = Utilities.ReadUInt32BigEndianFromPointer(level1_ofs + shortOid.Id[0]);
-                uint lo = shortOid.Id[0] == 0 ? 0 : Utilities.ReadUInt32BigEndianFromPointer(level1_ofs + (shortOid.Id[0] - 1));
+            (bool found, uint position) = GitPack.LookupIdInternal(
+                index,
+                stride,
+                lo,
+                hi,
+                shortOid.GetReadOnlyHashSpan());
 
-                int oidSize = this.OidSize;
+            ReadOnlySpan<byte> current = default;
+            if (found)
+            {
+                current = new ReadOnlySpan<byte>(index + position * stride, oidSize);
+            }
+            else if (position < this.ObjectCount)
+            {
+                current = new ReadOnlySpan<byte>(index + position * stride, oidSize);
 
-                int stride;
-                if (this.IndexVersion > 1)
-                {
-                    stride = oidSize;
-                }
-                else
-                {
-                    stride = oidSize + 4;
-                    index += 4;
-                }
+                found = GitObjectID.RawEqualsCompare(in shortOid, current, length);
+            }
 
-                (bool found, uint position) = GitPack.LookupIdInternal(
-                    index,
-                    stride,
-                    lo,
-                    hi,
-                    shortOid.GetReadOnlyHashSpan());
+            if (found && length != this.OidHexSize && position + 1 < this.ObjectCount)
+            {
+                // Check for ambiguity
+                var next = new ReadOnlySpan<byte>(index + (position + 1) * stride, oidSize);
 
-                ReadOnlySpan<byte> current = default;
-                if (found)
-                {
-                    current = new ReadOnlySpan<byte>(index + position * stride, oidSize);
-                }
-                else if (position < this.ObjectCount)
-                {
-                    current = new ReadOnlySpan<byte>(index + position * stride, oidSize);
-
-                    found = GitObjectID.RawEqualsCompare(in shortOid, current, length);
-                }
-
-                if (found && length != this.OidHexSize && position + 1 < this.ObjectCount)
-                {
-                    // Check for ambiguity
-                    var next = new ReadOnlySpan<byte>(index + (position + 1) * stride, oidSize);
-
-                    if (GitObjectID.RawEqualsCompare(in shortOid, next, length))
-                    {
-                        foundId = default;
-                        offset = 0;
-                        return GitOdbPrefixResult.Ambiguous;
-                    }
-                }
-                else if (!found)
+                if (GitObjectID.RawEqualsCompare(in shortOid, next, length))
                 {
                     foundId = default;
                     offset = 0;
-                    return GitOdbPrefixResult.NotFound;
+                    return GitOdbPrefixResult.Ambiguous;
                 }
-
-                offset = this.NthPackedObjectOffsetLocked(rawPointer, position);
-                foundId = new GitObjectID(this.OidType, current);
-                return GitOdbPrefixResult.Found;
             }
-            finally
+            else if (!found)
             {
-                viewHandle.ReleasePointer();
+                foundId = default;
+                offset = 0;
+                return GitOdbPrefixResult.NotFound;
             }
+
+            offset = NthPackedObjectOffset(view, rawPointer, position);
+            foundId = new GitObjectID(this.OidType, current);
+            return GitOdbPrefixResult.Found;
+        }
+        finally
+        {
+            viewHandle.ReleasePointer();
         }
     }
 
-    private unsafe long NthPackedObjectOffsetLocked(byte* rawPointer, uint n)
+    private unsafe long NthPackedObjectOffset(MemoryMappedViewAccessor view, byte* rawPointer, uint n)
     {
-        byte* end = rawPointer + this.indexAccessor!.Capacity;
+        byte* end = rawPointer + view.Capacity;
 
         byte* index = rawPointer + 256 * 4;
 
@@ -1221,29 +1209,18 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     }
 
     private bool GetPackDependencyChain(
+        MemoryMappedViewAccessor view,
         ref ValueStack<PackChainElement> chain,
-        long objectOffset,
-        out GitPackCacheEntry? cachedOut,
-        out long cachedOffset)
+        long objectOffset)
     {
         try
         {
             while (true)
             {
-                var cached = this.Bases.Get(objectOffset);
-
-                if (cached != null)
-                {
-                    cachedOut = cached;
-                    cachedOffset = objectOffset;
-                    return true;
-                }
-
                 PackChainElement element = default;
-                element.BaseKey = objectOffset;
                 element.Offset = objectOffset;
 
-                (element.Size, element.Type) = this.UnpackHeader(ref element.Offset);
+                (element.Size, element.Type) = this.UnpackHeader(view, ref element.Offset);
 
                 if (element.Type is not Offset_Delta_Object and not REF_Delta_Object)
                 {
@@ -1251,23 +1228,25 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                     break;
                 }
 
-                long baseOffset = this.GetDeltaBase(ref element.Offset, element.Type, objectOffset);
+                long baseOffset = this.GetDeltaBase(view, ref element.Offset, element.Type, objectOffset);
 
                 if (baseOffset < 0) // Lookup failed without throwing. Report failure.
                 {
                     chain.Clear();
-                    cachedOut = default;
-                    cachedOffset = default;
                     return false;
                 }
 
                 chain.Push(element);
 
+                // A delta based on an object ID can be based on itself, directly or through other deltas, which an offset can't.
+                if (chain.Count > MaxDeltaChainDepth)
+                {
+                    throw GetExceptionForPackError("Delta chain is too deep, or loops back onto itself");
+                }
+
                 objectOffset = baseOffset;
             }
 
-            cachedOut = null;
-            cachedOffset = default;
             return true;
         }
         catch
