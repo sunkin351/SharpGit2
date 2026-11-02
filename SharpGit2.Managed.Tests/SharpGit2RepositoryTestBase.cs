@@ -461,7 +461,7 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
             return result;
         }
 
-        public bool TryReadStream(in GitObjectID id, out GitObjectType type, [NotNullWhen(true)] out Stream? stream)
+        public bool TryReadStream(in GitObjectID id, out GitObjectType type, out long size, [NotNullWhen(true)] out Stream? stream)
         {
             throw new NotSupportedException();
         }

@@ -104,6 +104,11 @@ internal static class Constants
     public const int PackFileOFSDelta = 6;
     public const int PackFileREFDelta = 7;
 
+    /// <summary>
+    /// The largest delta base which is buffered in memory, when it has to be read with random access.
+    /// </summary>
+    public const int DeltaBaseMemoryLimit = 16 * 1024 * 1024;
+
     public const int PackCacheMemoryLimit = 16 * 1024 * 1024;
     public const int PackCacheSizeLimit = 1024 * 1024;
     public const string MultiPackIndexFileName = "multi-pack-index";

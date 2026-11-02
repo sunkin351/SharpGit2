@@ -49,6 +49,11 @@ internal sealed class SizeEnforcedReadStream : Stream
 
     public override int Read(byte[] buffer, int offset, int count)
     {
+        if (count == 0)
+        {
+            return 0;
+        }
+
         int read = this.baseStream.Read(buffer, offset, count);
 
         this.UpdateSizeRead(read);
@@ -58,6 +63,12 @@ internal sealed class SizeEnforcedReadStream : Stream
 
     public override int Read(Span<byte> buffer)
     {
+        // An empty read returns zero without being the end of the stream.
+        if (buffer.IsEmpty)
+        {
+            return 0;
+        }
+
         int read = this.baseStream.Read(buffer);
 
         this.UpdateSizeRead(read);

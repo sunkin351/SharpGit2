@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
@@ -235,7 +236,7 @@ public sealed class OdbWriteStreamTests : IDisposable
         public GitOdbPrefixResult TryReadHeaderPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId, out long size, out GitObjectType type)
             => inner.TryReadHeaderPrefix(in prefixId, prefixLength, out foundId, out size, out type);
 
-        public bool TryReadStream(in GitObjectID id, out GitObjectType type, [NotNullWhen(true)] out Stream? stream) => inner.TryReadStream(in id, out type, out stream);
+        public bool TryReadStream(in GitObjectID id, out GitObjectType type, out long size, [NotNullWhen(true)] out Stream? stream) => inner.TryReadStream(in id, out type, out size, out stream);
 
         public GitOdbStream WriteStream(long sizeHint, GitObjectType type) => throw new NotSupportedException();
 
@@ -253,7 +254,7 @@ public sealed class OdbWriteStreamTests : IDisposable
 
         public IEnumerator<GitObjectID> GetEnumerator() => inner.GetEnumerator();
 
-        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this.GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
 
         public void Dispose() => inner.Dispose();
     }

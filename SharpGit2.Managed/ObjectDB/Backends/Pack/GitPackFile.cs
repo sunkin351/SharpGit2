@@ -8,6 +8,8 @@ using System.IO.Compression;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 
+using Microsoft.Win32.SafeHandles;
+
 using SharpGit2.Managed.Internal;
 
 using ValueCollections;
@@ -367,69 +369,22 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     private bool UnpackCore(long objectOffset, IBufferWriter<byte> writer, bool throwIfBaseMissing, out GitObjectType type)
     {
-        type = default;
-
         var view = this.Open();
 
         ValueStack<PackChainElement> chain = new(64);
         ZLibStream? baseStream = null;
-        GitDelta.Merger? mergerInUse = null;
+        GitDelta.Merger? merger = null;
 
         try
         {
-            long currentPosition = objectOffset;
-
-            if (!this.GetPackDependencyChain(view, ref chain, currentPosition))
+            if (!this.TryPrepareUnpack(view, ref chain, objectOffset, throwIfBaseMissing, pinMapping: false, out type, out long size, out baseStream, out merger))
             {
-                if (!throwIfBaseMissing)
-                {
-                    return false;
-                }
-
-                throw new GitObjectDatabaseException("Unable to unpack object!");
+                return false;
             }
 
-            var element = chain.Pop();
-            var baseType = element.Type;
-            long size = element.Size;
-
-            switch (baseType)
+            if (merger != null)
             {
-                case GitObjectType.Commit:
-                case GitObjectType.Tree:
-                case GitObjectType.Blob:
-                case GitObjectType.Tag:
-                    baseStream = OpenCompressedStream(view, element.Offset);
-                    break;
-                case Offset_Delta_Object or REF_Delta_Object:
-                    throw new GitObjectDatabaseException("Pack Dependency Chain ends in a delta!");
-                default:
-                    throw new GitObjectDatabaseException("Invalid Pack File type in header!");
-            }
-
-            if (chain.Count > 0)
-            {
-                // A merger is expensive to make for the small deltas which are common, so one is kept for the next call.
-                // Others may be unpacking at the same time, in which case they just make their own.
-                var deltaMerger = Interlocked.Exchange(ref this.spareMerger, null) ?? new GitDelta.Merger();
-                mergerInUse = deltaMerger;
-
-                if (chain.TryPop(out element))
-                {
-                    this.AddCompressedDelta(view, deltaMerger, element.Offset, element.Size);
-
-                    if (deltaMerger.ExpectedInputSize != size)
-                    {
-                        throw new InvalidDataException("Delta input size does not match expected base size!");
-                    }
-
-                    while (chain.TryPop(out element))
-                    {
-                        this.AddCompressedDelta(view, deltaMerger, element.Offset, element.Size);
-                    }
-                }
-
-                deltaMerger.Apply(baseStream, writer);
+                merger.Apply(baseStream, writer);
             }
             else
             {
@@ -454,7 +409,6 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
                 }
             }
 
-            type = baseType;
             return true;
         }
         finally
@@ -462,12 +416,149 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
             baseStream?.Dispose();
             chain.Dispose();
 
-            if (mergerInUse != null)
+            if (merger != null)
             {
-                mergerInUse.Reset();
-                Interlocked.CompareExchange(ref this.spareMerger, mergerInUse, null);
+                this.ReturnMerger(merger);
             }
         }
+    }
+
+    /// <summary>
+    /// Opens a stream over the contents of an object, without reading all of it into memory when that can be avoided.
+    /// </summary>
+    /// <remarks>
+    /// The stream keeps the pack's mapping alive until it is disposed, even if the pack is freed meanwhile.
+    /// Objects which are deltas of a large base are streamed only if the deltas read the base in order, as the base
+    /// can't be read from a compressed stream any other way. Otherwise the base is copied to memory or a temporary file first.
+    /// </remarks>
+    public bool TryOpenObjectStream(
+        long objectOffset,
+        out GitObjectType type,
+        out long size,
+        [NotNullWhen(true)] out Stream? stream)
+    {
+        var view = this.Open();
+
+        ValueStack<PackChainElement> chain = new(64);
+        ZLibStream? baseStream = null;
+        GitDelta.Merger? merger = null;
+
+        try
+        {
+            if (!this.TryPrepareUnpack(view, ref chain, objectOffset, true, pinMapping: true, out type, out size, out baseStream, out merger))
+            {
+                stream = null;
+                return false;
+            }
+
+            if (merger == null)
+            {
+                stream = new SizeEnforcedReadStream(baseStream, size);
+                baseStream = null;
+                return true;
+            }
+
+            size = merger.ExpectedOutputSize;
+
+            var owned = merger;
+            stream = merger.OpenReadStream(baseStream, leaveOpen: false, onDisposed: () => this.ReturnMerger(owned));
+
+            // The stream owns both now.
+            baseStream = null;
+            merger = null;
+            return true;
+        }
+        finally
+        {
+            baseStream?.Dispose();
+            chain.Dispose();
+
+            if (merger != null)
+            {
+                this.ReturnMerger(merger);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Resolves the chain of an object, opens its base object and, if it is a delta, merges the chain into a merger.
+    /// </summary>
+    /// <param name="size">The size of the base object. For a delta this is the size the merged deltas expect as input.</param>
+    /// <param name="baseStream">The base object's contents. Owned by the caller, even if this method throws.</param>
+    /// <param name="merger">The merged deltas, or null if the object isn't a delta. Owned by the caller, even if this method throws.</param>
+    private bool TryPrepareUnpack(
+        MemoryMappedViewAccessor view,
+        ref ValueStack<PackChainElement> chain,
+        long objectOffset,
+        bool throwIfBaseMissing,
+        bool pinMapping,
+        out GitObjectType type,
+        out long size,
+        out ZLibStream? baseStream,
+        out GitDelta.Merger? merger)
+    {
+        type = default;
+        size = 0;
+        baseStream = null;
+        merger = null;
+
+        if (!this.GetPackDependencyChain(view, ref chain, objectOffset))
+        {
+            if (!throwIfBaseMissing)
+            {
+                return false;
+            }
+
+            throw new GitObjectDatabaseException("Unable to unpack object!");
+        }
+
+        var element = chain.Pop();
+        type = element.Type;
+        size = element.Size;
+
+        switch (type)
+        {
+            case GitObjectType.Commit:
+            case GitObjectType.Tree:
+            case GitObjectType.Blob:
+            case GitObjectType.Tag:
+                baseStream = OpenCompressedStream(view, element.Offset, pinMapping);
+                break;
+            case Offset_Delta_Object or REF_Delta_Object:
+                throw new GitObjectDatabaseException("Pack Dependency Chain ends in a delta!");
+            default:
+                throw new GitObjectDatabaseException("Invalid Pack File type in header!");
+        }
+
+        if (chain.Count > 0)
+        {
+            // A merger is expensive to make for the small deltas which are common, so one is kept for the next call.
+            // Others may be unpacking at the same time, in which case they just make their own.
+            merger = Interlocked.Exchange(ref this.spareMerger, null) ?? new GitDelta.Merger();
+
+            if (chain.TryPop(out element))
+            {
+                this.AddCompressedDelta(view, merger, element.Offset, element.Size);
+
+                if (merger.ExpectedInputSize != size)
+                {
+                    throw new InvalidDataException("Delta input size does not match expected base size!");
+                }
+
+                while (chain.TryPop(out element))
+                {
+                    this.AddCompressedDelta(view, merger, element.Offset, element.Size);
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private void ReturnMerger(GitDelta.Merger merger)
+    {
+        merger.Reset();
+        Interlocked.CompareExchange(ref this.spareMerger, merger, null);
     }
 
     private void AddCompressedDelta(MemoryMappedViewAccessor view, GitDelta.Merger merger, long currentPosition, long elementSize)
@@ -488,7 +579,11 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         return OpenCompressedStream(this.Open(), position);
     }
 
-    private static ZLibStream OpenCompressedStream(MemoryMappedViewAccessor view, long position)
+    /// <param name="pinMapping">
+    /// Keeps the mapping alive until the stream is disposed, even if the pack is freed meanwhile.
+    /// Otherwise the mapping is only held for the duration of each read, which is enough for a read that finishes before the pack is freed.
+    /// </param>
+    private static ZLibStream OpenCompressedStream(MemoryMappedViewAccessor view, long position, bool pinMapping = false)
     {
         // The position comes from the pack data, so it can't be trusted to be inside of the mapping.
         if ((ulong)position >= (ulong)view.Capacity)
@@ -496,13 +591,49 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
             throw GetExceptionForPackError("Object offset is out of bounds");
         }
 
-        var mappedStream = new UnmanagedMemoryStream(
-            view.SafeMemoryMappedViewHandle,
-            position,
-            view.Capacity - position,
-            FileAccess.Read);
+        Stream mappedStream = pinMapping
+            ? new PinnedMappingStream(view, position)
+            : new UnmanagedMemoryStream(view.SafeMemoryMappedViewHandle, position, view.Capacity - position, FileAccess.Read);
 
         return new ZLibStream(mappedStream, CompressionMode.Decompress);
+    }
+
+    /// <summary>
+    /// Reads a part of a mapped view, holding a reference to the view for as long as it is open.
+    /// </summary>
+    private sealed unsafe class PinnedMappingStream : UnmanagedMemoryStream
+    {
+        private SafeMemoryMappedViewHandle? handle;
+
+        public PinnedMappingStream(MemoryMappedViewAccessor view, long position)
+        {
+            var viewHandle = view.SafeMemoryMappedViewHandle;
+            byte* pointer = null;
+            viewHandle.AcquirePointer(ref pointer);
+
+            try
+            {
+                long length = view.Capacity - position;
+                this.Initialize(pointer + view.PointerOffset + position, length, length, FileAccess.Read);
+            }
+            catch
+            {
+                viewHandle.ReleasePointer();
+                throw;
+            }
+
+            this.handle = viewHandle;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+
+            if (disposing)
+            {
+                Interlocked.Exchange(ref this.handle, null)?.ReleasePointer();
+            }
+        }
     }
 
     public (long size, GitObjectType type) UnpackHeader(ref long currentPosition)

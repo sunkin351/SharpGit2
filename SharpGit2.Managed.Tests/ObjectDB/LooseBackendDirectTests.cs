@@ -89,7 +89,7 @@ public sealed class LooseBackendDirectTests : IDisposable
     {
         var id = this.WriteBlob();
 
-        Assert.True(this.backend.TryReadStream(in id, out var type, out var stream));
+        Assert.True(this.backend.TryReadStream(in id, out var type, out _, out var stream));
 
         using (stream)
         using (var result = new MemoryStream())

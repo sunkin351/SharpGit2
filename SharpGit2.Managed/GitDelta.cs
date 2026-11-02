@@ -796,68 +796,12 @@ internal static class GitDelta
             ArgumentNullException.ThrowIfNull(inputStream);
             ArgumentNullException.ThrowIfNull(output);
 
-            if (!inputStream.CanRead)
+            using var reader = this.OpenReadStream(inputStream, leaveOpen: true);
+
+            int read;
+            while ((read = reader.Read(output.GetSpan(DeltaApplyBufferSize))) > 0)
             {
-                throw new ArgumentException("Input stream cannot be read from!");
-            }
-
-            if (inputStream.CanSeek)
-            {
-                if (inputStream.Length != this.ExpectedInputSize)
-                {
-                    ThrowDeltaInputSizeMismatch();
-                }
-
-                this.ApplyToSeekableStream(inputStream, output);
-            }
-            else
-            {
-                bool isStreamable = true;
-
-                (long offset, int length) last = (0L, 0);
-
-                foreach (var instruction in this.currentInstructions)
-                {
-                    if (instruction.Type == InstructionType.BaseOffsetLength)
-                    {
-                        uint offset = unchecked((uint)instruction.Offset);
-
-                        if (offset < last.offset + last.length)
-                        {
-                            isStreamable = false;
-                            break;
-                        }
-
-                        last = (offset, instruction.Length);
-                    }
-                }
-
-                if (isStreamable)
-                {
-                    this.ApplyToUnseekableStream(inputStream, output);
-                }
-                else
-                {
-                    using var tmpInputStream = GitRepository.StreamManager.GetStream("GitDelta_InputTemporary", this.ExpectedInputSize);
-
-                    int read;
-                    while ((read = inputStream.Read(tmpInputStream.GetSpan(1024))) > 0)
-                    {
-                        tmpInputStream.Advance(read);
-
-                        if (tmpInputStream.Length > this.ExpectedInputSize)
-                        {
-                            ThrowDeltaInputSizeMismatch();
-                        }
-                    }
-
-                    if (tmpInputStream.Length != this.ExpectedInputSize)
-                    {
-                        ThrowDeltaInputSizeMismatch();
-                    }
-
-                    this.ApplyToSeekableStream(tmpInputStream, output);
-                }
+                output.Advance(read);
             }
         }
 
@@ -868,318 +812,153 @@ internal static class GitDelta
             ArgumentNullException.ThrowIfNull(inputStream);
             ArgumentNullException.ThrowIfNull(outputStream);
 
-            if (!inputStream.CanRead)
-            {
-                throw new ArgumentException("Input stream cannot be read from!");
-            }
-
             if (!outputStream.CanWrite)
             {
                 throw new ArgumentException("Output stream cannot be written to!");
             }
 
-            if (inputStream.CanSeek)
-            {
-                if (inputStream.Length != this.ExpectedInputSize)
-                {
-                    ThrowDeltaInputSizeMismatch();
-                }
+            using var reader = this.OpenReadStream(inputStream, leaveOpen: true);
 
-                this.ApplyToSeekableStream(inputStream, outputStream);
-            }
-            else
-            {
-                bool isStreamable = true;
-
-                (long offset, int length) last = (0L, 0);
-
-                foreach (var instruction in this.currentInstructions)
-                {
-                    if (instruction.Type == InstructionType.BaseOffsetLength)
-                    {
-                        uint offset = unchecked((uint)instruction.Offset);
-
-                        if (offset < last.offset + last.length)
-                        {
-                            isStreamable = false;
-                            break;
-                        }
-
-                        last = (offset, instruction.Length);
-                    }
-                }
-
-                if (isStreamable)
-                {
-                    this.ApplyToUnseekableStream(inputStream, outputStream);
-                }
-                else
-                {
-                    using var tmpInputStream = GitRepository.StreamManager.GetStream("GitDelta_InputTemporary", this.ExpectedInputSize);
-
-                    int read;
-                    while ((read = inputStream.Read(tmpInputStream.GetSpan(1024))) > 0)
-                    {
-                        tmpInputStream.Advance(read);
-
-                        if (tmpInputStream.Length > this.ExpectedInputSize)
-                        {
-                            ThrowDeltaInputSizeMismatch();
-                        }
-                    }
-
-                    if (tmpInputStream.Length != this.ExpectedInputSize)
-                    {
-                        ThrowDeltaInputSizeMismatch();
-                    }
-
-                    this.ApplyToSeekableStream(tmpInputStream, outputStream);
-                }
-            }
+            reader.CopyTo(outputStream);
         }
 
         private const int DeltaApplyBufferSize = 8 * 1024;
 
-        private void ApplyToUnseekableStream(Stream inputStream, IBufferWriter<byte> output)
+        /// <summary>
+        /// The largest base which is buffered in memory when the deltas need random access to it. Larger bases go to a temporary file.
+        /// </summary>
+        public long BaseMemoryLimit { get; set; } = Constants.DeltaBaseMemoryLimit;
+
+        /// <summary>
+        /// Whether the merged deltas only copy from the base moving forward, so that the base can be read in a single pass.
+        /// </summary>
+        private bool ReadsBaseSequentially()
         {
-            Debug.Assert(inputStream.CanRead);
-            long inputOffset = 0, outputWritten = 0;
-            int read;
+            long nextAllowed = 0;
 
-            Span<byte> stackBuffer = stackalloc byte[512];
-
-            foreach (ref readonly var instruction in CollectionsMarshal.AsSpan(this.currentInstructions))
+            foreach (var instruction in CollectionsMarshal.AsSpan(this.currentInstructions))
             {
-                switch (instruction.Type)
+                if (instruction.Type == InstructionType.BaseOffsetLength)
                 {
-                    case InstructionType.BaseOffsetLength:
+                    long offset = unchecked((uint)instruction.Offset);
+
+                    if (offset < nextAllowed)
                     {
-                        long offset = unchecked((uint)instruction.Offset);
-                        int length = instruction.Length;
-
-                        if (offset > inputOffset)
-                        {
-                            long dataToSkip = offset - inputOffset;
-                            while (dataToSkip > 0 && (read = inputStream.Read(stackBuffer.Length > dataToSkip ? stackBuffer[..(int)dataToSkip] : stackBuffer)) > 0)
-                            {
-                                Debug.Assert(read <= dataToSkip);
-
-                                dataToSkip -= read;
-                                inputOffset += read;
-                            }
-
-                            if (dataToSkip > 0)
-                            {
-                                ThrowDeltaInputSizeMismatch();
-                            }
-                        }
-
-                        Debug.Assert(inputOffset == offset);
-
-                        while (length > 0)
-                        {
-                            var buffer = output.GetSpan(256);
-                            read = inputStream.Read(buffer[..int.Min(buffer.Length, length)]);
-
-                            if (read <= 0)
-                            {
-                                ThrowDeltaInputSizeMismatch();
-                            }
-
-                            Debug.Assert(read <= length);
-
-                            output.Advance(read);
-
-                            length -= read;
-                            inputOffset += read;
-                            outputWritten += read;
-                        }
-
-                        break;
+                        return false;
                     }
-                    case InstructionType.Insert:
-                    {
-                        output.Write(this.insertData.AsSpan(instruction.Offset, instruction.Length));
-                        outputWritten += instruction.Length;
-                        break;
-                    }
-                    default:
-                        throw new UnreachableException();
+
+                    nextAllowed = offset + instruction.Length;
                 }
             }
 
-            Debug.Assert(outputWritten == this.ExpectedOutputSize);
+            return true;
+        }
 
-            long skip = this.ExpectedInputSize - inputOffset;
-            while ((read = inputStream.Read(stackBuffer)) > 0)
+        /// <summary>
+        /// Opens a stream which produces the result of applying the merged deltas to the base.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A base which can't seek is read in a single pass when the deltas allow it. Otherwise it is first copied into memory
+        /// (up to <see cref="BaseMemoryLimit"/>) or into a temporary file, which is removed when the stream is disposed.
+        /// </para>
+        /// <para>
+        /// The merger must not be used, reset or disposed until the returned stream is disposed.
+        /// If this method throws, nothing was taken over and <paramref name="onDisposed"/> isn't called.
+        /// </para>
+        /// </remarks>
+        /// <param name="baseInput">The base object's contents.</param>
+        /// <param name="leaveOpen">Whether <paramref name="baseInput"/> stays open after the returned stream is disposed.</param>
+        /// <param name="onDisposed">Called once the returned stream is disposed, after the base has been released.</param>
+        public Stream OpenReadStream(Stream baseInput, bool leaveOpen = false, Action? onDisposed = null)
+        {
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+            ArgumentNullException.ThrowIfNull(baseInput);
+
+            if (!baseInput.CanRead)
             {
-                skip -= read;
+                throw new ArgumentException("Input stream cannot be read from!");
+            }
 
-                if (skip < 0)
+            Stream input = baseInput;
+            bool ownsInput = !leaveOpen;
+            bool seekable = baseInput.CanSeek;
+
+            if (seekable)
+            {
+                if (baseInput.Length != this.ExpectedInputSize)
                 {
                     ThrowDeltaInputSizeMismatch();
                 }
             }
-
-            if (skip != 0)
+            else if (!this.ReadsBaseSequentially())
             {
-                ThrowDeltaInputSizeMismatch();
-            }
-        }
+                input = this.CopyBaseForRandomAccess(baseInput);
+                seekable = true;
 
-        private void ApplyToUnseekableStream(Stream inputStream, Stream outputStream)
-        {
-            Debug.Assert(inputStream.CanRead);
-            Debug.Assert(outputStream.CanWrite);
-
-            byte[] bufferArray = ArrayPool<byte>.Shared.Rent(DeltaApplyBufferSize);
-            try
-            {
-                long inputOffset = 0, outputWritten = 0;
-                long dataToSkip;
-                int read;
-
-                foreach (ref readonly var instruction in CollectionsMarshal.AsSpan(this.currentInstructions))
+                if (!leaveOpen)
                 {
-                    switch (instruction.Type)
-                    {
-                        case InstructionType.BaseOffsetLength:
-                        {
-                            long offset = unchecked((uint)instruction.Offset);
-                            int length = instruction.Length;
-
-                            if (offset > inputOffset)
-                            {
-                                dataToSkip = offset - inputOffset;
-                                while (dataToSkip > 0 && (read = inputStream.Read(bufferArray, 0, (int)Math.Min(bufferArray.Length, dataToSkip))) > 0)
-                                {
-                                    Debug.Assert(read <= dataToSkip);
-
-                                    dataToSkip -= read;
-                                    inputOffset += read;
-                                }
-
-                                if (dataToSkip > 0)
-                                {
-                                    ThrowDeltaInputSizeMismatch();
-                                }
-                            }
-
-                            Debug.Assert(inputOffset == offset);
-
-                            while (length > 0 && (read = inputStream.Read(bufferArray, 0, Math.Min(bufferArray.Length, length))) > 0)
-                            {
-                                Debug.Assert(read <= length);
-
-                                outputStream.Write(bufferArray, 0, read);
-
-                                length -= read;
-                                inputOffset += read;
-                                outputWritten += read;
-                            }
-
-                            if (length > 0)
-                            {
-                                ThrowDeltaInputSizeMismatch();
-                            }
-
-                            break;
-                        }
-                        case InstructionType.Insert:
-                        {
-                            outputStream.Write(this.insertData.AsSpan(instruction.Offset, instruction.Length));
-                            outputWritten += instruction.Length;
-                            break;
-                        }
-                        default:
-                            throw new UnreachableException();
-                    }
+                    baseInput.Dispose();
                 }
 
-                if (inputOffset < this.ExpectedInputSize)
-                {
-                    dataToSkip = inputOffset - this.ExpectedInputSize;
-                    while ((read = inputStream.Read(bufferArray, 0, bufferArray.Length)) > 0)
+                ownsInput = true;
+            }
+
+            return new DeltaReadStream(this, input, ownsInput, seekable, onDisposed);
+        }
+
+        private Stream CopyBaseForRandomAccess(Stream source)
+        {
+            long size = this.ExpectedInputSize;
+
+            Stream destination;
+            if (size <= this.BaseMemoryLimit)
+            {
+                destination = GitRepository.StreamManager.GetStream("GitDelta_InputTemporary", size);
+            }
+            else
+            {
+                destination = new FileStream(
+                    Path.Combine(Path.GetTempPath(), $"sharpgit2-delta-{Guid.NewGuid():N}.tmp"),
+                    new FileStreamOptions
                     {
-                        dataToSkip -= read;
-                        inputOffset += read;
+                        Mode = FileMode.CreateNew,
+                        Access = FileAccess.ReadWrite,
+                        Share = FileShare.None,
+                        Options = FileOptions.DeleteOnClose | FileOptions.RandomAccess,
+                        UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                    });
+            }
 
-                        if (inputOffset > this.ExpectedInputSize)
-                        {
-                            Debug.Assert(dataToSkip < 0);
-                            ThrowDeltaInputSizeMismatch();
-                        }
-                    }
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(81920);
+            try
+            {
+                long total = 0;
+                int read;
+                while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    total += read;
 
-                    if (dataToSkip > 0)
+                    if (total > size)
                     {
                         ThrowDeltaInputSizeMismatch();
                     }
+
+                    destination.Write(buffer, 0, read);
                 }
 
-                if (inputOffset > this.ExpectedInputSize)
+                if (total != size)
                 {
                     ThrowDeltaInputSizeMismatch();
                 }
 
-                Debug.Assert(inputOffset <= this.ExpectedInputSize);
-                Debug.Assert(outputWritten == this.ExpectedOutputSize);
+                destination.Position = 0;
+                return destination;
             }
-            finally
+            catch
             {
-                ArrayPool<byte>.Shared.Return(bufferArray);
-            }
-        }
-
-        private void ApplyToSeekableStream(Stream inputStream, Stream outputStream)
-        {
-            Debug.Assert(inputStream is { CanRead: true, CanSeek: true });
-            Debug.Assert(outputStream.CanWrite);
-            Debug.Assert(inputStream.Length == this.ExpectedInputSize);
-
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(DeltaApplyBufferSize);
-
-            try
-            {
-                long outputWritten = 0;
-
-                foreach (ref readonly var instruction in CollectionsMarshal.AsSpan(this.currentInstructions))
-                {
-                    switch (instruction.Type)
-                    {
-                        case InstructionType.BaseOffsetLength:
-                        {
-                            long offset = unchecked((uint)instruction.Offset);
-                            int length = instruction.Length;
-
-                            inputStream.Position = offset;
-
-                            int read;
-                            while (length > 0 && (read = inputStream.Read(buffer, 0, Math.Min(buffer.Length, length))) > 0)
-                            {
-                                outputStream.Write(buffer, 0, read);
-
-                                length -= read;
-                                outputWritten += read;
-                            }
-
-                            if (length > 0)
-                            {
-                                throw new EndOfStreamException();
-                            }
-
-                            break;
-                        }
-                        case InstructionType.Insert:
-                            outputStream.Write(this.insertData.AsSpan(instruction.Offset, instruction.Length));
-                            outputWritten += instruction.Length;
-                            break;
-                        default:
-                            throw new UnreachableException();
-                    }
-                }
-
-                Debug.Assert(outputWritten == this.ExpectedOutputSize);
+                destination.Dispose();
+                throw;
             }
             finally
             {
@@ -1187,55 +966,215 @@ internal static class GitDelta
             }
         }
 
-        private void ApplyToSeekableStream(Stream inputStream, IBufferWriter<byte> output)
+        private sealed class DeltaReadStream : Stream
         {
-            Debug.Assert(inputStream is { CanRead: true, CanSeek: true });
-            Debug.Assert(inputStream.Length == this.ExpectedInputSize);
-            long outputWritten = 0;
+            private readonly Instruction[] instructions;
+            private readonly byte[]? insertData;
+            private readonly long expectedOutputSize;
+            private readonly bool ownsInput;
+            private readonly bool seekable;
+            private Action? onDisposed;
+            private Stream? input;
+            private byte[]? skipBuffer;
 
-            foreach (ref readonly var instruction in CollectionsMarshal.AsSpan(this.currentInstructions))
+            private int nextInstruction;
+            private InstructionType currentType;
+            private int remaining;
+            private int insertPosition;
+            private long inputPosition;
+            private long written;
+            private bool finished;
+
+            public DeltaReadStream(Merger merger, Stream input, bool ownsInput, bool seekable, Action? onDisposed)
             {
+                // Taken as a copy, so the stream doesn't depend on the merger's list being left alone.
+                this.instructions = merger.currentInstructions.ToArray();
+                this.insertData = merger.insertData;
+                this.expectedOutputSize = merger.ExpectedOutputSize;
+                this.input = input;
+                this.ownsInput = ownsInput;
+                this.seekable = seekable;
+                this.onDisposed = onDisposed;
+            }
+
+            private bool StartNextInstruction()
+            {
+                if (this.nextInstruction >= this.instructions.Length)
+                {
+                    return false;
+                }
+
+                var instruction = this.instructions[this.nextInstruction++];
+                this.currentType = instruction.Type;
+                this.remaining = instruction.Length;
+
                 switch (instruction.Type)
                 {
                     case InstructionType.BaseOffsetLength:
                     {
                         long offset = unchecked((uint)instruction.Offset);
-                        int length = instruction.Length;
 
-                        inputStream.Position = offset;
-
-                        int read;
-                        while (length > 0)
+                        if (this.seekable)
                         {
-                            var buffer = output.GetSpan(256);
-                            read = inputStream.Read(buffer[..int.Min(buffer.Length, length)]);
-
-                            if (read <= 0)
-                                break;
-
-                            output.Advance(read);
-
-                            length -= read;
-                            outputWritten += read;
+                            this.input!.Position = offset;
+                        }
+                        else
+                        {
+                            this.SkipTo(offset);
                         }
 
-                        if (length > 0)
-                        {
-                            throw new EndOfStreamException();
-                        }
-
+                        this.inputPosition = offset;
                         break;
                     }
                     case InstructionType.Insert:
-                        output.Write(this.insertData.AsSpan(instruction.Offset, instruction.Length));
-                        outputWritten += instruction.Length;
+                        this.insertPosition = instruction.Offset;
                         break;
                     default:
                         throw new UnreachableException();
                 }
+
+                return true;
             }
 
-            Debug.Assert(outputWritten == this.ExpectedOutputSize);
+            private void SkipTo(long offset)
+            {
+                if (offset < this.inputPosition)
+                {
+                    ThrowDeltaInputSizeMismatch();
+                }
+
+                long toSkip = offset - this.inputPosition;
+
+                if (toSkip == 0)
+                {
+                    return;
+                }
+
+                byte[] buffer = this.skipBuffer ??= ArrayPool<byte>.Shared.Rent(DeltaApplyBufferSize);
+
+                while (toSkip > 0)
+                {
+                    int read = this.input!.Read(buffer, 0, (int)Math.Min(buffer.Length, toSkip));
+
+                    if (read <= 0)
+                    {
+                        ThrowDeltaInputSizeMismatch();
+                    }
+
+                    toSkip -= read;
+                    this.inputPosition += read;
+                }
+            }
+
+            public override int Read(Span<byte> buffer)
+            {
+                ObjectDisposedException.ThrowIf(this.input is null, this);
+
+                int total = 0;
+
+                while (!buffer.IsEmpty)
+                {
+                    if (this.remaining == 0)
+                    {
+                        if (!this.StartNextInstruction())
+                        {
+                            this.finished = true;
+                            break;
+                        }
+
+                        continue;
+                    }
+
+                    int count = Math.Min(buffer.Length, this.remaining);
+
+                    if (this.currentType == InstructionType.BaseOffsetLength)
+                    {
+                        count = this.input!.Read(buffer[..count]);
+
+                        if (count <= 0)
+                        {
+                            if (this.seekable)
+                            {
+                                throw new EndOfStreamException();
+                            }
+
+                            ThrowDeltaInputSizeMismatch();
+                        }
+
+                        this.inputPosition += count;
+                    }
+                    else
+                    {
+                        this.insertData.AsSpan(this.insertPosition, count).CopyTo(buffer);
+                        this.insertPosition += count;
+                    }
+
+                    this.remaining -= count;
+                    this.written += count;
+                    buffer = buffer[count..];
+                    total += count;
+                }
+
+                if (this.finished && total == 0 && this.written != this.expectedOutputSize)
+                {
+                    throw new InvalidDataException("The result of the delta did not match its declared size!");
+                }
+
+                return total;
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                ValidateBufferArguments(buffer, offset, count);
+                return this.Read(buffer.AsSpan(offset, count));
+            }
+
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override void Flush() { }
+
+            public override bool CanRead => this.input is not null;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && this.input is not null)
+                {
+                    var stream = this.input;
+                    var callback = this.onDisposed;
+                    this.input = null;
+                    this.onDisposed = null;
+
+                    try
+                    {
+                        if (this.ownsInput)
+                        {
+                            stream.Dispose();
+                        }
+                    }
+                    finally
+                    {
+                        if (this.skipBuffer != null)
+                        {
+                            ArrayPool<byte>.Shared.Return(this.skipBuffer);
+                            this.skipBuffer = null;
+                        }
+
+                        callback?.Invoke();
+                    }
+                }
+
+                base.Dispose(disposing);
+            }
         }
 
         private struct InsertDataBuilder : IDisposable

@@ -924,6 +924,11 @@ public sealed class GitObjectDatabase : IDisposable
 
     public Stream OpenReadStream(in GitObjectID id, out GitObjectType objectType)
     {
+        return this.OpenReadStream(in id, out objectType, out _);
+    }
+
+    public Stream OpenReadStream(in GitObjectID id, out GitObjectType objectType, out long size)
+    {
         ThrowIfWrongIdType(in id, this.Options_OID_Type);
 
         lock (this.Lock)
@@ -932,7 +937,7 @@ public sealed class GitObjectDatabase : IDisposable
             {
                 if ((backend.SupportedOperations & GitOdbBackendSupportedOperations.ReadStream) != 0)
                 {
-                    if (backend.Backend.TryReadStream(in id, out objectType, out var stream))
+                    if (backend.Backend.TryReadStream(in id, out objectType, out size, out var stream))
                     {
                         return stream;
                     }

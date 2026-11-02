@@ -113,7 +113,13 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
         out long size,
         out GitObjectType type);
 
-    bool TryReadStream(in GitObjectID id, out GitObjectType type, [NotNullWhen(true)] out Stream? stream);
+    /// <summary>
+    /// Opens a stream over the contents of an object, without having to hold all of it in memory.
+    /// Only usable on backends which advertise <see cref="GitOdbBackendSupportedOperations.ReadStream"/>.
+    /// </summary>
+    /// <param name="size">The size of the object's contents, which the stream will produce exactly.</param>
+    /// <param name="stream">The stream to read from. The caller must dispose it.</param>
+    bool TryReadStream(in GitObjectID id, out GitObjectType type, out long size, [NotNullWhen(true)] out Stream? stream);
 
     /// <summary>
     /// Writes an object into the backend. The caller has already calculated its id, which is passed in.

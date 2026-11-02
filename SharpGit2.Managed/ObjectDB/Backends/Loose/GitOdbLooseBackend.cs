@@ -227,7 +227,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         }
     }
 
-    public bool TryReadStream(in GitObjectID id, out GitObjectType type, [NotNullWhen(true)] out Stream? stream)
+    public bool TryReadStream(in GitObjectID id, out GitObjectType type, out long size, [NotNullWhen(true)] out Stream? stream)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
         GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
@@ -237,20 +237,22 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         if (location == null)
         {
             type = default;
+            size = 0;
             stream = null;
             return false;
         }
 
         try
         {
-            var baseStream = ReadLooseStreamFromFile(location, out type, out long expectedSize);
+            var baseStream = ReadLooseStreamFromFile(location, out type, out size);
 
-            stream = new SizeEnforcedReadStream(baseStream, expectedSize);
+            stream = new SizeEnforcedReadStream(baseStream, size);
             return true;
         }
         catch (FileNotFoundException)
         {
             type = default;
+            size = 0;
             stream = null;
             return false;
         }

@@ -46,7 +46,7 @@ public sealed class AlgorithmValidationTests : IDisposable
         AssertRejected("prefixId", () => backend.TryReadPrefix(in wrong, 8, out _, new ArrayPoolBufferWriter<byte>(), out _));
         AssertRejected("id", () => backend.TryReadHeader(in wrong, out _, out _));
         AssertRejected("prefixId", () => backend.TryReadHeaderPrefix(in wrong, 8, out _, out _, out _));
-        AssertRejected("id", () => backend.TryReadStream(in wrong, out _, out _));
+        AssertRejected("id", () => backend.TryReadStream(in wrong, out _, out _, out _));
         AssertRejected("id", () => backend.Exists(in wrong));
         AssertRejected("prefixId", () => backend.ExistsPrefix(in wrong, 8, out _));
         AssertRejected("id", () => backend.Freshen(in wrong));

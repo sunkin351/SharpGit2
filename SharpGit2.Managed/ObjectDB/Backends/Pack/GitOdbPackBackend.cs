@@ -89,7 +89,8 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
                   | GitOdbBackendSupportedOperations.Exists
                   | GitOdbBackendSupportedOperations.ExistsPrefix
                   | GitOdbBackendSupportedOperations.ReadPrefix
-                  | GitOdbBackendSupportedOperations.ReadHeader;
+                  | GitOdbBackendSupportedOperations.ReadHeader
+                  | GitOdbBackendSupportedOperations.ReadStream;
 
             return this.packFolder == null
                 ? baseCapabilities
@@ -257,13 +258,20 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         return result;
     }
 
-    public bool TryReadStream(in GitObjectID id, out GitObjectType type, [NotNullWhen(true)] out Stream? stream)
+    public bool TryReadStream(in GitObjectID id, out GitObjectType type, out long size, [NotNullWhen(true)] out Stream? stream)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
         GitObjectDatabase.ThrowIfWrongIdType(in id, this.options.ObjectIdType);
 
-        // Only the loose backend can stream objects. This is not advertised in SupportedOperations, so the database never asks.
-        throw new NotSupportedException();
+        if (!this.TryFindPackEntry(in id, out var entry))
+        {
+            type = default;
+            size = 0;
+            stream = null;
+            return false;
+        }
+
+        return entry.PackFile.TryOpenObjectStream(entry.Offset, out type, out size, out stream);
     }
 
     public void Write(in GitObjectID id, ReadOnlySpan<byte> objectData, GitObjectType type)
