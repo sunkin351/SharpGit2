@@ -3,8 +3,6 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SharpGit2", "SharpGit2\SharpGit2.csproj", "{4062C17B-548D-4AB6-85CA-2C7231E65D08}"
-EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution Items", "{D7298E1D-9E17-4286-8748-83A38274488C}"
 	ProjectSection(SolutionItems) = preProject
 		.editorconfig = .editorconfig
@@ -24,14 +22,6 @@ Global
 		SHA256 GitObjectIDs Release|Any CPU = SHA256 GitObjectIDs Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{4062C17B-548D-4AB6-85CA-2C7231E65D08}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{4062C17B-548D-4AB6-85CA-2C7231E65D08}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{4062C17B-548D-4AB6-85CA-2C7231E65D08}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{4062C17B-548D-4AB6-85CA-2C7231E65D08}.Release|Any CPU.Build.0 = Release|Any CPU
-		{4062C17B-548D-4AB6-85CA-2C7231E65D08}.SHA256 GitObjectIDs Debug|Any CPU.ActiveCfg = SHA256 GitObjectIDs Debug|Any CPU
-		{4062C17B-548D-4AB6-85CA-2C7231E65D08}.SHA256 GitObjectIDs Debug|Any CPU.Build.0 = SHA256 GitObjectIDs Debug|Any CPU
-		{4062C17B-548D-4AB6-85CA-2C7231E65D08}.SHA256 GitObjectIDs Release|Any CPU.ActiveCfg = SHA256 GitObjectIDs Release|Any CPU
-		{4062C17B-548D-4AB6-85CA-2C7231E65D08}.SHA256 GitObjectIDs Release|Any CPU.Build.0 = SHA256 GitObjectIDs Release|Any CPU
 		{FF68C579-DE10-4AE3-B059-00F8294516B2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{FF68C579-DE10-4AE3-B059-00F8294516B2}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{FF68C579-DE10-4AE3-B059-00F8294516B2}.Release|Any CPU.ActiveCfg = Release|Any CPU

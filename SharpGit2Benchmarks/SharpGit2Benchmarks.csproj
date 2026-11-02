@@ -25,6 +25,5 @@
     </ItemGroup>
     <ItemGroup>
       <ProjectReference Include="..\SharpGit2.Managed\SharpGit2.Managed.csproj" />
-      <ProjectReference Include="..\SharpGit2\SharpGit2.csproj" />
     </ItemGroup>
 </Project>
