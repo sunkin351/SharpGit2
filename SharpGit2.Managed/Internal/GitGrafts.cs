@@ -4,16 +4,23 @@ using System.Security.Cryptography;
 
 namespace SharpGit2.Managed.Internal;
 
-internal struct GitCommitGraft
-{
-    public GitObjectID Oid;
-    public ImmutableArray<GitObjectID> Parents;
-}
-
+/// <summary>
+/// A set of commit grafts: replacement parent lists for specific commits. Backs both <c>info/grafts</c> and the
+/// <c>shallow</c> file (whose entries have no parents, making the listed commits roots).
+/// </summary>
+/// <remarks>
+/// Lookups are lock-free and may run concurrently with <see cref="Refresh"/> and the other mutators. Every change
+/// publishes a new dictionary that is never modified afterwards, so readers always see a complete, consistent set.
+/// </remarks>
 internal sealed class GitGrafts
 {
-    // Keys are commit object ID's, values are arrays of their parents commits
-    private readonly Dictionary<GitObjectID, ImmutableArray<GitObjectID>> _commits = new();
+    private static readonly Dictionary<GitObjectID, ImmutableArray<GitObjectID>> Empty = [];
+
+    // Keys are commit object ID's, values are arrays of their parents commits.
+    // Never mutated once published; replaced wholesale under `_writeLock`.
+    private volatile Dictionary<GitObjectID, ImmutableArray<GitObjectID>> _commits = Empty;
+
+    private readonly Lock _writeLock = new();
 
     /// <summary>
     /// Type of object ID's
@@ -23,10 +30,10 @@ internal sealed class GitGrafts
     /// <summary>
     /// The file the graft is loaded from, or <see langword="null"/> for an in-memory graft.
     /// </summary>
-    private string? Path;
+    private readonly string? Path;
 
     /// <summary>
-    /// SHA256 checksum
+    /// SHA256 checksum of the file contents last loaded. All zeroes when nothing has been loaded.
     /// </summary>
     private readonly byte[] PathChecksum = new byte[SHA256.HashSizeInBytes];
 
@@ -45,51 +52,92 @@ internal sealed class GitGrafts
         return ret;
     }
 
-    public void Refresh()
+    /// <summary>
+    /// Reloads the grafts from the backing file if its contents changed. A missing file means no grafts.
+    /// </summary>
+    /// <returns><see langword="true"/> if the set of grafts may have changed.</returns>
+    /// <exception cref="InvalidDataException">
+    /// The file is malformed. The set is left empty, and the next refresh tries again.
+    /// </exception>
+    public bool Refresh()
     {
         string? path = this.Path;
 
         if (path is null)
         {
-            return;
+            return false;
         }
 
-        Span<byte> newChecksum = stackalloc byte[SHA256.HashSizeInBytes];
-
-        try
+        lock (this._writeLock)
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read);
+            Span<byte> newChecksum = stackalloc byte[SHA256.HashSizeInBytes];
 
-            int written = SHA256.HashData(stream, newChecksum);
-            Debug.Assert(written == SHA256.HashSizeInBytes);
-
-            // The hash algorithm used here may be cryptographic in nature, but our use of it is not.
-            // Use of `System.Security.Cryptography.CryptographicOperations.FixedTimeEquals()` is unnecessary.
-            if (!newChecksum.SequenceEqual(this.PathChecksum))
+            try
             {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read);
+
+                int written = SHA256.HashData(stream, newChecksum);
+                Debug.Assert(written == SHA256.HashSizeInBytes);
+
+                // The hash algorithm used here may be cryptographic in nature, but our use of it is not.
+                // Use of `System.Security.Cryptography.CryptographicOperations.FixedTimeEquals()` is unnecessary.
+                if (newChecksum.SequenceEqual(this.PathChecksum))
+                {
+                    return false;
+                }
+
                 stream.Position = 0;
 
-                this._commits.Clear();
-                this.Parse(stream);
+                using (var reader = new StreamReader(stream))
+                {
+                    this.ParseAndPublish(reader);
+                }
 
                 newChecksum.CopyTo(this.PathChecksum);
+                return true;
             }
-        }
-        catch (IOException e)
-        {
-            this._commits.Clear();
-
-            if (e is not FileNotFoundException and not DirectoryNotFoundException)
+            catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
             {
-                throw;
+                bool hadGrafts = this._commits.Count != 0;
+
+                this._commits = Empty;
+
+                // Forget the old contents, so the same file reappearing is loaded again.
+                Array.Clear(this.PathChecksum);
+
+                return hadGrafts;
             }
         }
     }
 
-    private void Parse(Stream stream)
+    /// <summary>
+    /// Replaces the current grafts with those parsed from <paramref name="contents"/> (in the grafts file format).
+    /// </summary>
+    /// <exception cref="InvalidDataException">The contents are malformed. The set is left empty.</exception>
+    internal void Parse(string contents)
     {
-        using var reader = new StreamReader(stream);
+        lock (this._writeLock)
+        {
+            this.ParseAndPublish(new StringReader(contents));
+        }
+    }
 
+    private void ParseAndPublish(TextReader reader)
+    {
+        try
+        {
+            this._commits = this.ParseContents(reader);
+        }
+        catch
+        {
+            this._commits = Empty;
+            throw;
+        }
+    }
+
+    private Dictionary<GitObjectID, ImmutableArray<GitObjectID>> ParseContents(TextReader reader)
+    {
+        var commits = new Dictionary<GitObjectID, ImmutableArray<GitObjectID>>();
         var parser = new Parser(reader);
 
         List<GitObjectID> parents = [];
@@ -111,27 +159,63 @@ internal sealed class GitGrafts
                 parents.Add(parent);
             }
 
-            this.Add(graft_oid, parents);
+            commits[graft_oid] = [.. parents]; // add or update
             parents.Clear();
+        }
+
+        return commits;
+    }
+
+    /// <summary>
+    /// Adds a graft, replacing any existing graft for the same commit.
+    /// </summary>
+    internal void Add(in GitObjectID oid, ReadOnlySpan<GitObjectID> parents)
+    {
+        lock (this._writeLock)
+        {
+            var commits = new Dictionary<GitObjectID, ImmutableArray<GitObjectID>>(this._commits)
+            {
+                [oid] = [.. parents]
+            };
+
+            this._commits = commits;
         }
     }
 
-    private void Add(GitObjectID oid, IEnumerable<GitObjectID> parents)
+    internal bool Remove(in GitObjectID oid)
     {
-        this._commits[oid] = [.. parents]; // add or update
+        lock (this._writeLock)
+        {
+            if (!this._commits.ContainsKey(oid))
+            {
+                return false;
+            }
+
+            var commits = new Dictionary<GitObjectID, ImmutableArray<GitObjectID>>(this._commits);
+            commits.Remove(oid);
+
+            this._commits = commits;
+            return true;
+        }
     }
 
-    private bool Remove(GitObjectID oid)
+    internal void Clear()
     {
-        return this._commits.Remove(oid);
+        lock (this._writeLock)
+        {
+            this._commits = Empty;
+        }
     }
 
-    public bool TryGetParents(GitObjectID oid, out ImmutableArray<GitObjectID> parents)
+    public bool TryGetParents(in GitObjectID oid, out ImmutableArray<GitObjectID> parents)
     {
         return this._commits.TryGetValue(oid, out parents);
     }
 
-    public IEnumerable<GitObjectID> ObjectIDs => this._commits.Keys;
+    /// <summary>
+    /// A snapshot of the commits that have grafts.
+    /// </summary>
+    public GitObjectID[] ObjectIDs => [.. this._commits.Keys];
 
     public int Count => this._commits.Count;
 

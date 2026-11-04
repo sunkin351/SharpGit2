@@ -13,8 +13,6 @@ public sealed class GitTag : GitObject
 {
     internal override GitObjectType ObjectType => GitObjectType.Tag;
 
-    internal override int ObjectSize => throw new NotImplementedException();
-
     public GitObjectType TargetType { get; private set; }
 
     private GitObjectID target;
@@ -31,7 +29,7 @@ public sealed class GitTag : GitObject
 
     public GitObject GetTarget()
     {
-        return this.Repository.Objects.Lookup(in this.target, this.TargetType) ?? throw new GitInternalException("Git Tag target not found in repository!");
+        return this.Repository.Objects.Lookup(in this.target, this.TargetType);
     }
 
     protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
@@ -42,20 +40,12 @@ public sealed class GitTag : GitObject
 
     internal override void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType)
     {
-        int hexSize = oidType.HexSize;
-
-        var header = "object "u8;
-        if (!data.StartsWith(header)
-            || (uint)header.Length + (uint)hexSize >= (uint)data.Length
-            || !GitObjectID.TryParse(data.Slice(header.Length, hexSize), out this.target, oidType)
-            || data[header.Length + hexSize] != '\n')
+        if (!TryParseOidHeader(ref data, "object "u8, oidType, out this.target))
         {
             throw new GitInvalidObjectException("Git Tag invalid object field!");
         }
 
-        data = data.Slice(header.Length + hexSize + 1);
-
-        header = "type "u8;
+        var header = "type "u8;
 
         if (!data.StartsWith(header))
         {

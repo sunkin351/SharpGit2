@@ -14,8 +14,6 @@ public sealed class GitBlob : GitObject
 {
     internal override GitObjectType ObjectType => GitObjectType.Blob;
 
-    internal override int ObjectSize => this.data.IsDefaultOrEmpty ? 0 : this.data.Length;
-
     private ImmutableArray<byte> data;
 
     internal GitBlob(in GitObjectID oid, GitRepository repository) : base(in oid, repository)

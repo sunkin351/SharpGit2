@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 using BitFaster.Caching.Lru;
@@ -12,59 +13,124 @@ namespace SharpGit2.Managed;
 
 public partial class GitRepository
 {
-    internal static bool StrictObjectInputValidation = true;
-
     private ConcurrentLru<GitObjectID, GitObject>? objectCache;
+
+    private ConcurrentLru<GitObjectID, GitObject> GetObjectCache()
+    {
+        return LazyInitializer.EnsureInitialized(
+            ref this.objectCache,
+            () => new ConcurrentLru<GitObjectID, GitObject>(512));
+    }
 
     internal GitObject ObjectLookup(in GitObjectID id, GitObjectType type)
     {
-        var cache = LazyInitializer.EnsureInitialized(
-            ref this.objectCache,
-            () => new ConcurrentLru<GitObjectID, GitObject>(512));
-            
-        return cache.GetOrAdd(id, static (id, args) =>
+        if (this.TryObjectLookup(in id, type, out var obj))
         {
-            var (repository, type) = args;
-            var odb = repository.ObjectDatabase;
+            return obj;
+        }
 
-            if (odb.TryReadHeader(in id, out long length, out var actualType))
+        throw new GitObjectNotFoundException("Object database does not contain the given object ID!");
+    }
+
+    /// <summary>
+    /// Looks up an object without throwing if it does not exist.
+    /// </summary>
+    /// <returns><see langword="false"/> if the object does not exist in the database.</returns>
+    /// <exception cref="GitObjectDatabaseException">The object exists, but is not of the requested type.</exception>
+    internal bool TryObjectLookup(in GitObjectID id, GitObjectType type, [NotNullWhen(true)] out GitObject? obj)
+    {
+        var cache = this.GetObjectCache();
+
+        if (cache.TryGet(id, out obj))
+        {
+            // Cached objects were not validated against this request's type.
+            EnsureObjectType(obj, type);
+            return true;
+        }
+
+        var odb = this.ObjectDatabase;
+
+        if (!odb.TryReadHeader(in id, out long length, out var actualType))
+        {
+            obj = null;
+            return false;
+        }
+
+        if (type != GitObjectType.Any && type != actualType)
+        {
+            GitObject.ThrowObjectTypeMismatch();
+        }
+
+        obj = cache.GetOrAdd(id, static (id, args) =>
+        {
+            var (repository, odb, length, actualType) = args;
+
+            GitObject newObject = actualType switch
             {
-                if (type != GitObjectType.Any && type != actualType)
-                    GitObject.ThrowObjectTypeMismatch();
+                GitObjectType.Commit => new GitCommit(in id, repository),
+                GitObjectType.Tree => new GitTree(in id, repository),
+                GitObjectType.Blob => new GitBlob(in id, repository),
+                GitObjectType.Tag => new GitTag(in id, repository),
+                _ => throw new GitInternalException("Object database returned an invalid object type (should not be possible)")
+            };
 
-                GitObject obj = actualType switch
+            if (newObject is GitBlob blob && length > 1024 * 64)
+            {
+                blob.MustStream(length);
+            }
+            else
+            {
+                using var buffer = new ArrayPoolBufferWriter<byte>((int)length);
+
+                if (!odb.TryRead(in id, buffer, out _))
                 {
-                    GitObjectType.Commit => new GitCommit(in id, repository),
-                    GitObjectType.Tree => new GitTree(in id, repository),
-                    GitObjectType.Blob => new GitBlob(in id, repository),
-                    GitObjectType.Tag => new GitTag(in id, repository),
-                    _ => throw new GitInternalException("Object database returned an invalid object type (should not be possible)")
-                };
-
-                if (obj is GitBlob blob && length > 1024 * 64)
-                {
-                    blob.MustStream(length);
-                }
-                else
-                {
-                    using var buffer = new ArrayPoolBufferWriter<byte>((int)length);
-
-                    if (!odb.TryRead(in id, buffer, out _))
-                    {
-                        throw new GitObjectDatabaseException("Object disappeared from the database as we went to retrieve it.");
-                    }
-
-                    obj.Parse(buffer.WrittenSpan, repository.ObjectIdType);
+                    throw new GitObjectDatabaseException("Object disappeared from the database as we went to retrieve it.");
                 }
 
-                return obj;
+                newObject.Parse(buffer.WrittenSpan, repository.ObjectIdType);
+
+                if (newObject is GitCommit commit)
+                {
+                    commit.ApplyGrafts();
+                }
             }
 
-            throw new GitObjectNotFoundException("Object database does not contain the given object ID!");
-        }, (this, type));
+            return newObject;
+        }, (this, odb, length, actualType));
+
+        return true;
+    }
+
+    private static void EnsureObjectType(GitObject obj, GitObjectType type)
+    {
+        if (type != GitObjectType.Any && obj.ObjectType != type)
+        {
+            GitObject.ThrowObjectTypeMismatch();
+        }
     }
 
     internal GitObject ObjectLookupPrefix(in GitObjectID id, ushort prefixLength, GitObjectType type)
+    {
+        if (this.TryObjectLookupPrefix(in id, prefixLength, type, out var obj))
+        {
+            return obj;
+        }
+
+        throw new GitObjectNotFoundException("Object database does not contain the given object ID!");
+    }
+
+    /// <summary>
+    /// Looks up an object by an abbreviated ID without throwing if no object matches.
+    /// </summary>
+    /// <returns><see langword="false"/> if no object matches the prefix.</returns>
+    /// <exception cref="GitObjectDatabaseException">
+    /// The prefix is ambiguous, or the object exists but is not of the requested type.
+    /// </exception>
+    internal bool TryObjectLookupPrefix(
+        in GitObjectID id,
+        ushort prefixLength,
+        GitObjectType type,
+        [NotNullWhen(true)] out GitObject? obj)
     {
         if (prefixLength < Constants.MinimumObjectIDPrefixLength)
         {
@@ -76,7 +142,7 @@ public partial class GitRepository
 
         if (prefixLength == hexSize)
         {
-            return this.ObjectLookup(in id, type);
+            return this.TryObjectLookup(in id, type, out obj);
         }
 
         var shortId = GitObjectID.CopyPrefix(in id, prefixLength);
@@ -85,7 +151,8 @@ public partial class GitRepository
 
         if (result == GitOdbPrefixResult.NotFound)
         {
-            throw new GitObjectDatabaseException("Object database does not contain the given object ID!");
+            obj = null;
+            return false;
         }
 
         if (result == GitOdbPrefixResult.Ambiguous)
@@ -94,40 +161,13 @@ public partial class GitRepository
         }
 
         Debug.Assert(odbObject != null);
-        var cache = LazyInitializer.EnsureInitialized(
-            ref this.objectCache,
-            () => new ConcurrentLru<GitObjectID, GitObject>(512));
 
-        return cache.GetOrAdd(
+        obj = this.GetObjectCache().GetOrAdd(
             odbObject.Oid,
             (_, args) => GitObject.FromODBObject(args.Item1, args.odbObject, args.type),
             (this, odbObject, type));
-    }
 
-    internal bool ObjectIsValid(in GitObjectID id, GitObjectType expectedType)
-    {
-        if (!StrictObjectInputValidation)
-        {
-            return true;
-        }
-
-        try
-        {
-            if (!this.ObjectDatabase.TryReadHeader(in id, out _, out var type))
-            {
-                return false;
-            }
-
-            if (expectedType != GitObjectType.Any && type != expectedType)
-            {
-                return false;
-            }
-        }
-        catch (GitObjectDatabaseException)
-        {
-            return false;
-        }
-
+        EnsureObjectType(obj, type);
         return true;
     }
 

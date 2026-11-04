@@ -16,7 +16,7 @@ using ValueCollections;
 
 namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
 
-internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
+internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IReadGated
 {
     private static readonly Lock CacheLock = new();
     private static readonly Dictionary<string, WeakReference<GitPackFile>> PackCache = new();
@@ -125,6 +125,11 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     internal DateTime LastFreshen;
 
     private volatile bool disposed;
+    private volatile bool deleteOnRelease;
+
+    // Everything that reads from the mapped files is inside of this gate. Free() closes it, and what is mapped is only
+    // unmapped once the last reader has left, so a read which is under way is never cut off.
+    private ReadGate readGate;
 
     internal GitPackFile(string path, GitObjectIDType oidType)
     {
@@ -181,12 +186,61 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         }
     }
 
+    /// <summary>
+    /// Frees the pack, which can't be used afterwards. Reads which are under way still finish, and the files are
+    /// released once the last of them is done.
+    /// </summary>
     public void Free(bool deletePackFile)
     {
         if (Interlocked.Exchange(ref this.disposed, true))
         {
             return;
         }
+
+        this.deleteOnRelease = deletePackFile;
+
+        if (this.readGate.Close())
+        {
+            this.ReleaseResources();
+        }
+    }
+
+    /// <summary>Lets the pack be used until the lease is disposed, and keeps it from being released until then.</summary>
+    /// <exception cref="ObjectDisposedException">The pack was freed, and no read of it is under way.</exception>
+    internal ReadLease Enter()
+    {
+        if (!this.readGate.TryEnter())
+        {
+            throw new ObjectDisposedException(nameof(GitPackFile));
+        }
+
+        return new ReadLease(this);
+    }
+
+    /// <summary>Like <see cref="Enter"/>, but reports a freed pack instead of throwing.</summary>
+    internal bool TryEnter(out ReadLease lease)
+    {
+        if (!this.readGate.TryEnter())
+        {
+            lease = default;
+            return false;
+        }
+
+        lease = new ReadLease(this);
+        return true;
+    }
+
+    void IReadGated.ExitRead()
+    {
+        if (this.readGate.Exit())
+        {
+            this.ReleaseResources();
+        }
+    }
+
+    private void ReleaseResources()
+    {
+        bool deletePackFile = this.deleteOnRelease;
 
         lock (this.Lock)
         {
@@ -246,6 +300,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     public IEnumerator<GitObjectID> GetEnumerator()
     {
+        using var lease = this.Enter();
         var view = this.OpenIndex();
         uint objectCount = this.ObjectCount;
         nuint initialOffset = (nuint)(this.IndexVersion > 1 ? Unsafe.SizeOf<PackIndexHeader>() : 0) + 256 * 4;
@@ -305,6 +360,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     public IEnumerable<(long offset, GitObjectID id)> EnumerateEntryOffsets()
     {
+        using var lease = this.Enter();
         var view = this.OpenIndex();
         nuint initialOffset = (nuint)(this.IndexVersion > 1 ? Unsafe.SizeOf<PackIndexHeader>() : 0) + 256 * 4;
         initialOffset += (nuint)checked((nint)view.PointerOffset);
@@ -369,7 +425,8 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     private bool UnpackCore(long objectOffset, IBufferWriter<byte> writer, bool throwIfBaseMissing, out GitObjectType type)
     {
-        var view = this.Open();
+        using var lease = this.Enter();
+        var view = this.OpenCore();
 
         ValueStack<PackChainElement> chain = new(64);
         ZLibStream? baseStream = null;
@@ -437,7 +494,8 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         out long size,
         [NotNullWhen(true)] out Stream? stream)
     {
-        var view = this.Open();
+        using var lease = this.Enter();
+        var view = this.OpenCore();
 
         ValueStack<PackChainElement> chain = new(64);
         ZLibStream? baseStream = null;
@@ -576,7 +634,10 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     public Stream OpenStream(long position)
     {
-        return OpenCompressedStream(this.Open(), position);
+        using var lease = this.Enter();
+
+        // The stream outlives the lease, so it holds the mapping itself.
+        return OpenCompressedStream(this.OpenCore(), position, pinMapping: true);
     }
 
     /// <param name="pinMapping">
@@ -638,7 +699,9 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     public (long size, GitObjectType type) UnpackHeader(ref long currentPosition)
     {
-        return this.UnpackHeader(this.Open(), ref currentPosition);
+        using var lease = this.Enter();
+
+        return this.UnpackHeader(this.OpenCore(), ref currentPosition);
     }
 
     private unsafe (long size, GitObjectType type) UnpackHeader(MemoryMappedViewAccessor view, ref long currentPosition)
@@ -676,7 +739,8 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     public (long size, GitObjectType type) ResolveHeader(long offset)
     {
-        var view = this.Open();
+        using var lease = this.Enter();
+        var view = this.OpenCore();
 
         long currentPosition = offset;
 
@@ -721,7 +785,9 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
     public long GetDeltaBase(ref long currentPosition, GitObjectType type, long deltaObjectOffset)
     {
-        return this.GetDeltaBase(this.Open(), ref currentPosition, type, deltaObjectOffset);
+        using var lease = this.Enter();
+
+        return this.GetDeltaBase(this.OpenCore(), ref currentPosition, type, deltaObjectOffset);
     }
 
     private unsafe long GetDeltaBase(MemoryMappedViewAccessor map, ref long currentPosition, GitObjectType type, long deltaObjectOffset)
@@ -829,8 +895,6 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     [SuppressMessage("ReSharper", "ForCanBeConvertedToForeach")]
     public GitOdbPrefixResult FindEntry(in GitObjectID shortId, ushort length, out GitPackEntry entry)
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
-
         if (length == this.OidHexSize && this.BadObjectCount != 0)
         {
             var badObjectIds = this.BadObjectIDs.AsSpan();
@@ -864,8 +928,14 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     /// </returns>
     internal MemoryMappedViewAccessor Open()
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
+        using var lease = this.Enter();
 
+        return this.OpenCore();
+    }
+
+    /// <summary>Maps the pack, and its index, if that wasn't done yet. The caller must be inside of the read gate.</summary>
+    private MemoryMappedViewAccessor OpenCore()
+    {
         // The pack is opened last, so seeing it means everything else has been published as well.
         var pack = this.packAccessor;
         if (pack != null && (this.indexAccessor != null || this.packOnly))
@@ -873,9 +943,6 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
         lock (this.Lock)
         {
-            // Free() sets this before taking the lock, so a pack which is freed meanwhile isn't mapped again.
-            ObjectDisposedException.ThrowIf(this.disposed, this);
-
             if (this.packOnly)
             {
                 if (this.packAccessor == null)
@@ -893,14 +960,12 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     }
 
     /// <summary>
-    /// Maps the index and the pack if that wasn't done yet.
+    /// Maps the index and the pack if that wasn't done yet. The caller must be inside of the read gate.
     /// </summary>
     /// <returns>The view of the index. See <see cref="Open"/> for how to use it.</returns>
     private MemoryMappedViewAccessor OpenIndex()
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
-
-        // Same order as in Open()
+        // Same order as in OpenCore()
         var pack = this.packAccessor;
         var index = this.indexAccessor;
         if (pack != null && index != null)
@@ -908,8 +973,6 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
 
         lock (this.Lock)
         {
-            ObjectDisposedException.ThrowIf(this.disposed, this);
-
             this.OpenLocked();
 
             return this.indexAccessor;
@@ -922,10 +985,10 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     /// </summary>
     internal void OpenPackOnly()
     {
+        using var lease = this.Enter();
+
         lock (this.Lock)
         {
-            ObjectDisposedException.ThrowIf(this.disposed, this);
-
             this.packOnly = true;
             this.HasCache = true;
 
@@ -939,8 +1002,6 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
     [MemberNotNull(nameof(indexAccessor), nameof(packAccessor))]
     private void OpenLocked()
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
-
         if (this.indexAccessor == null)
         {
             this.IndexOpen();
@@ -1197,6 +1258,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>
         ulong ofs_delta = 0;
 
         // Once mapped the index is only read, so looking things up doesn't need the lock.
+        using var lease = this.Enter();
         var view = this.OpenIndex();
         var viewHandle = view.SafeMemoryMappedViewHandle;
 

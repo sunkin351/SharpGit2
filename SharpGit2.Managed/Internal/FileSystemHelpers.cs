@@ -1576,6 +1576,7 @@ internal static partial class FileSystemHelpers
             var error = UnixSyscall.GetLastError();
             return error switch
             {
+                Errno.EEXIST => FileSystemResult.AlreadyExists,
                 Errno.ENOENT => FileSystemResult.ParentNotFound,
                 Errno.EACCES => FileSystemResult.AccessDenied,
                 Errno.ENOTDIR => FileSystemResult.NotDirectory,
@@ -1680,7 +1681,7 @@ internal static partial class FileSystemHelpers
             return GetException();
 
             [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "CreateExceptionForLastError")]
-            static extern Exception GetException([UnsafeAccessorType("Mono.Unix.UnixMarshal")] object? inst = null);
+            static extern Exception GetException([UnsafeAccessorType("Mono.Unix.UnixMarshal, Mono.Posix.NETStandard")] object? inst = null);
         }
     }
 }

@@ -15,7 +15,7 @@ using ValueCollections;
 
 namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
 
-internal sealed unsafe class GitMultiPackIndexFile : IDisposable
+internal sealed unsafe class GitMultiPackIndexFile : IDisposable, IReadGated
 {
     private const uint MidxSignature = 0x4d494458; // "MIDX"
     private const int MidxVersion = 1;
@@ -66,7 +66,10 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
 
     internal string FileName;
 
-    private bool _disposed;
+    private int _disposed;
+
+    // Readers are inside of this gate, and the file is unmapped once the last of them leaves after Dispose().
+    private ReadGate readGate;
 
     public GitMultiPackIndexFile(string path, GitObjectIDType oidType)
     {
@@ -95,16 +98,61 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
         GitMetrics.AddMappedAllocation(this.IndexMap.Capacity);
     }
 
+    /// <summary>
+    /// Lets the file be read until the lease is disposed, and keeps it from being unmapped until then.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">The file was disposed, and no read of it is under way.</exception>
+    internal ReadLease Enter()
+    {
+        if (!this.readGate.TryEnter())
+        {
+            throw new ObjectDisposedException(nameof(GitMultiPackIndexFile));
+        }
+
+        return new ReadLease(this);
+    }
+
+    /// <summary>Like <see cref="Enter"/>, but reports a disposed file instead of throwing.</summary>
+    internal bool TryEnter(out ReadLease lease)
+    {
+        if (!this.readGate.TryEnter())
+        {
+            lease = default;
+            return false;
+        }
+
+        lease = new ReadLease(this);
+        return true;
+    }
+
+    void IReadGated.ExitRead()
+    {
+        if (this.readGate.Exit())
+        {
+            this.Unmap();
+        }
+    }
+
+    /// <summary>
+    /// Disposes the file. Reads which are under way still finish, and it is unmapped once the last of them is done.
+    /// </summary>
     public void Dispose()
     {
-        if (this._disposed)
+        if (Interlocked.Exchange(ref this._disposed, 1) != 0)
         {
             return;
         }
 
+        if (this.readGate.Close())
+        {
+            this.Unmap();
+        }
+    }
+
+    private void Unmap()
+    {
         GitMetrics.RemoveMappedAllocation(this.IndexMap.Capacity);
         this.IndexMap.Dispose();
-        this._disposed = true;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -317,7 +365,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
 
             const string dotIdx = ".idx";
 
-            if (name.Length <= dotIdx.Length || !name.EndsWith(dotIdx))
+            if (name.Length <= dotIdx.Length || !name.EndsWith(dotIdx, StringComparison.Ordinal))
             {
                 throw new GitObjectDatabaseException("Non-.idx packfile name!");
             }
@@ -429,6 +477,8 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
         int hexSize = this.OidType.HexSize,
             hashSize = this.OidType.HashSize;
         ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, hexSize);
+
+        using var lease = this.Enter();
 
         var viewHandle = this.IndexMap.SafeMemoryMappedViewHandle;
 
@@ -592,6 +642,8 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable
 
     public IEnumerable<GitObjectID> EnumerateEntries()
     {
+        using var lease = this.Enter();
+
         int oidSize = this.OidType.HashSize;
         uint count = this.ObjectCount;
 

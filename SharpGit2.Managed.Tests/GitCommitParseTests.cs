@@ -1,0 +1,183 @@
+using System.Text;
+
+namespace SharpGit2.Managed.Tests;
+
+/// <summary>
+/// Commit parsing only validates syntax. Whether the tree and parents exist is checked when a commit is
+/// created, not when it is read (shallow and grafted repositories contain commits whose parents are absent).
+/// </summary>
+public class GitCommitParseTests : SharpGit2RepositoryTestBase
+{
+    private const string Signature = "A U Thor <author@example.com> 1700000000 +0000";
+
+    private static readonly string MissingId = new('a', 40);
+
+    public GitCommitParseTests()
+    {
+        this.InitSandbox(nameof(GitCommitParseTests), null, "testrepo.git");
+    }
+
+    private GitObjectID Write(string rawCommit)
+    {
+        return this.Repository!.ObjectDatabase.Write(Encoding.UTF8.GetBytes(rawCommit), GitObjectType.Commit);
+    }
+
+    private static string BuildCommit(string tree, string[]? parents = null, string message = "message\n")
+    {
+        var builder = new StringBuilder();
+        builder.Append("tree ").Append(tree).Append('\n');
+
+        foreach (string parent in parents ?? [])
+        {
+            builder.Append("parent ").Append(parent).Append('\n');
+        }
+
+        builder.Append("author ").Append(Signature).Append('\n');
+        builder.Append("committer ").Append(Signature).Append('\n');
+        builder.Append('\n').Append(message);
+
+        return builder.ToString();
+    }
+
+    private GitObjectID WriteEmptyTree()
+    {
+        return this.Repository!.ObjectDatabase.Write(ReadOnlySpan<byte>.Empty, GitObjectType.Tree);
+    }
+
+    [Fact(DisplayName = "Commit: a missing tree does not prevent parsing")]
+    public void MissingTreeParses()
+    {
+        var id = this.Write(BuildCommit(MissingId));
+
+        var commit = this.Repository!.Objects.LookupCommit(in id);
+
+        Assert.Equal(MissingId, commit.TreeId.ToString());
+        Assert.Throws<GitObjectNotFoundException>(() => commit.GetTree());
+    }
+
+    [Fact(DisplayName = "Commit: missing parents do not prevent parsing")]
+    public void MissingParentsParse()
+    {
+        string otherMissing = new('b', 40);
+        var treeId = this.WriteEmptyTree();
+
+        var id = this.Write(BuildCommit(treeId.ToString(), [MissingId, otherMissing]));
+
+        var commit = this.Repository!.Objects.LookupCommit(in id);
+
+        Assert.Equal(2, commit.Parents.Length);
+        Assert.Equal(MissingId, commit.Parents[0].ToString());
+        Assert.Equal(otherMissing, commit.Parents[1].ToString());
+        Assert.Throws<GitObjectNotFoundException>(() => commit.GetParent(0));
+    }
+
+    [Fact(DisplayName = "Commit: a tree header naming an object of another type still parses")]
+    public void WrongTreeTypeParses()
+    {
+        var blobId = this.Repository!.ObjectDatabase.Write("not a tree"u8, GitObjectType.Blob);
+
+        var id = this.Write(BuildCommit(blobId.ToString()));
+
+        var commit = this.Repository!.Objects.LookupCommit(in id);
+
+        Assert.True(GitObjectID.Equals(in blobId, in commit.TreeId));
+    }
+
+    [Theory(DisplayName = "Commit: malformed commits are still rejected")]
+    [InlineData("author A U Thor <author@example.com> 1700000000 +0000\ncommitter A U Thor <author@example.com> 1700000000 +0000\n\nmsg")]
+    [InlineData("tree zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\nauthor A U Thor <author@example.com> 1700000000 +0000\ncommitter A U Thor <author@example.com> 1700000000 +0000\n\nmsg")]
+    [InlineData("tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncommitter A U Thor <author@example.com> 1700000000 +0000\n\nmsg")]
+    [InlineData("tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nauthor A U Thor <author@example.com> 1700000000 +0000\n\nmsg")]
+    public void MalformedCommitsAreRejected(string rawCommit)
+    {
+        var id = this.Write(rawCommit);
+
+        Assert.Throws<GitInvalidObjectException>(() => this.Repository!.Objects.LookupCommit(in id));
+    }
+
+    // The commit data ends inside (or right after) the header, which used to throw ArgumentOutOfRangeException
+    // from an unchecked slice instead of reporting an invalid object.
+    [Theory(DisplayName = "Commit: truncated or malformed tree/parent headers are reported as invalid objects")]
+    [InlineData("tree")]
+    [InlineData("tree ")]
+    [InlineData("tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")] // no newline
+    [InlineData("tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nparent")]
+    [InlineData("tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nparent abc")]
+    [InlineData("tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nparent bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")] // no newline
+    [InlineData("tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nparent bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n")] // 39 digits
+    [InlineData("tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nparent zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\nauthor A U Thor <author@example.com> 1700000000 +0000\ncommitter A U Thor <author@example.com> 1700000000 +0000\n\nmsg")]
+    public void TruncatedHeadersAreRejected(string rawCommit)
+    {
+        var id = this.Write(rawCommit);
+
+        Assert.Throws<GitInvalidObjectException>(() => this.Repository!.Objects.LookupCommit(in id));
+    }
+
+    [Fact(DisplayName = "Commit: a well-formed commit round-trips through creation and lookup")]
+    public void RoundTrip()
+    {
+        var treeId = this.WriteEmptyTree();
+        var parentId = this.Repository!.CreateCommitInternal(
+            null,
+            new GitSignature("A U Thor", "author@example.com", DateTimeOffset.FromUnixTimeSeconds(1700000000)),
+            new GitSignature("A U Thor", "author@example.com", DateTimeOffset.FromUnixTimeSeconds(1700000000)),
+            "parent\n",
+            null,
+            in treeId,
+            [],
+            true);
+
+        var id = this.Repository!.CreateCommitInternal(
+            null,
+            new GitSignature("A U Thor", "author@example.com", DateTimeOffset.FromUnixTimeSeconds(1700000000)),
+            new GitSignature("C O Mitter", "committer@example.com", DateTimeOffset.FromUnixTimeSeconds(1700000100)),
+            "the message\n",
+            null,
+            in treeId,
+            [parentId],
+            true);
+
+        var commit = this.Repository!.Objects.LookupCommit(in id);
+
+        Assert.Equal("the message\n", commit.Message);
+        Assert.Equal("A U Thor", commit.Author.Name);
+        Assert.Equal("C O Mitter", commit.Committer.Name);
+        Assert.True(GitObjectID.Equals(in treeId, in commit.TreeId));
+        Assert.Single(commit.Parents);
+        Assert.True(GitObjectID.Equals(in parentId, commit.Parents[0]));
+        Assert.Equal(parentId, commit.GetParent(0).ObjectID);
+    }
+
+    [Fact(DisplayName = "Commit creation: a nonexistent tree is rejected when validating")]
+    public void CreationRejectsMissingTree()
+    {
+        var treeId = GitObjectID.Parse(MissingId, GitObjectIDType.SHA1);
+
+        Assert.Throws<ArgumentException>(() => this.Repository!.CreateCommitInternal(
+            null,
+            new GitSignature("A U Thor", "author@example.com", DateTimeOffset.UnixEpoch),
+            new GitSignature("A U Thor", "author@example.com", DateTimeOffset.UnixEpoch),
+            "msg\n",
+            null,
+            in treeId,
+            [],
+            true));
+    }
+
+    [Fact(DisplayName = "Commit creation: a nonexistent parent is rejected when validating")]
+    public void CreationRejectsMissingParent()
+    {
+        var treeId = this.WriteEmptyTree();
+        var parentId = GitObjectID.Parse(MissingId, GitObjectIDType.SHA1);
+
+        Assert.Throws<ArgumentException>(() => this.Repository!.CreateCommitInternal(
+            null,
+            new GitSignature("A U Thor", "author@example.com", DateTimeOffset.UnixEpoch),
+            new GitSignature("A U Thor", "author@example.com", DateTimeOffset.UnixEpoch),
+            "msg\n",
+            null,
+            in treeId,
+            [parentId],
+            true));
+    }
+}

@@ -76,6 +76,24 @@ public enum GitOdbPrefixResult
 /// <summary>
 /// An interface for official and custom backends in the <see cref="GitObjectDatabase"/>.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <b>Implementations must be thread-safe.</b> The object database does not serialize calls to its backends: any number
+/// of threads may call any member at the same time, so reads, writes, refreshes and enumerations can all overlap,
+/// including several of them for the very same object. A backend which is not safe for that (it keeps unsynchronized
+/// caches, shares buffers or file handles between calls, and so on) has to make itself safe, for instance by taking its own lock.
+/// </para>
+/// <para>
+/// Some specifics:
+/// <list type="bullet">
+/// <item><description><see cref="Refresh"/> can run while reads are under way. Reads should see either the state before or after it, never a mix, and must not fail because of it.</description></item>
+/// <item><description>Writing an object that is being written by another thread (or already exists) must not fail or corrupt it. The data is identical, so either write may win.</description></item>
+/// <item><description><see cref="Database"/> is set once, before the backend is first called, and is not changed afterwards.</description></item>
+/// <item><description>The <see cref="IBufferWriter{T}"/> and streams a call is given belong to that call's caller alone. Streams the backend returns are used by one thread at a time, but several can be open at once.</description></item>
+/// <item><description><see cref="IDisposable.Dispose"/> is the exception: the database only disposes a backend when it is itself disposed, which is not supported while other threads are still using it.</description></item>
+/// </list>
+/// </para>
+/// </remarks>
 [PublicAPI]
 public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposable
 {

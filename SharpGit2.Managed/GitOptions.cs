@@ -1,7 +1,5 @@
 using System.Runtime.CompilerServices;
 
-using SharpGit2.Managed.Cache;
-
 namespace SharpGit2.Managed;
 
 /// <summary>
@@ -69,11 +67,6 @@ public static class GitOptions
         set;
     } = 0;*/
 
-    public static void SetCacheObjectLimit(GitObjectType type, int size)
-    {
-        GitCache.SetMaxObjectSize(type, size);
-    }
-
     public static string? UserAgent
     {
         get => _testOverrides?.UserAgent ?? field;
@@ -91,7 +84,7 @@ public static class GitOptions
         [MethodImpl(MethodImplOptions.NoInlining)]
         get => _testOverrides?.StrictInputValidation ?? field;
         set;
-    }
+    } = true;
 
     public static bool StrictSymbolicReferenceCreation
     {

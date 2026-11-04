@@ -18,7 +18,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     private GitObjectDatabaseLooseBackendOptions options;
     private readonly ushort oidHexSize;
     private readonly string objectsDirectory;
-    private bool disposed;
+    private volatile bool disposed;
 
     public GitOdbLooseBackend(string objectsDir, in GitObjectDatabaseLooseBackendOptions options)
     {
@@ -136,7 +136,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
             type = ReadLooseFromFile(location, destination);
             return true;
         }
-        catch (FileNotFoundException)
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             type = default;
             return false;
@@ -163,7 +163,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
             type = ReadLooseFromFile(location, destination);
             return GitOdbPrefixResult.Found;
         }
-        catch (FileNotFoundException)
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             foundId = default;
             type = default;
@@ -190,7 +190,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
             (type, size) = ReadHeader(location);
             return true;
         }
-        catch (FileNotFoundException)
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             size = 0;
             type = default;
@@ -218,7 +218,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
             (type, size) = ReadHeader(location);
             return GitOdbPrefixResult.Found;
         }
-        catch (FileNotFoundException)
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             foundId = default;
             size = 0;
@@ -249,7 +249,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
             stream = new SizeEnforcedReadStream(baseStream, size);
             return true;
         }
-        catch (FileNotFoundException)
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             type = default;
             size = 0;
@@ -686,10 +686,12 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
             return GitOdbPrefixResult.NotFound;
         }
 
-        using (var enumerator = Directory.EnumerateFiles(
-           containingFolder,
-           string.Concat(hex[2..prefixLength], "*")).GetEnumerator())
+        try
         {
+            using var enumerator = Directory.EnumerateFiles(
+                containingFolder,
+                string.Concat(hex[2..prefixLength], "*")).GetEnumerator();
+
             if (!enumerator.MoveNext())
             {
                 return GitOdbPrefixResult.NotFound;
@@ -702,6 +704,12 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
                 location = null;
                 return GitOdbPrefixResult.Ambiguous;
             }
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // Removed since the check above (by a prune, for example), so there's nothing in it.
+            location = null;
+            return GitOdbPrefixResult.NotFound;
         }
 
         out_id.Id[0] = id.Id[0];
@@ -721,7 +729,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
     private sealed class LooseWriteStream : GitOdbStream
     {
         private readonly GitFileBuffer streamDestination;
-        private bool disposed;
+        private volatile bool disposed;
 
         public LooseWriteStream(GitOdbLooseBackend backend, long expectedSize, GitObjectType type) : base(backend, GitOdbStreamType.WriteOnly)
         {

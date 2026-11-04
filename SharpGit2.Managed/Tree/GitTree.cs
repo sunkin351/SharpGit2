@@ -23,13 +23,10 @@ public sealed class GitTree : GitObject
 {
     internal const StatMode S_IFGITLINK = (StatMode)0xE000;
 
-    private GitOdbObject _odbObject;
     private Dictionary<string, GitTreeEntry>? _nameLookup;
     private GitValueList<GitTreeEntry> _entryList = new();
 
     internal override GitObjectType ObjectType => GitObjectType.Tree;
-
-    internal override int ObjectSize => throw new NotImplementedException();
 
     internal GitTree(in GitObjectID oid, GitRepository repository) : base(in oid, repository)
     {
@@ -87,16 +84,30 @@ public sealed class GitTree : GitObject
         throw new GitTreeException($"The path '{originalPath}' does not exist in the given tree!");
     }
 
+    /// <summary>
+    /// Walks the tree and all of its subtrees, invoking <paramref name="callback"/> for every entry.
+    /// </summary>
+    /// <param name="mode">Whether the callback sees a tree before (<see cref="GitTreeWalkMode.Pre"/>) or after
+    /// (<see cref="GitTreeWalkMode.Post"/>) its contents.</param>
+    /// <param name="callback">
+    /// Receives the path of the directory containing the entry (empty for the root, otherwise ending in <c>/</c>,
+    /// e.g. <c>"src/"</c>) and the entry itself. Return a negative value to stop the entire walk, a positive value
+    /// to skip the entry (and, for a tree, its contents) in <see cref="GitTreeWalkMode.Pre"/> mode, or zero to
+    /// continue. Positive values are ignored in <see cref="GitTreeWalkMode.Post"/> mode.
+    /// </param>
     public void Walk(GitTreeWalkMode mode, Func<string, GitTreeEntry, int> callback)
     {
+        ArgumentNullException.ThrowIfNull(callback);
+
         if (mode is not GitTreeWalkMode.Pre and not GitTreeWalkMode.Post)
         {
             throw new ArgumentOutOfRangeException(nameof(mode));
         }
 
-        TreeWalk(this, "", mode == GitTreeWalkMode.Pre, callback);
+        _ = TreeWalk(this, "", mode == GitTreeWalkMode.Pre, callback);
 
-        static void TreeWalk(GitTree tree, string path, bool preorder, Func<string, GitTreeEntry, int> callback)
+        // Returns false if the callback asked for the whole walk to stop.
+        static bool TreeWalk(GitTree tree, string path, bool preorder, Func<string, GitTreeEntry, int> callback)
         {
             foreach (var entry in tree._entryList.GetSpan())
             {
@@ -110,7 +121,7 @@ public sealed class GitTree : GitObject
 
                     if (result < 0) // stop iteration
                     {
-                        break;
+                        return false;
                     }
                 }
 
@@ -118,21 +129,19 @@ public sealed class GitTree : GitObject
                 {
                     var subtree = (GitTree)tree.Repository.ObjectLookup(in entry.Oid, GitObjectType.Tree);
 
-                    string subtreePath = GitPath.PosixJoin(path, entry.FileName);
-
-                    TreeWalk(subtree, subtreePath, preorder, callback);
-                }
-
-                if (!preorder)
-                {
-                    int result = callback(path, entry);
-
-                    if (result < 0) // stop iteration
+                    if (!TreeWalk(subtree, string.Concat(path, entry.FileName, "/"), preorder, callback))
                     {
-                        break;
+                        return false;
                     }
                 }
+
+                if (!preorder && callback(path, entry) < 0) // stop iteration
+                {
+                    return false;
+                }
             }
+
+            return true;
         }
     }
 
@@ -211,18 +220,28 @@ public sealed class GitTree : GitObject
             this.Repository = repo;
             this.Map = new Dictionary<string, GitTreeEntry>(8);
 
+            // Entries already in a stored tree are not re-validated (no ODB reads, and legacy modes are preserved
+            // as-is). Entries are immutable, so they can be shared with the source tree.
             if (source is { _nameLookup.Count: > 0 })
             {
                 foreach (var entry in source._nameLookup.Values)
                 {
-                    this.Insert(entry.FileName, in entry.Oid, (GitFileMode)entry.FileModeRaw);
+                    this.Map[entry.FileName] = entry;
                 }
             }
         }
 
         public GitTreeEntry Insert(string filename, in GitObjectID id, GitFileMode mode)
         {
-            CheckEntry(this.Repository, filename, in id, mode);
+            return this.Append(filename, in id, mode, true);
+        }
+
+        internal GitTreeEntry Append(string filename, in GitObjectID id, GitFileMode mode, bool validate)
+        {
+            if (validate)
+            {
+                CheckEntry(this.Repository, filename, in id, mode);
+            }
 
             var entry = new GitTreeEntry(filename, in id, (StatMode)mode);
             this.Map[filename] = entry;
@@ -290,8 +309,6 @@ public sealed class GitTree : GitObject
         {
             int oidSize = this.Repository.ObjectIdType.HashSize;
 
-            int entryCount = this.Map.Count;
-
             foreach (var entry in this.Map.Values.Order())
             {
                 // Write the raw file mode in octal format
@@ -349,12 +366,7 @@ public sealed class GitTree : GitObject
         GitFileMode filemode,
         bool validate)
     {
-        if (validate)
-        {
-            CheckEntry(builder.Repository, filename, in oid, filemode);
-        }
-
-        builder.Insert(filename, in oid, filemode);
+        builder.Append(filename, in oid, filemode, validate);
     }
 
     internal static int WriteTree(
@@ -485,13 +497,12 @@ public sealed class GitTree : GitObject
     {
         int oidSize = oidType.HashSize;
 
-        this._odbObject = null!;
-
         var entries = this._nameLookup;
 
         if (entries is null)
         {
-            entries = new Dictionary<string, GitTreeEntry>(StringComparer.OrdinalIgnoreCase);
+            // Tree entry names are case-sensitive (byte-wise) in git, regardless of platform or core.ignorecase.
+            entries = new Dictionary<string, GitTreeEntry>(StringComparer.Ordinal);
             this._nameLookup = entries;
         }
         else
@@ -535,7 +546,8 @@ public sealed class GitTree : GitObject
 
             data = data.Slice(oidSize);
 
-            entries.Add(entry.FileName, entry);
+            // A corrupt tree may contain duplicate names; keep the first for name lookups (the entry list retains all).
+            entries.TryAdd(entry.FileName, entry);
             this._entryList.Add(entry);
         }
 
@@ -548,7 +560,6 @@ public sealed class GitTree : GitObject
         Debug.Assert(GitObjectID.Equals(in this.Oid, in obj.Oid));
 
         this.Parse(obj.RawObject.Data.AsSpan(), oidType);
-        this._odbObject = obj;
     }
 
     private static ushort ParseMode(ref ReadOnlySpan<byte> buffer)
@@ -626,12 +637,43 @@ public sealed class GitTree : GitObject
         public string Name;
     }
 
-    // TODO: Debug implementation and look for logic errors
+    /// <summary>
+    /// Creates a new tree by applying <paramref name="updates"/> to <paramref name="baseline"/>, and returns its ID.
+    /// </summary>
+    /// <param name="repository">The repository the trees are written to.</param>
+    /// <param name="baseline">The tree to start from, or <see langword="null"/> to start from an empty tree.</param>
+    /// <param name="updates">
+    /// The changes to make. Paths use <c>/</c> as the separator, may be given in any order, and must be unique.
+    /// Missing intermediate directories are created by an insert, and directories left empty by a removal are pruned.
+    /// </param>
+    /// <exception cref="GitTreeException">
+    /// A path conflicts with an existing entry (file where a directory is needed, or the reverse), a removed entry
+    /// does not exist, or a path is given more than once.
+    /// </exception>
     public static GitObjectID CreateUpdated(
         GitRepository repository,
-        GitTree baseline,
+        GitTree? baseline,
         params ReadOnlySpan<GitTreeUpdate> updates)
     {
+        ArgumentNullException.ThrowIfNull(repository);
+
+        var sortedUpdates = updates.ToArray();
+
+        foreach (var update in sortedUpdates)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(update.Path, nameof(updates));
+        }
+
+        Array.Sort(sortedUpdates, static (x, y) => string.CompareOrdinal(x.Path, y.Path));
+
+        for (int i = 1; i < sortedUpdates.Length; ++i)
+        {
+            if (string.Equals(sortedUpdates[i - 1].Path, sortedUpdates[i].Path, StringComparison.Ordinal))
+            {
+                throw new GitTreeException("Duplicate entries given for update!");
+            }
+        }
+
         InlineArray8<TreeStackEntry> initialStackBuffer = default;
 
         using var stack = ValueStack<TreeStackEntry>.FromBuffer(initialStackBuffer);
@@ -643,36 +685,33 @@ public sealed class GitTree : GitObject
             Name = ""
         });
 
-        var updatesArr = updates.ToArray();
-        updatesArr.Sort((x, y) => string.Compare(x.Path, y.Path, StringComparison.Ordinal));
-
-        for (int i = 0; i < updatesArr.Length; ++i)
+        for (int i = 0; i < sortedUpdates.Length; ++i)
         {
-            ref var update = ref updatesArr[i];
-            int commonPrefix = 0, steps_up = 0;
+            var update = sortedUpdates[i];
+            int commonPrefix = 0, stepsUp = 0;
 
             if (i > 0)
             {
-                ReadOnlySpan<char> lastPath = updatesArr[i - 1].Path;
+                ReadOnlySpan<char> lastPath = sortedUpdates[i - 1].Path;
                 commonPrefix = GitPath.CommonDirectoryLength(update.Path, lastPath);
 
-                steps_up = lastPath.Slice(commonPrefix).Count('/');
+                stepsUp = lastPath.Slice(commonPrefix).Count('/');
             }
 
-            for (int j = 0; j < steps_up; ++j)
+            // Leave the directories the previous update was in that this one is not, writing them out as we go.
+            for (int j = 0; j < stepsUp; ++j)
             {
                 var popped = stack.Pop();
-                var current = stack.Peek();
-
-                CreatePoppedTree(current, popped);
+                CreatePoppedTree(stack.Peek(), popped);
             }
 
+            // Descend into every directory component (but not the final name, which is what is being updated).
             var path = update.Path.AsSpan(commonPrefix);
-            foreach (var componentRange in path.Split('/'))
+            int slash;
+            while ((slash = path.IndexOf('/')) >= 0)
             {
+                var component = path.Slice(0, slash);
                 var last = stack.Peek();
-
-                var component = path[componentRange];
 
                 var entry = last.Tree?.GetByName(component) ?? last.Builder.Get(component.ToString());
 
@@ -681,81 +720,82 @@ public sealed class GitTree : GitObject
                     throw new GitTreeException("D/F conflict when updating tree!");
                 }
 
-                var nextTree = (GitTree)repository.ObjectLookup(in entry.Oid, GitObjectType.Tree);
-                var nextStack = new TreeStackEntry()
+                // A directory that does not exist yet starts out empty.
+                var nextTree = entry != null
+                    ? (GitTree)repository.ObjectLookup(in entry.Oid, GitObjectType.Tree)
+                    : null;
+
+                stack.Push(new TreeStackEntry()
                 {
                     Tree = nextTree,
                     Builder = new Builder(repository, nextTree),
-                    Name = entry.FileName
-                };
+                    Name = component.ToString()
+                });
 
-                stack.Push(nextStack);
+                path = path.Slice(slash + 1);
             }
+
+            // Now at the directory that holds the entry to update; `path` is the entry's name.
+            string baseName = path.ToString();
+            var current = stack.Peek();
 
             switch (update.Action)
             {
                 case GitTreeUpdateAction.InsertOrUpdate:
                 {
-                    var last = stack.Peek();
-                    string baseName = Path.GetFileName(update.Path)!;
+                    var existing = current.Builder.Get(baseName);
+                    var newType = ObjectTypeFromFilemode(update.FileMode);
 
-                    var entry = last.Builder.Get(baseName);
-
-                    if (entry != null && entry.Type != ObjectTypeFromFilemode(update.FileMode))
+                    if (existing != null && existing.Type != newType)
                     {
                         throw new GitTreeException(
-                            $"Cannot replace '{entry.Type}' with '{ObjectTypeFromFilemode(update.FileMode)}' at '{update.Path}'");
+                            $"Cannot replace '{existing.Type}' with '{newType}' at '{update.Path}'");
                     }
 
-                    last.Builder.Insert(baseName, in update.Id, update.FileMode);
-
+                    current.Builder.Insert(baseName, in update.Id, update.FileMode);
                     break;
                 }
                 case GitTreeUpdateAction.Remove:
                 {
-                    var last = stack.Peek();
-                    string baseName = Path.GetFileName(update.Path)!;
-                    last.Builder.Remove(baseName);
+                    if (!current.Builder.Remove(baseName))
+                    {
+                        throw new GitTreeException($"Failed to remove '{update.Path}': it is not in the tree!");
+                    }
 
                     break;
                 }
                 default:
-                    throw new ArgumentException("Unknown action for update!");
+                    throw new ArgumentException("Unknown action for update!", nameof(updates));
             }
         }
 
+        // Write everything that is still on the stack, innermost first, and then the root.
+        var final = stack.Pop();
+        while (stack.TryPop(out var parent))
         {
-            var popped = stack.Pop();
-            while (stack.TryPop(out var current))
-            {
-                CreatePoppedTree(current, popped);
-                popped = current;
-            }
-
-            return popped.Builder.Write();
+            CreatePoppedTree(parent, final);
+            final = parent;
         }
 
-        // Local Function
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        return final.Builder.Write();
+
         static void CreatePoppedTree(TreeStackEntry current, TreeStackEntry popped)
         {
+            // A directory that ended up empty is removed from its parent instead of being written.
             if (popped.Builder.Count == 0)
             {
                 current.Builder.Remove(popped.Name);
                 return;
             }
 
-            var newTree = popped.Builder.Write();
-            if (current.Tree != null)
+            // Reject replacing a non-directory in the baseline with a directory.
+            var toReplace = current.Tree?.GetByName(popped.Name);
+            if (toReplace != null && toReplace.Type != GitObjectType.Tree)
             {
-                var toReplace = current.Tree.GetByName(popped.Name);
-
-                if (toReplace != null && toReplace.Type != GitObjectType.Tree)
-                {
-                    throw new GitTreeException("D/F conflict when updating tree!");
-                }
+                throw new GitTreeException("D/F conflict when updating tree!");
             }
 
+            var newTree = popped.Builder.Write();
             current.Builder.Insert(popped.Name, in newTree, GitFileMode.Tree);
         }
     }
@@ -811,7 +851,7 @@ public sealed class GitTreeEntry : IComparable<GitTreeEntry>
         }
     }
 
-    public GitFileMode FileMode => NormalizeFileMode((ushort)this.FileMode);
+    public GitFileMode FileMode => NormalizeFileMode((ushort)this.FileModeRaw);
 
     public int CompareTo(GitTreeEntry? other)
     {

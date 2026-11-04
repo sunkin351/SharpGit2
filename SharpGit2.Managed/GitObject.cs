@@ -4,7 +4,6 @@ using System.Diagnostics.CodeAnalysis;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Cache;
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Tree;
 
@@ -44,28 +43,16 @@ public enum GitObjectType : short
     Tag = 4,
 }
 
-internal interface ICacheableObject
-{
-    ref readonly GitObjectID ObjectID { get; }
-
-    GitObjectType ObjectType { get; }
-}
-
 [PublicAPI]
-public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
+public abstract class GitObject : IEquatable<GitObject>
 {
     internal readonly GitObjectID Oid;
-    internal GitCacheStore Store;
 
     public GitRepository Repository { get; }
 
     public ref readonly GitObjectID ObjectID => ref this.Oid;
 
-    GitObjectType ICacheableObject.ObjectType => this.ObjectType;
-
     internal abstract GitObjectType ObjectType { get; }
-
-    internal abstract int ObjectSize { get; }
 
     internal GitObject(in GitObjectID oid, GitRepository repository)
     {
@@ -128,13 +115,6 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
             $"The GitObject of id '{this.Oid}' can not be successfully peeled into a {targetType}!");
     }
 
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="path"></param>
-    /// <param name="type"></param>
-    /// <returns></returns>
-    /// <exception cref="GitException"></exception>
     public GitObject LookupByPath(string path, GitObjectType type)
     {
         var entry = ((GitTree)this.Peel(GitObjectType.Tree)).GetEntryByPath(path);
@@ -205,10 +185,10 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
         GitObjectIDType oidType,
         GitRepository repository)
     {
-        if (objectType is not GitObjectType.Commit
-            and not GitObjectType.Tree
-            and not GitObjectType.Blob
-            and not GitObjectType.Tag)
+        if (objectType is not (GitObjectType.Commit
+            or GitObjectType.Tree
+            or GitObjectType.Blob
+            or GitObjectType.Tag))
         {
             throw new ArgumentOutOfRangeException(nameof(objectType), objectType, "Invalid object type");
         }
@@ -249,12 +229,14 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
             ThrowObjectTypeMismatch();
         }
 
-        GitObject obj = type switch
+        // Switch on the actual type from the ODB; the requested type may be Any.
+        GitObject obj = odbObject.RawObject.Type switch
         {
             GitObjectType.Commit => new GitCommit(in odbObject.Oid, repository),
             GitObjectType.Tree => new GitTree(in odbObject.Oid, repository),
             GitObjectType.Blob => new GitBlob(in odbObject.Oid, repository),
-            GitObjectType.Tag => new GitTag(in odbObject.Oid, repository)
+            GitObjectType.Tag => new GitTag(in odbObject.Oid, repository),
+            _ => throw new GitInternalException("Object database returned an invalid object type (should not be possible)")
         };
 
         obj.Parse(odbObject, repository.ObjectIdType);
@@ -262,48 +244,37 @@ public abstract class GitObject : IEquatable<GitObject>, ICacheableObject
         return obj;
     }
 
-    internal static bool RawContentIsValid(
-        ReadOnlySpan<byte> data,
-        GitObjectType objectType,
-        GitObjectIDType oidType = GitObjectIDType.SHA1)
+    /// <summary>
+    /// Parses a line of the form <c>{header}{hex object id}\n</c> from the start of <paramref name="buffer"/>,
+    /// as used by the <c>tree</c>, <c>parent</c> and <c>object</c> headers of commits and tags.
+    /// </summary>
+    /// <param name="buffer">The remaining object data. Advanced past the line on success; unchanged on failure.</param>
+    /// <param name="header">The header including its trailing space, e.g. <c>"parent "</c>.</param>
+    /// <returns>
+    /// <see langword="false"/> if the buffer does not start with a complete, well-formed header line. Never throws
+    /// for short or truncated input.
+    /// </returns>
+    internal static bool TryParseOidHeader(
+        ref ReadOnlySpan<byte> buffer,
+        ReadOnlySpan<byte> header,
+        GitObjectIDType oidType,
+        out GitObjectID id)
     {
-        if (objectType == GitObjectType.Blob)
-        {
-            return true;
-        }
+        int lineLength = header.Length + oidType.HexSize;
+        ReadOnlySpan<byte> bufferTmp = buffer;
 
-        try
+        // The line must also contain its terminating newline.
+        if ((uint)lineLength >= (uint)bufferTmp.Length
+            || !bufferTmp.StartsWith(header)
+            || bufferTmp[lineLength] != (byte)'\n'
+            || !GitObjectID.TryParse(bufferTmp.Slice(header.Length, oidType.HexSize), out id, oidType))
         {
-            // Original implementation parsed the object and just freed it after as a form of validation.
-            // TODO: Attempt to make this more efficient.
-            _ = FromRaw(data, objectType, oidType, null!);
-        }
-        catch (GitInvalidObjectException)
-        {
+            id = default;
             return false;
         }
 
+        buffer = bufferTmp.Slice(lineLength + 1);
         return true;
-    }
-
-    internal static GitObjectID ParseOidHeader(
-        ref ReadOnlySpan<byte> buffer,
-        ReadOnlySpan<byte> header,
-        GitObjectIDType oidType)
-    {
-        var bufferTmp = buffer;
-        int hexSize = oidType.HexSize;
-
-        if ((uint)(header.Length + hexSize + 1) > (uint)bufferTmp.Length
-            || !bufferTmp.StartsWith(header)
-            || bufferTmp[header.Length + hexSize] != (byte)'\n'
-            || !GitObjectID.TryParse(bufferTmp[header.Length..], out var id, oidType))
-        {
-            throw new InvalidDataException();
-        }
-
-        buffer = bufferTmp.Slice(header.Length + hexSize + 1);
-        return id;
     }
 
     internal static void WriteOidHeader(

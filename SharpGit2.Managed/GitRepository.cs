@@ -729,32 +729,12 @@ public sealed partial class GitRepository : IDisposable
 
         public bool TryLookup(in GitObjectID id, [NotNullWhen(true)] out GitObject? resultObject, GitObjectType type = GitObjectType.Any)
         {
-            // TODO: rework to not need to catch an exception
-            try
-            {
-                resultObject = parentRepository.ObjectLookup(in id, type);
-                return true;
-            }
-            catch (GitObjectNotFoundException)
-            {
-                resultObject = null;
-                return false;
-            }
+            return parentRepository.TryObjectLookup(in id, type, out resultObject);
         }
 
-        public bool TryLookupPrefix(in GitObjectID id, ushort prefixLength, out GitObject? resultObject, GitObjectType type = GitObjectType.Any)
+        public bool TryLookupPrefix(in GitObjectID id, ushort prefixLength, [NotNullWhen(true)] out GitObject? resultObject, GitObjectType type = GitObjectType.Any)
         {
-            // TODO: rework to not need to catch an exception
-            try
-            {
-                resultObject = parentRepository.ObjectLookupPrefix(in id, prefixLength, type);
-                return true;
-            }
-            catch (GitObjectNotFoundException)
-            {
-                resultObject = null;
-                return false;
-            }
+            return parentRepository.TryObjectLookupPrefix(in id, prefixLength, type, out resultObject);
         }
 
         public GitBlob LookupBlob(in GitObjectID id)

@@ -381,7 +381,7 @@ public readonly partial struct GitSignature : ISpanFormattable, IEquatable<GitSi
         Debug.Assert(success);
 
         span[written++] = (byte)' ';
-        destination.Advance(written + 1);
+        destination.Advance(written);
 
         span = destination.GetSpan(6);
 

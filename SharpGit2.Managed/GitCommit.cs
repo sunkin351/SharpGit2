@@ -20,8 +20,6 @@ public sealed class GitCommit : GitObject
 {
     internal override GitObjectType ObjectType => GitObjectType.Commit;
 
-    internal override int ObjectSize => throw new NotImplementedException();
-
     public ImmutableArray<GitObjectID> Parents { get; private set; }
 
     public string Message { get; private set; }
@@ -44,52 +42,25 @@ public sealed class GitCommit : GitObject
         return this.Repository.Objects.LookupTree(in this.tree);
     }
 
-    private static void TestMethod(in GitObjectID id, string encodingName)
-    {
-        throw new NotSupportedException(
-            $"The character encoding of the commit '{id}' (encoding name: '{encodingName}') was not available through `System.Text.Encoding.GetEncoding(string name)`! Consider using Encoding.RegisterProvider() to provide the missing encoding.");
-    }
-
     internal override void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType)
     {
-        int hexSize = oidType.HexSize;
-
         // Tree
-        ReadOnlySpan<byte> header = "tree "u8;
-        if (!data.StartsWith(header)
-            || header.Length + hexSize >= data.Length
-            || !GitObjectID.TryParse(data.Slice(header.Length, hexSize), out this.tree, oidType)
-            || data[header.Length + hexSize] != '\n')
+        if (!TryParseOidHeader(ref data, "tree "u8, oidType, out this.tree))
         {
             goto error_bad_object_data;
         }
-
-        if (!this.Repository.ObjectIsValid(in this.tree, GitObjectType.Tree))
-        {
-            goto error_bad_object_data;
-        }
-
-        data = data.Slice(header.Length + hexSize + 1);
 
         // Parents
-        header = "parent "u8;
+        ReadOnlySpan<byte> header = "parent "u8;
 
         InlineArray4<GitObjectID> idBuffer = default;
 
         using (var list = ValueList<GitObjectID>.FromBuffer(idBuffer))
         {
-            while (data.StartsWith(header))
+            // A malformed parent line ends the loop and is then rejected when the author header is expected.
+            while (TryParseOidHeader(ref data, header, oidType, out var parentCommit))
             {
-                if (!GitObjectID.TryParse(data.Slice(header.Length, hexSize), out var parentCommit, oidType)
-                    || data[header.Length + hexSize] != '\n'
-                    || !this.Repository.ObjectIsValid(in parentCommit, GitObjectType.Commit))
-                {
-                    goto error_bad_object_data;
-                }
-
                 list.Add(parentCommit);
-
-                data = data.Slice(header.Length + hexSize + 1);
             }
 
             this.Parents = [.. list.AsSpan()];
@@ -215,6 +186,20 @@ public sealed class GitCommit : GitObject
         Debug.Assert(obj.ObjectType == GitObjectType.Commit);
 
         this.Parse(obj.ObjectData, oidType);
+        this.ApplyGrafts();
+    }
+
+    /// <summary>
+    /// Replaces the parsed parents with the repository's grafted parents, if this commit is grafted or is a shallow
+    /// boundary. Kept separate from <see cref="Parse(ReadOnlySpan{byte}, GitObjectIDType)"/>, which only interprets the
+    /// object's bytes.
+    /// </summary>
+    internal void ApplyGrafts()
+    {
+        if (this.Repository.TryGetGraftedParents(in this.Oid, out var parents))
+        {
+            this.Parents = parents;
+        }
     }
 
     protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)

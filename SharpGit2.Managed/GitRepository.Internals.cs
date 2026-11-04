@@ -298,9 +298,6 @@ public sealed partial class GitRepository
     private string? Identity_Name;
     private string? Identity_Email;
 
-    internal GitGrafts? _grafts;
-    internal GitGrafts? shallowGrafts;
-
     private readonly object?[] configmap_cache = new object?[15];
     private GitSubmoduleCache? _submoduleCache;
 
@@ -905,42 +902,6 @@ public sealed partial class GitRepository
         if (string.IsNullOrEmpty(@out.GitDirectory))
         {
             throw new GitException($"Could not find repository at '{startPath}'!");
-        }
-    }
-
-    private void LoadGrafts()
-    {
-        if (this._grafts != null && this.shallowGrafts != null)
-        {
-            this._grafts.Refresh();
-            this.shallowGrafts.Refresh();
-            return;
-        }
-
-        if (!this.TryGetItemPath(GitRepositoryItemType.Info, out string? path))
-        {
-            this._grafts ??= new GitGrafts(this.ObjectIdType, null);
-            this.shallowGrafts ??= new GitGrafts(this.ObjectIdType, null);
-            return;
-        }
-
-        if (this._grafts == null)
-        {
-            this._grafts = GitGrafts.Open(GitPath.PosixJoin(path, "grafts"), this.ObjectIdType);
-        }
-        else
-        {
-            this._grafts.Refresh();
-        }
-
-
-        if (this.shallowGrafts == null)
-        {
-            this.shallowGrafts = GitGrafts.Open(GitPath.PosixJoin(this.GitDirectory, "shallow"), this.ObjectIdType);
-        }
-        else
-        {
-            this.shallowGrafts.Refresh();
         }
     }
 
@@ -1955,19 +1916,5 @@ public sealed partial class GitRepository
 
         int maxHexSize = this.ObjectIdType.HexSize;
         return length == GitConfigMapValues.AbbrevFalse ? maxHexSize : Math.Min(length, maxHexSize);
-    }
-
-    internal GitObjectID[] GetShallowRoots()
-    {
-        if (this.shallowGrafts == null)
-        {
-            this.LoadGrafts();
-
-            Debug.Assert(this.shallowGrafts != null);
-        }
-
-        this.shallowGrafts.Refresh();
-
-        return this.shallowGrafts.ObjectIDs.ToArray();
     }
 }
