@@ -24,6 +24,15 @@ public sealed class GitCommit : GitObject
 
     public string Message { get; private set; }
 
+    /// <summary>
+    /// The name of the character encoding of <see cref="Message"/>, exactly as given by the commit's <c>encoding</c>
+    /// header, or <see langword="null"/> if the commit has none (git then means UTF-8).
+    /// </summary>
+    /// <remarks>
+    /// This is the name as stored; it is not checked against the encodings available to this process.
+    /// </remarks>
+    public string? MessageEncoding { get; private set; }
+
     public GitSignature Author { get; private set; }
     public GitSignature Committer { get; private set; }
 
@@ -44,10 +53,42 @@ public sealed class GitCommit : GitObject
 
     internal override void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType)
     {
-        // Tree
-        if (!TryParseOidHeader(ref data, "tree "u8, oidType, out this.tree))
+        if (!TryParse(data, oidType, this, out string? error))
         {
-            goto error_bad_object_data;
+            throw new GitInvalidObjectException(error);
+        }
+    }
+
+    /// <summary>
+    /// Checks that <paramref name="data"/> is a well-formed commit, without creating any objects.
+    /// </summary>
+    internal static bool IsValid(ReadOnlySpan<byte> data, GitObjectIDType oidType)
+    {
+        return TryParse(data, oidType, null, out _);
+    }
+
+    /// <summary>
+    /// The commit grammar, shared by parsing and validation so the two cannot disagree.
+    /// </summary>
+    /// <param name="target">
+    /// The commit to fill in, or <see langword="null"/> to only check the syntax. Nothing is allocated in that case.
+    /// </param>
+    /// <exception cref="NotSupportedException">
+    /// Only when parsing into <paramref name="target"/>: the commit's message encoding is not available.
+    /// </exception>
+    private static bool TryParse(
+        ReadOnlySpan<byte> data,
+        GitObjectIDType oidType,
+        GitCommit? target,
+        [NotNullWhen(false)] out string? error)
+    {
+        const string BadCommit = "Failed to parse bad commit object!";
+
+        // Tree
+        if (!TryParseOidHeader(ref data, "tree "u8, oidType, out var tree))
+        {
+            error = BadCommit;
+            return false;
         }
 
         // Parents
@@ -60,10 +101,17 @@ public sealed class GitCommit : GitObject
             // A malformed parent line ends the loop and is then rejected when the author header is expected.
             while (TryParseOidHeader(ref data, header, oidType, out var parentCommit))
             {
-                list.Add(parentCommit);
+                if (target != null)
+                {
+                    list.Add(parentCommit);
+                }
             }
 
-            this.Parents = [.. list.AsSpan()];
+            if (target != null)
+            {
+                target.tree = tree;
+                target.Parents = [.. list.AsSpan()];
+            }
         }
 
         // Author
@@ -76,49 +124,49 @@ public sealed class GitCommit : GitObject
         {
             endOfLine = data.Slice(header.Length).IndexOf((byte)'\n');
 
-            if (endOfLine < 0 || !GitSignature.TryParse(data.Slice(header.Length, endOfLine), out var tmp))
+            // Only the first author is kept; the extras must still be well-formed.
+            if (endOfLine < 0
+                || !ReadSignature(data.Slice(header.Length, endOfLine), hasAuthor ? null : target, isAuthor: true))
             {
-                goto error_bad_object_data;
+                error = BadCommit;
+                return false;
             }
 
-            // ignore the extras.
-            if (!hasAuthor)
-            {
-                this.Author = tmp;
-                hasAuthor = true;
-            }
-
+            hasAuthor = true;
             data = data.Slice(header.Length + endOfLine + 1);
         }
 
         if (!hasAuthor)
         {
-            goto error_bad_object_data;
+            error = BadCommit;
+            return false;
         }
 
         // Committer
         header = "committer "u8;
         if (!data.StartsWith(header))
         {
-            goto error_bad_object_data;
+            error = BadCommit;
+            return false;
         }
 
         endOfLine = data.Slice(header.Length).IndexOf((byte)'\n');
 
-        if (endOfLine < 0 || !GitSignature.TryParse(data.Slice(header.Length, endOfLine), out var committer))
+        if (endOfLine < 0 || !ReadSignature(data.Slice(header.Length, endOfLine), target, isAuthor: false))
         {
-            goto error_bad_object_data;
+            error = BadCommit;
+            return false;
         }
 
-        this.Committer = committer;
         data = data.Slice(header.Length + endOfLine + 1);
 
         if (data.StartsWith(header)) // Multiple committers are not tolerated.
         {
-            goto error_bad_object_data;
+            error = BadCommit;
+            return false;
         }
 
-        var messageEncoding = Encoding.UTF8;
+        ReadOnlySpan<byte> encodingName = default;
         bool encodingFound = false;
 
         if (!data.StartsWith((byte)'\n'))
@@ -144,25 +192,12 @@ public sealed class GitCommit : GitObject
                 if (data.StartsWith(header))
                 {
                     if (encodingFound)
-                        throw new GitInvalidObjectException("Multiple encoding headers in commit object? What were they thinking?");
-
-                    string encodingName = Encoding.UTF8.GetString(data[header.Length..endOfLine]);
-
-                    if (!string.Equals(encodingName, "utf-8", StringComparison.OrdinalIgnoreCase)
-                        && !string.Equals(encodingName, "utf8", StringComparison.OrdinalIgnoreCase))
                     {
-                        try
-                        {
-                            messageEncoding = Encoding.GetEncoding(encodingName);
-                        }
-                        catch (ArgumentException e)
-                        {
-                            throw new NotSupportedException(
-                                $"The character encoding of the commit '{this.ObjectID}' (encoding name: '{encodingName}') was not available through `System.Text.Encoding.GetEncoding(string name)`! Consider using Encoding.RegisterProvider() to provide the missing encoding.",
-                                e);
-                        }
+                        error = "Multiple encoding headers in commit object? What were they thinking?";
+                        return false;
                     }
 
+                    encodingName = data[header.Length..endOfLine];
                     encodingFound = true;
                 }
 
@@ -174,11 +209,80 @@ public sealed class GitCommit : GitObject
             data = data.Slice(1);
         }
 
-        this.Message = messageEncoding.GetString(data);
-        return;
+        if (target != null)
+        {
+            target.MessageEncoding = encodingFound ? GetEncodingName(encodingName) : null;
+            target.Message = GetMessageEncoding(target, encodingName).GetString(data);
+        }
 
-    error_bad_object_data:
-        throw new GitInvalidObjectException("Failed to parse bad commit object!");
+        error = null;
+        return true;
+
+        static bool ReadSignature(ReadOnlySpan<byte> value, GitCommit? target, bool isAuthor)
+        {
+            // Existing history is read leniently; strict rules only apply to signatures in new objects.
+            if (target == null)
+            {
+                return GitSignature.CanParseStored(value);
+            }
+
+            if (!GitSignature.TryParseStored(value, out var signature))
+            {
+                return false;
+            }
+
+            if (isAuthor)
+            {
+                target.Author = signature;
+            }
+            else
+            {
+                target.Committer = signature;
+            }
+
+            return true;
+        }
+
+        static string GetEncodingName(ReadOnlySpan<byte> encodingNameBytes)
+        {
+            // Names like "ISO-8859-1" repeat across commits, so share one string for each.
+            if (encodingNameBytes.Length > 128)
+            {
+                return Encoding.UTF8.GetString(encodingNameBytes);
+            }
+
+            Span<char> chars = stackalloc char[128];
+            int written = Encoding.UTF8.GetChars(encodingNameBytes, chars);
+
+            return Utilities.GetPooledString(chars.Slice(0, written));
+        }
+
+        static Encoding GetMessageEncoding(GitCommit commit, ReadOnlySpan<byte> encodingNameBytes)
+        {
+            if (encodingNameBytes.IsEmpty)
+            {
+                return Encoding.UTF8;
+            }
+
+            string encodingName = Encoding.UTF8.GetString(encodingNameBytes);
+
+            if (string.Equals(encodingName, "utf-8", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(encodingName, "utf8", StringComparison.OrdinalIgnoreCase))
+            {
+                return Encoding.UTF8;
+            }
+
+            try
+            {
+                return Encoding.GetEncoding(encodingName);
+            }
+            catch (ArgumentException e)
+            {
+                throw new NotSupportedException(
+                    $"The character encoding of the commit '{commit.ObjectID}' (encoding name: '{encodingName}') was not available through `System.Text.Encoding.GetEncoding(string name)`! Consider using Encoding.RegisterProvider() to provide the missing encoding.",
+                    e);
+            }
+        }
     }
 
     internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
@@ -218,6 +322,9 @@ public sealed class GitCommit : GitObject
         ReadOnlySpan<GitObjectID> parents)
     {
         ArgumentNullException.ThrowIfNull(destination);
+
+        author.ThrowIfNotWritable(nameof(author));
+        committer.ThrowIfNotWritable(nameof(committer));
 
         WriteOidHeader(destination, "tree "u8, in tree);
 

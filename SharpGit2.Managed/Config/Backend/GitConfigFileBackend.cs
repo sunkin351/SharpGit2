@@ -455,7 +455,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
                     this._lockedContent = ArrayPool<char>.Shared.Rent(length);
                 }
 
-                Debug.Assert((uint)this._lockedContent.Length <= (uint)length);
+                Debug.Assert((uint)length <= (uint)this._lockedContent.Length);
 
                 builder.CopyTo(0, this._lockedContent, 0, length);
                 this._lockedContentLength = length;

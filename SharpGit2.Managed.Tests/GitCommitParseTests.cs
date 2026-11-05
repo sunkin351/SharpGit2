@@ -55,6 +55,26 @@ public class GitCommitParseTests : SharpGit2RepositoryTestBase
         Assert.Throws<GitObjectNotFoundException>(() => commit.GetTree());
     }
 
+    [Theory(DisplayName = "Commit: the message encoding is exposed as named in the header")]
+    [InlineData(null)]
+    [InlineData("ISO-8859-1")]
+    [InlineData("utf-8")] // kept as written; it is not normalized
+    [InlineData("us-ascii")]
+    public void MessageEncodingIsExposed(string? encodingName)
+    {
+        string raw = BuildCommit(MissingId);
+
+        if (encodingName != null)
+        {
+            // The encoding header goes after the committer line, before the blank line that starts the message.
+            raw = raw.Replace("\n\nmessage", $"\nencoding {encodingName}\n\nmessage");
+        }
+
+        var id = this.Write(raw);
+
+        Assert.Equal(encodingName, this.Repository!.Objects.LookupCommit(in id).MessageEncoding);
+    }
+
     [Fact(DisplayName = "Commit: missing parents do not prevent parsing")]
     public void MissingParentsParse()
     {
@@ -146,6 +166,36 @@ public class GitCommitParseTests : SharpGit2RepositoryTestBase
         Assert.Single(commit.Parents);
         Assert.True(GitObjectID.Equals(in parentId, commit.Parents[0]));
         Assert.Equal(parentId, commit.GetParent(0).ObjectID);
+    }
+
+    [Fact(DisplayName = "Commit: angle brackets in a stored name are read as libgit2 reads them")]
+    public void AngleBracketsInStoredName()
+    {
+        // The commit's author and committer are "<Yu V. Bin Haacked> <foo@example.com> 1323847743 +0100", which git fsck
+        // reports but git itself reads.
+        var id = GitObjectID.Parse("258f0e2a959a364e40ed6603d5d44fbb24765b10", GitObjectIDType.SHA1);
+
+        var commit = this.Repository!.Objects.LookupCommit(in id);
+
+        Assert.Equal("foo@example.com", commit.Committer.Email);
+        Assert.Equal("Yu V. Bin Haacked", commit.Committer.Name);
+        Assert.Equal(1323847743, commit.Committer.When.ToUnixTimeSeconds());
+        Assert.Equal(60, commit.Committer.When.TotalOffsetMinutes);
+        Assert.Equal(commit.Committer, commit.Author);
+    }
+
+    [Fact(DisplayName = "Commit creation: a signature read leniently can't put malformed data into a new commit")]
+    public void CreationRejectsUnwritableSignature()
+    {
+        var treeId = this.WriteEmptyTree();
+        Assert.True(GitSignature.TryParseStored("a<b <c@d> 1700000000 +0000", out var lenient));
+
+        var good = new GitSignature("A U Thor", "author@example.com", DateTimeOffset.FromUnixTimeSeconds(1700000000));
+
+        Assert.Throws<ArgumentException>(() => this.Repository!.CreateCommitInternal(
+            null, lenient, good, "msg\n", null, in treeId, [], true));
+        Assert.Throws<ArgumentException>(() => this.Repository!.CreateCommitInternal(
+            null, good, lenient, "msg\n", null, in treeId, [], true));
     }
 
     [Fact(DisplayName = "Commit creation: a nonexistent tree is rejected when validating")]

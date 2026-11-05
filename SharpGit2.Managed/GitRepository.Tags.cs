@@ -10,6 +10,8 @@ public sealed partial class GitRepository
 {
     private GitObjectID WriteTagAnnotation(string tagName, GitObject target, GitSignature tagger, string? message)
     {
+        tagger.ThrowIfNotWritable(nameof(tagger));
+
         using var buffer = new ArrayPoolBufferWriter<byte>();
 
         var header = "object "u8;
@@ -40,6 +42,10 @@ public sealed partial class GitRepository
 
         type.CopyTo(span[header.Length..]);
         buffer.Advance(header.Length + type.Length);
+
+        buffer.Write("tag "u8);
+        Encoding.UTF8.GetBytes(tagName, buffer);
+        buffer.Write("\n"u8);
 
         tagger.WriteToBuffer("tagger "u8, buffer);
 

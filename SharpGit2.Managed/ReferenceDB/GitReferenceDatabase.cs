@@ -155,11 +155,7 @@ public sealed class GitReferenceDatabase : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(referenceName);
         ArgumentException.ThrowIfNullOrWhiteSpace(newName);
 
-        if (string.IsNullOrWhiteSpace(signature.Name)
-            || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
-        {
-            throw new ArgumentException("Invalid signature!");
-        }
+        signature.ThrowIfNotWritable(nameof(signature));
 
         var reference = this.ThrowIfBackendNotSet().Rename(referenceName, newName, force, signature, logMessage);
 
@@ -187,11 +183,7 @@ public sealed class GitReferenceDatabase : IDisposable
         ObjectDisposedException.ThrowIf(this._disposed, this);
         ArgumentNullException.ThrowIfNull(reference);
 
-        if (string.IsNullOrWhiteSpace(signature.Name)
-            || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
-        {
-            throw new ArgumentException("Invalid signature!");
-        }
+        signature.ThrowIfNotWritable(nameof(signature));
 
         reference.Database = this;
 
@@ -208,11 +200,7 @@ public sealed class GitReferenceDatabase : IDisposable
         ObjectDisposedException.ThrowIf(this._disposed, this);
         ArgumentNullException.ThrowIfNull(reference);
 
-        if (string.IsNullOrWhiteSpace(signature.Name)
-            || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
-        {
-            throw new ArgumentException("Invalid signature!");
-        }
+        signature.ThrowIfNotWritable(nameof(signature));
 
         reference.Database = this;
 
@@ -229,11 +217,7 @@ public sealed class GitReferenceDatabase : IDisposable
         ObjectDisposedException.ThrowIf(this._disposed, this);
         ArgumentNullException.ThrowIfNull(reference);
 
-        if (string.IsNullOrWhiteSpace(signature.Name)
-            || string.IsNullOrWhiteSpace(signature.Email)) // was `default` used?
-        {
-            throw new ArgumentException("Invalid signature!");
-        }
+        signature.ThrowIfNotWritable(nameof(signature));
 
         reference.Database = this;
 

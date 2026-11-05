@@ -36,6 +36,7 @@ public sealed class GitTransaction : IDisposable
 
     internal readonly Dictionary<string, GitTransactionNode>? Locks;
     private bool _committed = false;
+    private bool _disposed = false;
 
     internal GitTransaction(GitConfig config, object data)
     {
@@ -47,6 +48,7 @@ public sealed class GitTransaction : IDisposable
     internal GitTransaction(GitRepository repo)
     {
         this.Type = GitTransationType.Refs;
+        this.Repo = repo;
         this.RefDB = repo.ReferenceDatabase;
         this.Locks = new Dictionary<string, GitTransactionNode>();
     }
@@ -79,9 +81,44 @@ public sealed class GitTransaction : IDisposable
         }
     }
 
+    /// <summary>
+    /// Releases the transaction's locks. This does <b>not</b> commit: anything not committed by
+    /// <see cref="Commit"/> is rolled back.
+    /// </summary>
     public void Dispose()
     {
-        this.Commit();
+        if (this._disposed)
+        {
+            return;
+        }
+
+        this._disposed = true;
+
+        if (this.Type == GitTransationType.Config)
+        {
+            if (!this._committed)
+            {
+                Debug.Assert(this.Config != null);
+                Debug.Assert(this.ConfigData != null);
+
+                this.Config.Unlock(this.ConfigData, false);
+            }
+
+            return;
+        }
+
+        Debug.Assert(this.Locks != null);
+        Debug.Assert(this.RefDB != null);
+
+        // Release the locks that were never committed, including those left behind by a commit that failed halfway.
+        foreach (var node in this.Locks.Values)
+        {
+            if (!node.Committed)
+            {
+                node.Committed = true;
+                this.RefDB.Unlock(node.Payload, false, false, null, default, null);
+            }
+        }
     }
 
     internal void SetTarget(string refname, in GitObjectID target, GitSignature? signature, string? message)
@@ -102,6 +139,9 @@ public sealed class GitTransaction : IDisposable
 
         if (signature != null)
         {
+            // Validate up front, as the reflog entry is only written when the transaction commits.
+            signature.Value.ThrowIfNotWritable(nameof(signature));
+
             node.Signature = signature;
         }
 
@@ -136,6 +176,9 @@ public sealed class GitTransaction : IDisposable
 
         if (signature != null)
         {
+            // Validate up front, as the reflog entry is only written when the transaction commits.
+            signature.Value.ThrowIfNotWritable(nameof(signature));
+
             node.Signature = signature;
         }
 
@@ -201,19 +244,23 @@ public sealed class GitTransaction : IDisposable
             _ => throw new InvalidOperationException()
         };
 
+        // The backend consumes the lock whether or not it succeeds, so it must never be released a second time.
+        node.Committed = true;
+
+        // A removal need not have a signature.
+        var signature = node.Signature ?? default;
+
         switch (node)
         {
             case { Remove: true }:
-                db.Unlock(node.Payload, 2, false, reference, node.Signature.Value, node.Message);
+                db.Unlock(node.Payload, 2, false, reference, signature, node.Message);
                 break;
             case { RefType: GitReferenceType.Direct or GitReferenceType.Symbolic }:
-                db.Unlock(node.Payload, true, node.RefLog == null, reference, node.Signature.Value, node.Message);
+                db.Unlock(node.Payload, true, node.RefLog == null, reference, signature, node.Message);
                 break;
             default:
                 throw new InvalidOperationException();
         }
-
-        node.Committed = true;
     }
 
     public void Commit()
@@ -249,8 +296,8 @@ public sealed class GitTransaction : IDisposable
             if (node.RefType == GitReferenceType.Invalid)
             {
                 // The ref was locked but not modified
-                this.RefDB.Unlock(node.Payload, false, false, null, default, null);
                 node.Committed = true;
+                this.RefDB.Unlock(node.Payload, false, false, null, default, null);
             }
             else
             {

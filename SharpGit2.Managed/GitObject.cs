@@ -179,35 +179,26 @@ public abstract class GitObject : IEquatable<GitObject>
 
     internal abstract void Parse(GitOdbObject obj, GitObjectIDType oidType);
 
-    internal static GitObject FromRaw(
-        ReadOnlySpan<byte> data,
-        GitObjectType objectType,
-        GitObjectIDType oidType,
-        GitRepository repository)
+    /// <summary>
+    /// Determines whether <paramref name="data"/> is the well-formed contents of an object of type
+    /// <paramref name="objectType"/>, using the same rules as parsing but without creating the object.
+    /// </summary>
+    /// <param name="data">The object's contents, without the <c>"{type} {size}\0"</c> header.</param>
+    /// <param name="objectType">The type to check the contents against. Any contents are a valid blob.</param>
+    /// <param name="oidType">The kind of object ID the contents refer to other objects with.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="objectType"/> is not a commit, tree, blob or tag.
+    /// </exception>
+    public static bool IsRawContentValid(ReadOnlySpan<byte> data, GitObjectType objectType, GitObjectIDType oidType)
     {
-        if (objectType is not (GitObjectType.Commit
-            or GitObjectType.Tree
-            or GitObjectType.Blob
-            or GitObjectType.Tag))
+        return objectType switch
         {
-            throw new ArgumentOutOfRangeException(nameof(objectType), objectType, "Invalid object type");
-        }
-
-        ArgumentNullException.ThrowIfNull(repository);
-
-        var objectId = GitObjectDatabase.Hash(data, objectType, oidType);
-
-        GitObject obj = objectType switch
-        {
-            GitObjectType.Commit => new GitCommit(in objectId, repository),
-            GitObjectType.Tree => new GitTree(in objectId, repository),
-            GitObjectType.Blob => new GitBlob(in objectId, repository),
-            GitObjectType.Tag => new GitTag(in objectId, repository)
+            GitObjectType.Blob => true,
+            GitObjectType.Commit => GitCommit.IsValid(data, oidType),
+            GitObjectType.Tree => GitTree.IsValid(data, oidType),
+            GitObjectType.Tag => GitTag.IsValid(data, oidType),
+            _ => throw new ArgumentOutOfRangeException(nameof(objectType), objectType, "Invalid object type")
         };
-
-        obj.Parse(data, oidType);
-
-        return obj;
     }
 
     [Pure]

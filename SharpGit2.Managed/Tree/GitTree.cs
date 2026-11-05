@@ -495,64 +495,10 @@ public sealed class GitTree : GitObject
 
     internal override void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType)
     {
-        int oidSize = oidType.HashSize;
-
-        var entries = this._nameLookup;
-
-        if (entries is null)
+        if (!TryParse(data, oidType, this, out string? error))
         {
-            // Tree entry names are case-sensitive (byte-wise) in git, regardless of platform or core.ignorecase.
-            entries = new Dictionary<string, GitTreeEntry>(StringComparer.Ordinal);
-            this._nameLookup = entries;
+            throw GetTreeParseException(error);
         }
-        else
-        {
-            entries.Clear();
-        }
-
-        while (!data.IsEmpty)
-        {
-            ushort mode = ParseMode(ref data);
-
-            if (data.IsEmpty || data[0] != ' ')
-            {
-                throw GetTreeParseException("Missing space after file mode!");
-            }
-
-            data = data.Slice(1);
-
-            int nullIdx = data.IndexOf((byte)0);
-
-            if (nullIdx < 0)
-            {
-                throw GetTreeParseException("Object is corrupted!");
-            }
-
-            if (nullIdx is 0 or > ushort.MaxValue)
-            {
-                throw GetTreeParseException("Can't parse filename!");
-            }
-
-            string fileName = Encoding.UTF8.GetString(data[..nullIdx]);
-
-            data = data.Slice(nullIdx + 1);
-
-            if (data.Length < oidSize)
-            {
-                throw GetTreeParseException("Can't parse OID!");
-            }
-
-            var entry = new GitTreeEntry(fileName, new GitObjectID(oidType, data[..oidSize]), (StatMode)mode);
-
-            data = data.Slice(oidSize);
-
-            // A corrupt tree may contain duplicate names; keep the first for name lookups (the entry list retains all).
-            entries.TryAdd(entry.FileName, entry);
-            this._entryList.Add(entry);
-        }
-
-        this._entryList.TrimExcess();
-        entries.TrimExcess();
     }
 
     internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
@@ -562,30 +508,129 @@ public sealed class GitTree : GitObject
         this.Parse(obj.RawObject.Data.AsSpan(), oidType);
     }
 
-    private static ushort ParseMode(ref ReadOnlySpan<byte> buffer)
+    /// <summary>
+    /// Checks that <paramref name="data"/> is a well-formed tree, without creating any objects.
+    /// </summary>
+    internal static bool IsValid(ReadOnlySpan<byte> data, GitObjectIDType oidType)
+    {
+        return TryParse(data, oidType, null, out _);
+    }
+
+    /// <summary>
+    /// The tree grammar, shared by parsing and validation so the two cannot disagree.
+    /// </summary>
+    /// <param name="target">
+    /// The tree to fill in, or <see langword="null"/> to only check the syntax. Nothing is allocated in that case.
+    /// </param>
+    private static bool TryParse(
+        ReadOnlySpan<byte> data,
+        GitObjectIDType oidType,
+        GitTree? target,
+        [NotNullWhen(false)] out string? error)
+    {
+        int oidSize = oidType.HashSize;
+
+        Dictionary<string, GitTreeEntry>? entries = null;
+
+        if (target != null)
+        {
+            entries = target._nameLookup;
+
+            if (entries is null)
+            {
+                // Tree entry names are case-sensitive (byte-wise) in git, regardless of platform or core.ignorecase.
+                entries = new Dictionary<string, GitTreeEntry>(StringComparer.Ordinal);
+                target._nameLookup = entries;
+            }
+            else
+            {
+                entries.Clear();
+            }
+
+            target._entryList.Clear();
+        }
+
+        while (!data.IsEmpty)
+        {
+            if (!TryParseMode(ref data, out ushort mode))
+            {
+                error = "Can't parse file mode!";
+                return false;
+            }
+
+            if (data.IsEmpty || data[0] != ' ')
+            {
+                error = "Missing space after file mode!";
+                return false;
+            }
+
+            data = data.Slice(1);
+
+            int nullIdx = data.IndexOf((byte)0);
+
+            if (nullIdx < 0)
+            {
+                error = "Object is corrupted!";
+                return false;
+            }
+
+            if (nullIdx is 0 or > ushort.MaxValue)
+            {
+                error = "Can't parse filename!";
+                return false;
+            }
+
+            var fileName = data[..nullIdx];
+
+            data = data.Slice(nullIdx + 1);
+
+            if (data.Length < oidSize)
+            {
+                error = "Can't parse OID!";
+                return false;
+            }
+
+            if (target != null)
+            {
+                var entry = new GitTreeEntry(
+                    Encoding.UTF8.GetString(fileName),
+                    new GitObjectID(oidType, data[..oidSize]),
+                    (StatMode)mode);
+
+                // A corrupt tree may contain duplicate names; keep the first for name lookups (the entry list retains all).
+                entries!.TryAdd(entry.FileName, entry);
+                target._entryList.Add(entry);
+            }
+
+            data = data.Slice(oidSize);
+        }
+
+        if (target != null)
+        {
+            target._entryList.TrimExcess();
+            entries!.TrimExcess();
+        }
+
+        error = null;
+        return true;
+    }
+
+    private static bool TryParseMode(ref ReadOnlySpan<byte> buffer, out ushort mode)
     {
         var span = buffer;
+        mode = 0;
 
-        if (span.IsEmpty || Utilities.IsSpace(span[0]))
+        if (span.IsEmpty
+            || Utilities.IsSpace(span[0])
+            || !Utilities.TryParseInt32(span, out int value, out int consumed, 8)
+            || unchecked((uint)value) > ushort.MaxValue)
         {
-            goto fail;
-        }
-
-        if (!Utilities.TryParseInt32(span, out int mode, out int consumed, 8))
-        {
-            goto fail;
-        }
-
-        if (unchecked((uint)mode) > ushort.MaxValue)
-        {
-            goto fail;
+            return false;
         }
 
         buffer = span.Slice(consumed);
-        return (ushort)mode;
-
-    fail:
-        throw GetTreeParseException("Can't parse file mode!");
+        mode = (ushort)value;
+        return true;
     }
 
     private static bool IsValidFileMode(GitFileMode mode)

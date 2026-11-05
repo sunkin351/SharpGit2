@@ -40,62 +40,67 @@ public sealed class GitTag : GitObject
 
     internal override void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType)
     {
-        if (!TryParseOidHeader(ref data, "object "u8, oidType, out this.target))
+        if (!TryParse(data, oidType, this, out string? error))
         {
-            throw new GitInvalidObjectException("Git Tag invalid object field!");
+            throw new GitInvalidObjectException(error);
+        }
+    }
+
+    /// <summary>
+    /// Checks that <paramref name="data"/> is a well-formed tag, without creating any objects.
+    /// </summary>
+    internal static bool IsValid(ReadOnlySpan<byte> data, GitObjectIDType oidType)
+    {
+        return TryParse(data, oidType, null, out _);
+    }
+
+    /// <summary>
+    /// The tag grammar, shared by parsing and validation so the two cannot disagree.
+    /// </summary>
+    /// <param name="target">
+    /// The tag to fill in, or <see langword="null"/> to only check the syntax. Nothing is allocated in that case.
+    /// </param>
+    private static bool TryParse(
+        ReadOnlySpan<byte> data,
+        GitObjectIDType oidType,
+        GitTag? target,
+        [NotNullWhen(false)] out string? error)
+    {
+        if (!TryParseOidHeader(ref data, "object "u8, oidType, out var targetId))
+        {
+            error = "Git Tag invalid object field!";
+            return false;
         }
 
         var header = "type "u8;
 
         if (!data.StartsWith(header))
         {
-            throw new GitInvalidObjectException("Git Tag 'type' header is either missing or isn't where it's expected to be.");
+            error = "Git Tag 'type' header is either missing or isn't where it's expected to be.";
+            return false;
         }
 
         int endOfHeader = data.IndexOf((byte)'\n');
 
         if (endOfHeader < 0)
         {
-            throw new GitInvalidObjectException();
+            error = "Git Tag 'type' header is not terminated.";
+            return false;
         }
 
-        var type = data[header.Length..endOfHeader];
-
-        switch (type.Length)
+        var targetType = data[header.Length..endOfHeader] switch
         {
-            case 6:
-                if (type.SequenceEqual("commit"u8))
-                {
-                    this.TargetType = GitObjectType.Commit;
-                    break;
-                }
+            var type when type.SequenceEqual("commit"u8) => GitObjectType.Commit,
+            var type when type.SequenceEqual("tree"u8) => GitObjectType.Tree,
+            var type when type.SequenceEqual("blob"u8) => GitObjectType.Blob,
+            var type when type.SequenceEqual("tag"u8) => GitObjectType.Tag,
+            _ => GitObjectType.Invalid
+        };
 
-                goto default;
-            case 4:
-                if (type.SequenceEqual("tree"u8))
-                {
-                    this.TargetType = GitObjectType.Tree;
-                    break;
-                }
-
-                if (type.SequenceEqual("blob"u8))
-                {
-                    this.TargetType = GitObjectType.Blob;
-                    break;
-                }
-
-                goto default;
-            case 3:
-                if (type.SequenceEqual("tag"u8))
-                {
-                    this.TargetType = GitObjectType.Tag;
-                    break;
-                }
-
-                goto default;
-
-            default:
-                throw new GitInvalidObjectException("Git Tag type is invalid.");
+        if (targetType == GitObjectType.Invalid)
+        {
+            error = "Git Tag type is invalid.";
+            return false;
         }
 
         data = data.Slice(endOfHeader + 1);
@@ -103,36 +108,59 @@ public sealed class GitTag : GitObject
         header = "tag "u8;
         if (!data.StartsWith(header) || (endOfHeader = data.IndexOf((byte)'\n')) < 0)
         {
-            throw new GitInvalidObjectException();
+            error = "Git Tag 'tag' header is missing or not terminated.";
+            return false;
         }
 
-        this.Name = Encoding.UTF8.GetString(data[header.Length..endOfHeader]);
+        var name = data[header.Length..endOfHeader];
 
         data = data.Slice(endOfHeader + 1);
+
+        GitSignature? tagger = null;
 
         header = "tagger "u8;
         if (data.StartsWith(header))
         {
             if ((endOfHeader = data.IndexOf((byte)'\n')) < 0)
-                throw new GitInvalidObjectException();
-
-            if (!GitSignature.TryParse(data[header.Length..endOfHeader], out var sig))
             {
-                throw new GitInvalidObjectException();
+                error = "Git Tag 'tagger' header is not terminated.";
+                return false;
             }
 
-            this.Tagger = sig;
+            var signature = data[header.Length..endOfHeader];
+
+            if (target != null)
+            {
+                if (!GitSignature.TryParseStored(signature, out var parsed))
+                {
+                    error = "Git Tag 'tagger' header is malformed.";
+                    return false;
+                }
+
+                tagger = parsed;
+            }
+            else if (!GitSignature.CanParseStored(signature))
+            {
+                error = "Git Tag 'tagger' header is malformed.";
+                return false;
+            }
+
             data = data.Slice(endOfHeader + 1);
         }
 
-        if (!data.IsEmpty)
+        bool hasMessage = !data.IsEmpty;
+
+        if (hasMessage)
         {
             if (data[0] != '\n')
             {
                 int position = data.IndexOf("\n\n"u8);
 
                 if (position < 0)
-                    throw new GitInvalidObjectException();
+                {
+                    error = "Git Tag contains no message.";
+                    return false;
+                }
 
                 data = data.Slice(position + 2);
             }
@@ -140,9 +168,19 @@ public sealed class GitTag : GitObject
             {
                 data = data.Slice(1);
             }
-
-            this.Message = Encoding.UTF8.GetString(data);
         }
+
+        if (target != null)
+        {
+            target.target = targetId;
+            target.TargetType = targetType;
+            target.Name = Encoding.UTF8.GetString(name);
+            target.Tagger = tagger;
+            target.Message = hasMessage ? Encoding.UTF8.GetString(data) : null;
+        }
+
+        error = null;
+        return true;
     }
 
     internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
@@ -152,9 +190,14 @@ public sealed class GitTag : GitObject
         this.Parse(obj.ObjectData, oidType);
     }
 
+    /// <summary>
+    /// Determines whether a name can be used for a new tag. As in git, a tag name may not start with a dash (it would
+    /// look like a command-line option) and may not be <c>HEAD</c>, on top of being a valid reference name under
+    /// <c>refs/tags/</c>.
+    /// </summary>
     public static bool IsValidTagName(string? tagName)
     {
-        if (!string.IsNullOrEmpty(tagName) && !tagName.StartsWith('-'))
+        if (!string.IsNullOrEmpty(tagName) && !tagName.StartsWith('-') && tagName != "HEAD")
         {
             return GitReference.IsReferenceNameValid(Constants.RefsTagsDir + tagName);
         }

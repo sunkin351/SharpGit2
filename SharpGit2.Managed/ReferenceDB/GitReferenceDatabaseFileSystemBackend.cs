@@ -742,7 +742,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                 end = remaining.Length;
             }
 
-            if (!GitSignature.TryParse(remaining.Slice(0, end), out entry.Committer))
+            if (!GitSignature.TryParseStored(remaining.Slice(0, end), out entry.Committer))
             {
                 continue;
             }
@@ -978,14 +978,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         writer.Write(span.Slice(0, written));
         writer.Write(' ');
 
-        if (committer.TryFormat(span, out written, "tc"))
-        {
-            writer.Write(span.Slice(0, written));
-        }
-        else
-        {
-            writer.Write(committer.ToString("tc", null));
-        }
+        WriteSignature(writer, committer);
 
         if (message != null)
         {
@@ -1023,6 +1016,38 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         writer.Write('\n');
     }
 
+    /// <summary>
+    /// Writes a signature in reflog form, using a buffer big enough for any name and email.
+    /// </summary>
+    /// <remarks>
+    /// This does not validate the signature: entries read from an existing reflog must be writable again as they are.
+    /// New signatures are validated before they get here.
+    /// </remarks>
+    private static void WriteSignature(TextWriter writer, GitSignature committer)
+    {
+        int length = committer.MaxFormattedLength;
+        char[]? rented = null;
+
+        Span<char> span = length <= 256
+            ? stackalloc char[256]
+            : (rented = ArrayPool<char>.Shared.Rent(length));
+
+        try
+        {
+            bool success = committer.TryFormat(span, out int written, "tc");
+            Debug.Assert(success);
+
+            writer.Write(span.Slice(0, written));
+        }
+        finally
+        {
+            if (rented != null)
+            {
+                ArrayPool<char>.Shared.Return(rented);
+            }
+        }
+    }
+
     // This is marked `internal` to allow unit testing
     internal static void SerializeReflogEntry(
         IBufferWriter<char> buffer,
@@ -1048,14 +1073,11 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         buffer.Advance(toAdvance + 1);
 
-        if (committer.TryFormat(buffer.GetSpan(64), out written, "tc"))
-        {
-            buffer.Advance(written);
-        }
-        else
-        {
-            buffer.Write(committer.ToString(true));
-        }
+        // GetSpan guarantees at least this many characters, which is enough for any signature.
+        success = committer.TryFormat(buffer.GetSpan(committer.MaxFormattedLength), out written, "tc");
+        Debug.Assert(success);
+
+        buffer.Advance(written);
 
         if (message != null)
         {
