@@ -235,8 +235,9 @@ internal class GitParser : IDisposable
 
         var remaining = this.GetRemainingLine();
 
+        // Only the ID itself is parsed; the rest of the line follows it
         if (remaining.Length >= hexSize
-            && GitObjectID.TryParsePrefix(remaining, out result, out ushort nibbleLen, type)
+            && GitObjectID.TryParsePrefix(remaining[..hexSize], out result, out ushort nibbleLen, type)
             && nibbleLen == hexSize)
         {
             bool success = this.AdvanceCount(hexSize);

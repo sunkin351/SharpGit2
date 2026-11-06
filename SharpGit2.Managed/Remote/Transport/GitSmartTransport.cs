@@ -21,7 +21,7 @@ public sealed class GitSmartTransport : GitTransport
 
     public GitRemote Owner { get; }
 
-    public Uri? Url { get; private set; }
+    public string? Url { get; private set; }
 
     internal GitRemoteConnectOptionsInternal connectOptions;
 
@@ -34,13 +34,14 @@ public sealed class GitSmartTransport : GitTransport
     private GitValueList<GitRemoteHead> heads = new(16);
     private GitValueList<GitPacketAck> common;
     private GitValueList<GitObjectID> shallowRoots;
-    private volatile int cancelled;
+    private int cancelled;
     private Action<long>? packetSizeCallback;
     private bool rpc;
     private bool haveRefs;
     private bool connected;
     private bool disposed;
     private readonly byte[] buffer = new byte[ushort.MaxValue + 1];
+    private PacketParseData parseData;
     private int bufferedSize = 0;
     private bool operationInProgress = false;
 
@@ -91,7 +92,7 @@ public sealed class GitSmartTransport : GitTransport
     }
 
     public override async ValueTask ConnectAsync(
-        Uri url,
+        string url,
         GitDirection direction,
         GitRemoteConnectOptions? options,
         CancellationToken cancelToken = default)
@@ -111,6 +112,7 @@ public sealed class GitSmartTransport : GitTransport
 
         this.ResetStream(true);
 
+        Interlocked.Exchange(ref this.cancelled, 0);
         this.connectOptions = GitRemoteConnectOptions.NormalizeInternal(options, this.Owner.Repository);
         this.Url = url;
         this.direction = direction;
@@ -139,13 +141,20 @@ public sealed class GitSmartTransport : GitTransport
         var symrefs = new List<GitRefSpec>();
         if (TryDetectCapabilities(first, ref this.capabilities, symrefs))
         {
-            if (this.references.Count == 1 && first.Head is { Name: "capabilities^{}", oid.IsZero: true })
+            if (this.references.Count == 1 && first.Head is { Name: "capabilities^{}", Oid.IsZero: true })
             {
                 this.references.Clear();
             }
 
             this.UpdateHeads(symrefs);
         }
+
+        // Later packets (negotiation, report-status) never carry capabilities.
+        this.parseData = new PacketParseData
+        {
+            OidType = this.Owner.Repository?.ObjectIdType ?? this.parseData.OidType,
+            SeenCapabilities = true
+        };
 
         if (this.rpc)
         {
@@ -196,18 +205,36 @@ public sealed class GitSmartTransport : GitTransport
         this.disposed = true;
     }
 
+    /// <summary>
+    /// Applies the connect options to this transport.
+    /// </summary>
     public override void SetConnectOptions(GitRemoteConnectOptions options)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
-        throw new NotImplementedException();
+        if (!this.connected)
+        {
+            throw new GitNetException("Cannot reconfigure a transport that is not connected!");
+        }
+
+        this.connectOptions = GitRemoteConnectOptions.NormalizeInternal(options, this.Owner.Repository);
     }
 
     public override IEnumerable<GitRemoteHead> EnumerateRemoteReferences()
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
+        if (!this.haveRefs)
+        {
+            throw new GitNetException("The transport has not yet loaded the refs!");
+        }
+
         return [.. this.heads.GetSpan()];
+    }
+
+    public override void Cancel()
+    {
+        Interlocked.Exchange(ref this.cancelled, 1);
     }
 
     public override async ValueTask PushAsync(GitPush push, CancellationToken cancellationToken = default)
@@ -268,8 +295,7 @@ public sealed class GitSmartTransport : GitTransport
             // Parse Report
             packetLine.FastClear();
             var sideBandRingBuffer = new NetworkRingBuffer();
-            GitObjectIDType oidType = default;
-            bool seenCapabilities = false;
+            PacketParseData reportParseData = default;
 
             while (true)
             {
@@ -294,7 +320,7 @@ public sealed class GitSmartTransport : GitTransport
 
                         while (reader.Remaining > 0)
                         {
-                            if (!this.TryParsePacket(ref reader, ref oidType, ref seenCapabilities, out var packet2))
+                            if (!TryParsePacket(ref reader, ref reportParseData, out var packet2))
                             {
                                 break;
                             }
@@ -505,13 +531,13 @@ public sealed class GitSmartTransport : GitTransport
             {
                 if (cmp == 0)
                 {
-                    reference.Head.oid = spec.NewOid;
+                    reference.Head.Oid = spec.NewOid;
                 }
                 else if (cmp < 0)
                 {
                     var added = new GitPacketRef()
                     {
-                        Head = new GitRemoteHead() { oid = spec.NewOid, Name = spec.RefSpec.Destination! },
+                        Head = new GitRemoteHead() { Oid = spec.NewOid, Name = spec.RefSpec.Destination! },
                         Capabilities = null
                     };
 
@@ -529,7 +555,7 @@ public sealed class GitSmartTransport : GitTransport
             {
                 var added = new GitPacketRef()
                 {
-                    Head = new GitRemoteHead() { oid = spec.NewOid, Name = spec.RefSpec.Destination! },
+                    Head = new GitRemoteHead() { Oid = spec.NewOid, Name = spec.RefSpec.Destination! },
                     Capabilities = null
                 };
 
@@ -537,7 +563,7 @@ public sealed class GitSmartTransport : GitTransport
             }
         }
 
-        references.RemoveAll(x => ((GitPacketRef)x).Head.oid.IsZero);
+        references.RemoveAll(x => ((GitPacketRef)x).Head.Oid.IsZero);
         references.Sort(sortCompare);
     }
 
@@ -648,7 +674,7 @@ public sealed class GitSmartTransport : GitTransport
 
                 if (i % 20 == 0)
                 {
-                    if (this.cancelled != 0)
+                    if (Volatile.Read(ref this.cancelled) != 0)
                     {
                         throw new OperationCanceledException("The fetch was cancelled by the user!");
                     }
@@ -717,7 +743,7 @@ public sealed class GitSmartTransport : GitTransport
 
             writer.Write("0009done\n"u8); // Done packet
 
-            if (this.cancelled != 0)
+            if (Volatile.Read(ref this.cancelled) != 0)
             {
                 throw new OperationCanceledException("The fetch was cancelled!");
             }
@@ -780,16 +806,13 @@ public sealed class GitSmartTransport : GitTransport
 
     private async ValueTask<GitPacket> ReceivePacketAsync(CancellationToken cancellationToken)
     {
-        var oidType = this.Owner.Repository?.ObjectIdType ?? GitObjectIDType.SHA1;
-        bool seenCapabilities = true;
-
         while (true)
         {
             if (this.bufferedSize > 0)
             {
                 var reader = new SequenceReader<byte>(new ReadOnlySequence<byte>(this.buffer, 0, this.bufferedSize));
 
-                if (this.TryParsePacket(ref reader, ref oidType, ref seenCapabilities, out GitPacket? packet))
+                if (TryParsePacket(ref reader, ref this.parseData, out GitPacket? packet))
                 {
                     int consumed = (int)reader.Consumed;
 
@@ -813,10 +836,9 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
-    private bool TryParsePacket(
+    internal static bool TryParsePacket(
         ref SequenceReader<byte> reader,
-        ref GitObjectIDType oidType,
-        ref bool seenCapabilities,
+        ref PacketParseData parseData,
         [NotNullWhen(true)] out GitPacket? packet)
     {
         InlineArray4<byte> hexLength = default;
@@ -927,7 +949,7 @@ public sealed class GitSmartTransport : GitTransport
                         span = poolArray.AsSpan(0, length2);
                     }
 
-                    packet = ParseTextPacket(span, ref oidType, ref seenCapabilities);
+                    packet = ParseTextPacket(span, ref parseData);
                 }
                 finally
                 {
@@ -945,9 +967,11 @@ public sealed class GitSmartTransport : GitTransport
 
         static GitPacket ParseTextPacket(
             ReadOnlySpan<byte> span,
-            ref GitObjectIDType oidType,
-            ref bool seenCapabilities)
+            ref PacketParseData parseData)
         {
+            // Before the first ref line the object format is unknown; SHA-1 is git's default.
+            var oidType = parseData.OidType ?? GitObjectIDType.SHA1;
+
             switch ((char)span[0])
             {
                 case 'A':
@@ -1123,15 +1147,16 @@ public sealed class GitSmartTransport : GitTransport
                 case 's':
                     if (span.StartsWith("shallow"u8))
                     {
-                        if (span.Length <= 8 || span[8] != ' '
-                                             || span.Length - 8 != oidType.HexSize)
+                        if (span.Length <= 8 || span[7] != ' '
+                                             || span.Length - 8 != oidType.HexSize
+                                             || !GitObjectID.TryParse(span[8..], out var shallowId, oidType))
                         {
                             throw new GitNetException("Invalid shallow packet line!");
                         }
 
                         return new GitPacketShallow()
                         {
-                            Oid = GitObjectID.Parse(span[8..])
+                            Oid = shallowId
                         };
                     }
 
@@ -1139,14 +1164,14 @@ public sealed class GitSmartTransport : GitTransport
             }
 
             // Ref Packet
-            string? capabilities = ParseRefPacket(span, ref oidType, ref seenCapabilities, out var head, out string name);
+            string? capabilities = ParseRefPacket(span, ref parseData, out var head, out string name);
 
             return new GitPacketRef()
             {
                 Capabilities = capabilities,
                 Head = new GitRemoteHead()
                 {
-                    oid = head,
+                    Oid = head,
                     Name = name
                 }
             };
@@ -1154,13 +1179,12 @@ public sealed class GitSmartTransport : GitTransport
 
         static string? ParseRefPacket(
             ReadOnlySpan<byte> span,
-            ref GitObjectIDType oidType,
-            ref bool seenCapabilities,
+            ref PacketParseData parseData,
             out GitObjectID head,
             out string name)
         {
             int idx;
-            if (!seenCapabilities)
+            if (!parseData.SeenCapabilities)
             {
                 int capsIndex = span.IndexOf(byte.MinValue);
 
@@ -1217,16 +1241,17 @@ public sealed class GitSmartTransport : GitTransport
                     }
                 }
 
-                if (oidType == default)
+                if (parseData.OidType is not { } localOidType)
                 {
-                    oidType = remoteOidType;
+                    parseData.OidType = remoteOidType;
                 }
-                else if (oidType != remoteOidType)
+                else if (localOidType != remoteOidType)
                 {
-                    throw new GitNetException($"The local object format {oidType} does not match the remote object format {remoteOidType}!");
+                    throw new GitNetException($"The local object format {localOidType} does not match the remote object format {remoteOidType}!");
                 }
             }
 
+            var oidType = parseData.OidType ?? GitObjectIDType.SHA1;
             int oidHexSize = oidType.HexSize;
 
             var line = span;
@@ -1255,7 +1280,7 @@ public sealed class GitSmartTransport : GitTransport
             string? capabilities = null;
             if (idx >= 0)
             {
-                if (seenCapabilities)
+                if (parseData.SeenCapabilities)
                 {
                     throw new GitNetException("Unexpected capabilities on REF packet line!");
                 }
@@ -1266,7 +1291,7 @@ public sealed class GitSmartTransport : GitTransport
 
             name = Encoding.UTF8.GetString(line);
 
-            seenCapabilities = true;
+            parseData.SeenCapabilities = true;
             return capabilities;
         }
     }
@@ -1358,7 +1383,7 @@ public sealed class GitSmartTransport : GitTransport
                 int received;
                 do
                 {
-                    if (this.cancelled != 0)
+                    if (Volatile.Read(ref this.cancelled) != 0)
                     {
                         throw new OperationCanceledException("The fetch was cancelled by the user!");
                     }
@@ -1379,7 +1404,7 @@ public sealed class GitSmartTransport : GitTransport
                 {
                     var packet = await this.ReceivePacketAsync(cancelToken).ConfigureAwait(false);
 
-                    if (this.cancelled != 0)
+                    if (Volatile.Read(ref this.cancelled) != 0)
                     {
                         throw new OperationCanceledException();
                     }
@@ -1420,6 +1445,9 @@ public sealed class GitSmartTransport : GitTransport
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
         this.references.Clear();
+
+        // The advertisement starts with an unknown object format, and the first ref line carries the capabilities.
+        this.parseData = default;
 
         int flush = 0;
 
@@ -1819,7 +1847,7 @@ public sealed class GitSmartTransport : GitTransport
         {
             var builderDest = new Utf8BufferBuilder(buffer);
 
-            var oidType = fetchData.Refs.Length > 0 ? fetchData.Refs[0].oid.IdType : GitObjectIDType.SHA1;
+            var oidType = fetchData.Refs.Length > 0 ? fetchData.Refs[0].Oid.IdType : GitObjectIDType.SHA1;
 
             var oidHexSize = oidType.HexSize;
 
@@ -1838,7 +1866,7 @@ public sealed class GitSmartTransport : GitTransport
             {
                 for (; i < refs.Length; ++i)
                 {
-                    if (!refs[i].Local)
+                    if (!refs[i].IsLocal)
                     {
                         break;
                     }
@@ -1848,7 +1876,7 @@ public sealed class GitSmartTransport : GitTransport
 
                 builder.Write("want "u8);
 
-                builder.Write(head.oid);
+                builder.Write(head.Oid);
 
                 // Prefer multi_ack_detailed
                 if (this.MultiAckDetailed)
@@ -1910,13 +1938,13 @@ public sealed class GitSmartTransport : GitTransport
 
             for (; i < refs.Length; ++i)
             {
-                if (refs[i].Local)
+                if (refs[i].IsLocal)
                 {
                     continue;
                 }
 
                 builder.Write("want "u8);
-                builder.Write(refs[i].oid);
+                builder.Write(refs[i].Oid);
                 builder.Write('\n');
                 builder.Flush();
 
@@ -1961,9 +1989,16 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
+    /// <summary>
+    /// The state kept while parsing packets: the object ID type and whether the capabilities have been seen.
+    /// </summary>
     internal struct PacketParseData
     {
-        public GitObjectIDType OidType;
+        /// <summary>
+        /// The object format, or null when not known yet (before the first ref line).
+        /// </summary>
+        public GitObjectIDType? OidType;
+
         public bool SeenCapabilities;
     }
 }

@@ -113,6 +113,23 @@ public class ShallowRepositoryTests : SharpGit2RepositoryTestBase
         Assert.Equal([HeadOid, ShallowOid], GraftedRepositoryTests.Reachable(this.Repository, in head.DirectTarget));
     }
 
+    [Fact(DisplayName = "Shallow: a revision walk stops at the shallow boundary")]
+    public void RevWalkBehavior()
+    {
+        // The revwalk behavior of a shallow repository
+        this.InitSandbox(nameof(ShallowRepositoryTests), null, "shallow.git");
+
+        var walk = new GitRevWalk(this.Repository);
+        walk.PushHead();
+
+        Assert.True(walk.Next(out var oid1));
+        Assert.True(walk.Next(out var oid2));
+        Assert.False(walk.Next(out _));
+
+        Assert.Equal(HeadOid, oid1.ToString());
+        Assert.Equal(ShallowOid, oid2.ToString());
+    }
+
     [Fact(DisplayName = "Shallow: a shallow boundary commit has no parents")]
     public void GraftedObject()
     {

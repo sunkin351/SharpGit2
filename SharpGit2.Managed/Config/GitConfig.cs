@@ -69,6 +69,12 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return config;
     }
 
+    private ref struct RenameNewSectionData(ReadOnlySpan<char> section, string newSection)
+    {
+        public ReadOnlySpan<char> Section = section;
+        public string NewSection = newSection;
+    }
+
     internal static void RenameSection(GitRepository repo, string oldSectionName, string? newSectionName)
     {
         ArgumentNullException.ThrowIfNull(repo);
@@ -78,17 +84,32 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
         var config = repo.Config;
 
-        if (newSectionName != null
-            && (newSectionName.ContainsAnyExcept(_allowedCharacters) || newSectionName.StartsWith('-')))
+        // Only the section part (before the first '.') is validated and lowercased; the subsection (e.g. a remote
+        // name) keeps its case and may hold any character.
+        string? replacement = null;
+        if (newSectionName != null)
         {
-            throw new ArgumentException($"Invalid config section '{newSectionName}'");
-        }
+            int dot = newSectionName.IndexOf('.');
+            var section = dot < 0 ? newSectionName.AsSpan() : newSectionName.AsSpan(0, dot);
 
-        string? replacement = newSectionName == null ? null : string.Create(newSectionName.Length + 1, newSectionName, (output, input) =>
-        {
-            input.ToLowerInvariant(output);
-            output[input.Length] = '.';
-        });
+            if (section.IsEmpty || section.ContainsAnyExcept(_allowedCharacters) || section.StartsWith('-'))
+            {
+                throw new ArgumentException($"Invalid config section '{newSectionName}'");
+            }
+
+            replacement = string.Create(
+                newSectionName.Length + 1,
+                new RenameNewSectionData(section, newSectionName),
+                (output, input) =>
+                {
+                    input.Section.ToLowerInvariant(output);
+
+                    input.NewSection.AsSpan(input.Section.Length).CopyTo(output[input.Section.Length..]);
+
+                    output[^1] = '.';
+                });
+            //replacement = string.Concat(section.ToString().ToLowerInvariant(), newSectionName.AsSpan(section.Length), ".");
+        }
 
         foreach (var entry in config)
         {

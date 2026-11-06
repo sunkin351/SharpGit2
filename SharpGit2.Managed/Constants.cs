@@ -23,6 +23,7 @@ internal static class Constants
     public const UnixFileMode FileModeReadWritePermissions = (UnixFileMode)(6 * 64 + 6 * 8 + 6); // 0666
 
     public const string GitHeadFile = "HEAD";
+    public const string GitFetchHeadFile = "FETCH_HEAD";
     public const string GitDirFile = "gitdir";
     public const string CommonDirFile = "commondir";
 

@@ -1,5 +1,4 @@
 ﻿using System.Collections.Immutable;
-using System.Diagnostics;
 
 using JetBrains.Annotations;
 
@@ -23,7 +22,7 @@ public enum GitRemoteAutoTagOption
 /// WARNING: GitRemote objects are not thread-safe. These objects should only be used in a single thread or async context.
 /// </summary>
 [PublicAPI]
-public sealed class GitRemote : IDisposable, ICloneable
+public sealed partial class GitRemote : IDisposable, ICloneable
 {
     public GitRepository? Repository { get; }
 
@@ -33,81 +32,163 @@ public sealed class GitRemote : IDisposable, ICloneable
     /// The url used for connecting to the remote repository.
     /// </summary>
     /// <remarks>
+    /// This is a URL ("https://...", "file://..."), an scp-like SSH address ("user@host:path") or a local path,
+    /// so it is kept as a string rather than a <see cref="Uri"/>.<br/>
     /// Setting this property will only set it for this object instance.
-    /// To set it permanently for all future queries, use <see cref="GitRepository.RemoteCollection.SetUrl(string, Uri)"/>
+    /// To set it permanently for all future queries, use <see cref="GitRepository.RemoteCollection.SetUrl(string, string?)"/>
     /// </remarks>
-    public Uri? Url { get; set; }
+    public string? Url { get; set; }
 
-    public Uri? PushUrl { get; set; }
+    /// <summary>
+    /// The url used for pushing to the remote repository, or null to push to <see cref="Url"/>.
+    /// </summary>
+    /// <remarks>
+    /// Setting this property will only set it for this object instance.
+    /// To set it permanently for all future queries, use <see cref="GitRepository.RemoteCollection.SetPushUrl(string, string?)"/>
+    /// </remarks>
+    public string? PushUrl { get; set; }
 
     internal List<GitRemoteHead> references = new(32);
     internal GitValueList<GitRefSpec> referenceSpecs = new(2);
     internal GitValueList<GitRefSpec> activeRefSpecs = new(2);
     internal GitValueList<GitRefSpec> passiveRefSpecs = new(2);
-    internal GitValueList<GitRemoteHead> localHeads;
+    internal List<GitRemoteHead> localHeads = [];
     internal GitTransport? transport;
     internal GitPush? push;
-    internal GitIndexerProgress stats;
+    internal GitIndexerProgress stats = new();
     internal bool needPack;
     internal GitRemoteAutoTagOption downloadTags;
     internal bool pruneRefs;
-    internal int passedRefSpecs;
+    internal bool passedRefSpecs;
     internal GitFetchNegotiation negotiation;
 
-    public ImmutableArray<GitRefSpec> FetchRefSpecs { get; }
+    /// <summary>
+    /// The fetch refspecs of this remote, as written.
+    /// </summary>
+    public ImmutableArray<string> FetchRefSpecs => this.CopyRefSpecs(push: false);
 
-    public ImmutableArray<string> PushRefSpecs { get; }
+    /// <summary>
+    /// The push refspecs of this remote, as written.
+    /// </summary>
+    public ImmutableArray<string> PushRefSpecs => this.CopyRefSpecs(push: true);
 
-    public int RefSpecCount { get; }
+    /// <summary>
+    /// The number of refspecs (fetch and push) of this remote.
+    /// </summary>
+    public int RefSpecCount => this.referenceSpecs.Count;
 
-    public bool Connected { get; }
+    /// <summary>
+    /// Whether tags are downloaded when fetching.
+    /// </summary>
+    /// <remarks>
+    /// To change it in the configuration, use <see cref="GitRepository.RemoteCollection.SetAutoTag"/>.
+    /// </remarks>
+    public GitRemoteAutoTagOption AutoTag => this.downloadTags;
 
-    internal GitObjectIDType ObjectIDType => throw new NotImplementedException();
+    /// <summary>
+    /// Whether remote-tracking references that no longer exist on the remote are removed when fetching.
+    /// </summary>
+    public bool PruneRefs => this.pruneRefs;
 
-    internal GitRemoteCapabilities Capabilities => throw new NotImplementedException();
+    /// <summary>
+    /// Whether the remote is connected.
+    /// </summary>
+    public bool Connected => this.transport?.IsConnected ?? false;
+
+    /// <summary>
+    /// The object format of the remote repository.
+    /// </summary>
+    /// <remarks>Still available after <see cref="Disconnect"/>.</remarks>
+    /// <exception cref="GitNetException">The remote has never connected.</exception>
+    public GitObjectIDType ObjectIdType => this.TransportOrThrow().OidType;
+
+    /// <summary>
+    /// The capabilities of the remote.
+    /// </summary>
+    /// <exception cref="GitNetException">The remote has never connected.</exception>
+    public GitRemoteCapabilities Capabilities => this.TransportOrThrow().Capabilities;
 
     private bool operationInProgress;
 
-    internal GitRemote(GitRepository? repo, string? name, Uri? url, Uri? pushUrl, GitRemoteAutoTagOption downloadTags)
+    internal GitRemote(GitRepository? repo, string? name, string? url, string? pushUrl, GitRemoteAutoTagOption downloadTags)
     {
         this.Repository = repo;
         this.Name = name;
         this.Url = url;
         this.PushUrl = pushUrl;
+        this.downloadTags = downloadTags;
     }
 
+    /// <summary>
+    /// Disconnects and frees the transport.
+    /// </summary>
     public void Dispose()
     {
-        throw new NotImplementedException();
+        if (this.transport is { } transport)
+        {
+            this.Disconnect();
+
+            transport.Dispose();
+            this.transport = null;
+        }
     }
 
+    /// <summary>
+    /// Gets the refspec at <paramref name="index"/>.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not less than
+    /// <see cref="RefSpecCount"/>.</exception>
     public GitRefSpec GetRefSpec(int index)
     {
-        throw new NotImplementedException();
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, this.referenceSpecs.Count);
+
+        return this.referenceSpecs[index];
     }
 
-    public static GitRemote CreateAnonymous(GitRepository repo, string url)
+    private ImmutableArray<string> CopyRefSpecs(bool push)
     {
-        ArgumentNullException.ThrowIfNull(repo);
+        var builder = ImmutableArray.CreateBuilder<string>(this.referenceSpecs.Count);
 
-        return Create(repo, null, new Uri(url), null, default);
+        foreach (var spec in this.referenceSpecs)
+        {
+            if (spec.Push == push)
+            {
+                builder.Add(spec.InputString);
+            }
+        }
+
+        return builder.ToImmutable();
     }
 
-    public static GitRemote CreateAnonymous(GitRepository repo, Uri url)
+    private GitTransport TransportOrThrow()
+    {
+        return this.transport ?? throw new GitNetException("This remote has never connected!");
+    }
+
+    /// <summary>
+    /// Creates an in-memory remote without a name, which is not saved to the repository configuration.
+    /// </summary>
+    public static GitRemote CreateAnonymous(GitRepository repo, string url)
     {
         ArgumentNullException.ThrowIfNull(repo);
 
         return Create(repo, null, url, null, default);
     }
 
-    public static GitRemote CreateDetached(string url) => CreateDetached(new Uri(url));
-
-    public static GitRemote CreateDetached(Uri url)
+    /// <summary>
+    /// Creates a remote without a repository. Only connecting and listing the remote's references are possible.
+    /// </summary>
+    public static GitRemote CreateDetached(string url)
     {
         return Create(null, null, url, null, default);
     }
 
-    internal static GitRemote Create(GitRepository? repository, string? remoteName, Uri url, string? fetchSpec, GitRemoteCreateFlags flags)
+    /// <summary>
+    /// Creates a remote from its parts, checking that the name is valid and that the repository has no
+    /// remote of that name yet.
+    /// </summary>
+    internal static GitRemote Create(GitRepository? repository, string? remoteName, string url, string? fetchSpec, GitRemoteCreateFlags flags)
     {
         ArgumentNullException.ThrowIfNull(url);
 
@@ -121,83 +202,80 @@ public sealed class GitRemote : IDisposable, ICloneable
             }
         }
 
-        GitConfig? configReadOnly = null, configReadWrite = null;
+        string canonicalUrl = CanonicalizeUrl(url);
 
-        try
+        // TODO: Without a repository, 'insteadOf' should also use the global and system configuration.
+        using var configReadOnly = repository?.Config.CreateSnapshot();
+
+        var remote = new GitRemote(repository, remoteName, null, null,
+            remoteName == null ? GitRemoteAutoTagOption.None : GitRemoteAutoTagOption.Auto);
+
+        if (configReadOnly != null && (flags & GitRemoteCreateFlags.SkipInsteadOf) == 0)
         {
-            if (repository != null)
-            {
-                configReadWrite = repository.Config;
-                configReadOnly = configReadWrite.CreateSnapshot();
-            }
+            remote.Url = ApplyInsteadOf(configReadOnly, canonicalUrl, GitDirection.Fetch, true);
+            remote.PushUrl = ApplyInsteadOf(configReadOnly, canonicalUrl, GitDirection.Push, false);
+        }
+        else
+        {
+            remote.Url = canonicalUrl;
+        }
 
-            var remote = new GitRemote(repository, remoteName, null, null,
-                remoteName == null ? GitRemoteAutoTagOption.None : GitRemoteAutoTagOption.Auto);
+        if (remoteName != null && repository != null)
+        {
+            repository.Config.Set($"remote.{remoteName}.url", canonicalUrl);
+        }
 
-            if (configReadOnly != null && (flags & GitRemoteCreateFlags.SkipInsteadOf) == 0)
-            {
-                remote.Url = ApplyInsteadOf(configReadOnly, url, GitDirection.Fetch, true);
-                remote.PushUrl = ApplyInsteadOf(configReadOnly, url, GitDirection.Push, false);
-            }
-            else
-            {
-                remote.Url = url;
-            }
+        if (fetchSpec != null || (remoteName != null && (flags & GitRemoteCreateFlags.SkipDefaultFetchSpec) == 0))
+        {
+            fetchSpec ??= DefaultFetchSpecForName(remoteName);
 
-            if (repository != null)
+            remote.referenceSpecs.Add(GitRefSpec.Parse(fetchSpec, true));
+
+            // Only written for named remotes with a repository
+            if (remoteName != null && repository != null)
             {
-                if (remoteName != null)
+                repository.Config.SetMultiVar($"remote.{remoteName}.fetch", "$^", fetchSpec);
+
+                bool? prune = configReadOnly!.GetBoolean($"remote.{remoteName}.prune") ?? configReadOnly.GetBoolean("fetch.prune");
+
+                if (prune.HasValue)
                 {
-                    configReadWrite!.Set($"remote.{remoteName}.url", url.ToString());
-                }
-
-                if (fetchSpec != null || (remoteName != null && (flags & GitRemoteCreateFlags.SkipDefaultFetchSpec) == 0))
-                {
-                    fetchSpec ??= DefaultFetchSpecForName(remoteName);
-
-                    remote.referenceSpecs.Add(GitRefSpec.Parse(fetchSpec, true));
-
-                    configReadWrite!.SetMultiVar($"remote.{remote}.fetch", "$^", fetchSpec);
-
-                    bool? prune = configReadOnly!.GetBoolean($"remote.{remoteName}.prune") ?? configReadOnly.GetBoolean("fetch.prune");
-
-                    if (prune.HasValue)
-                    {
-                        remote.pruneRefs = prune.GetValueOrDefault();
-                    }
-
-                    foreach (var spec in remote.referenceSpecs)
-                    {
-                        spec.DoWhatIMeanOnce(remote.references, ref remote.activeRefSpecs);
-                    }
+                    remote.pruneRefs = prune.GetValueOrDefault();
                 }
             }
 
-            return remote;
+            foreach (var spec in remote.referenceSpecs)
+            {
+                spec.DoWhatIMeanOnce(remote.references, ref remote.activeRefSpecs);
+            }
         }
-        finally
-        {
-            configReadOnly?.Dispose();
-        }
+
+        return remote;
     }
 
-    private static string DefaultFetchSpecForName(ReadOnlySpan<char> name)
+    /// <summary>
+    /// Canonicalizes a remote URL: on Windows, a UNC path is turned into //server/path form.
+    /// </summary>
+    internal static string CanonicalizeUrl(string url)
+    {
+        if (string.IsNullOrEmpty(url))
+        {
+            throw new ArgumentException("Cannot set an empty URL!", nameof(url));
+        }
+
+        // Convert a UNC path like \\server\path to //server/path, as core git does.
+        if (OperatingSystem.IsWindows()
+            && url.Length > 2 && url[0] == '\\' && url[1] == '\\' && char.IsAsciiLetterOrDigit(url[2]))
+        {
+            return url.Replace('\\', '/');
+        }
+
+        return url;
+    }
+
+    internal static string DefaultFetchSpecForName(ReadOnlySpan<char> name)
     {
         return $"+refs/heads/*:refs/remotes/{name}/*";
-    }
-
-    internal static Uri? ApplyInsteadOf(GitConfig config, Uri url, GitDirection direction, bool useDefaultIfEmpty)
-    {
-        string current = url.ToString();
-
-        string? result = ApplyInsteadOf(config, current, direction, useDefaultIfEmpty);
-
-        if (result == null)
-        {
-            return null;
-        }
-
-        return result == current ? url : new Uri(result);
     }
 
     internal static string? ApplyInsteadOf(GitConfig config, string url, GitDirection direction, bool useDefaultIfEmpty)
@@ -258,31 +336,6 @@ public sealed class GitRemote : IDisposable, ICloneable
         }
     }
 
-    internal GitRefSpec? MatchingRefspec(string referenceName)
-    {
-        GitRefSpec? matching = null;
-
-        foreach (var spec in this.activeRefSpecs)
-        {
-            if (spec.Push)
-            {
-                continue;
-            }
-
-            if (spec.SourceMatchesNegative(referenceName))
-            {
-                return null;
-            }
-
-            if (matching == null && spec.SourceMatches(referenceName))
-            {
-                matching = spec;
-            }
-        }
-
-        return matching;
-    }
-
     internal GitRefSpec? MatchingDestinationRefSpec(string referenceName)
     {
         foreach (var spec in this.activeRefSpecs)
@@ -299,51 +352,87 @@ public sealed class GitRemote : IDisposable, ICloneable
         return null;
     }
 
+    /// <summary>
+    /// Opens a connection to the remote.
+    /// </summary>
+    /// <remarks>
+    /// The transport is chosen from <see cref="IGitRemoteCallbacks.GetTransportForRemote"/>, then from the URL.
+    /// Once a transport exists it is reused for later connections.
+    /// </remarks>
     public async Task ConnectAsync(
         GitDirection direction,
-        GitRemoteConnectOptions options,
+        GitRemoteConnectOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         var transport = this.transport;
 
-        var url = this.UrlForDirection(direction, options.Callbacks);
+        var url = this.UrlForDirection(direction, options?.Callbacks);
 
-        transport ??= options.Callbacks?.GetTransportForRemote(this, url) ?? GitTransport.Create(this, url);
+        transport ??= options?.Callbacks?.GetTransportForRemote(this, url) ?? GitTransport.Create(this, url);
 
-        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            await transport.ConnectAsync(url, direction, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // The transport is freed when connecting fails
+            transport.Dispose();
 
-        await transport.ConnectAsync(url, direction, options, cancellationToken).ConfigureAwait(false);
+            if (transport == this.transport)
+            {
+                this.transport = null;
+            }
+
+            throw;
+        }
 
         this.transport = transport;
     }
 
+    /// <summary>
+    /// Asks a running download or upload to stop.
+    /// </summary>
+    /// <remarks>
+    /// May be called from another thread. Prefer passing a <see cref="CancellationToken"/> to the operation.
+    /// </remarks>
     public void Stop()
     {
-        throw new NotImplementedException();
+        this.transport?.Cancel();
     }
 
+    /// <summary>
+    /// Closes the connection to the remote.
+    /// </summary>
+    /// <remarks>
+    /// The references advertised by the remote stay available through <see cref="EnumerateRemoteReferences"/>.
+    /// </remarks>
     public void Disconnect()
     {
-        throw new NotImplementedException();
+        if (this.Connected)
+        {
+            this.transport!.Close();
+        }
     }
 
+    /// <summary>
+    /// The references the remote advertised when connecting.
+    /// </summary>
+    /// <exception cref="GitNetException">The remote has never connected.</exception>
     public IEnumerable<GitRemoteHead> EnumerateRemoteReferences()
     {
-        var transport = this.transport ?? throw new InvalidOperationException("This remote is not connected!");
-
-        return transport.EnumerateRemoteReferences();
+        return this.TransportOrThrow().EnumerateRemoteReferences();
     }
 
-    public IAsyncEnumerable<GitRemoteHead> EnumerateRemoteReferencesAsync()
+    /// <inheritdoc cref="EnumerateRemoteReferences"/>
+    public IAsyncEnumerable<GitRemoteHead> EnumerateRemoteReferencesAsync(CancellationToken cancellationToken = default)
     {
-        var transport = this.transport ?? throw new InvalidOperationException("This remote is not connected!");
-
-        return transport.EnumerateRemoteReferencesAsync();
+        return this.TransportOrThrow().EnumerateRemoteReferencesAsync(cancellationToken);
     }
 
-    internal Uri UrlForDirection(GitDirection direction, IGitRemoteCallbacks? callbacks)
+    internal string UrlForDirection(GitDirection direction, IGitRemoteCallbacks? callbacks)
     {
         if (direction is not GitDirection.Fetch and not GitDirection.Push)
         {
@@ -367,7 +456,7 @@ public sealed class GitRemote : IDisposable, ICloneable
         return url;
     }
 
-    internal string HTTPProxy(Uri url)
+    internal string HTTPProxy(string url)
     {
         throw new NotImplementedException();
     }
@@ -397,153 +486,59 @@ public sealed class GitRemote : IDisposable, ICloneable
         return match;
     }
 
-    internal GitRefSpec? MatchDestinationRefSpec(string referenceName)
+    /// <summary>
+    /// Gets the name of the remote's default branch (e.g. "refs/heads/main").
+    /// </summary>
+    /// <remarks>
+    /// The name comes from HEAD's symbolic target when the remote sent one. Otherwise it is guessed from the branches
+    /// that point at the same commit as HEAD, preferring the local default branch name. The remote must have been connected.
+    /// </remarks>
+    /// <returns>The branch name, or null when the remote has no HEAD or no branch matches it.</returns>
+    /// <exception cref="GitNetException">The remote has never connected.</exception>
+    public string? GetDefaultBranch()
     {
-        foreach (var spec in this.activeRefSpecs)
+        var heads = this.EnumerateRemoteReferences().ToList();
+
+        if (heads.Count == 0 || heads[0].Name != Constants.GitHeadFile)
         {
-            if (spec.Push)
+            return null;
+        }
+
+        // HEAD is the first head, so when it names its target, that is the answer
+        if (heads[0].SymRefTarget is { } target)
+        {
+            return target;
+        }
+
+        // Without symref information, look for the branches pointing at HEAD's commit. Return
+        // the first one, unless the local default branch is one of them.
+        string localDefault = this.Repository?.GetInitialBranch() ?? Constants.RefsHeadsDir + Constants.GitDefaultBranch;
+        var headId = heads[0].Oid;
+        GitRemoteHead? guess = null;
+
+        for (int i = 1; i < heads.Count; ++i)
+        {
+            var head = heads[i];
+
+            if (head.Oid != headId || !head.Name.StartsWith(Constants.RefsHeadsDir, StringComparison.Ordinal))
             {
                 continue;
             }
 
-            if (spec.DestinationMatches(referenceName))
+            if (guess == null)
             {
-                return spec;
-            }
-        }
-
-        return null;
-    }
-
-    internal string GetDefaultBranch()
-    {
-        throw new NotImplementedException();
-    }
-
-    internal ValueTask NegotiateFetchAsync(in GitFetchOptions options, CancellationToken cancelToken = default)
-    {
-        var transport = this.transport;
-
-        Debug.Assert(transport != null);
-
-        this.needPack = false;
-
-        this.FilterWants(in options);
-
-        if (!this.needPack)
-        {
-            return ValueTask.CompletedTask;
-        }
-
-        return transport.NegotiateFetchAsync(
-            this.Repository,
-            this.negotiation with { Refs = [.. this.references], ShallowRoots = this.Repository?.GetShallowRoots() ?? [] },
-            cancelToken);
-    }
-
-    private static readonly GitRefSpec FetchTagsSpec = GitRefSpec.Parse("refs/tags/*:refs/tags/*", true),
-        HeadSpec = GitRefSpec.Parse("HEAD", true);
-
-    private void FilterWants(in GitFetchOptions options)
-    {
-        var oidMask = GitRemoteCapabilities.TipOID | GitRemoteCapabilities.ReachableOid;
-
-        var tagOpts = options.DownloadTags;
-        if (tagOpts == GitRemoteAutoTagOption.Unspecified)
-        {
-            tagOpts = this.downloadTags;
-        }
-
-        this.references.Clear();
-
-        if (this.activeRefSpecs.Count == 0)
-        {
-            HeadSpec.DoWhatIMeanOnce(this.references, ref this.activeRefSpecs);
-        }
-
-        List<GitRemoteHead> heads = [.. this.EnumerateRemoteReferences()];
-
-        var remoteCapabilities = this.Capabilities;
-
-        // Handle remote heads
-        foreach (var head in heads)
-        {
-            this.MaybeWant(head, tagOpts);
-        }
-
-        int oidHexSize = this.Repository.ObjectIdType.HexSize;
-        foreach (var spec in this.activeRefSpecs)
-        {
-            if (spec.Source.Length != oidHexSize || spec.Source.ContainsAnyExcept(Utilities.HexCharacters))
-            {
+                guess = head;
                 continue;
             }
 
-            if ((remoteCapabilities & oidMask) == 0)
+            if (head.Name == localDefault)
             {
-                throw new GitNetException("Cannot fetch a specific object from the remote repository!");
-            }
-
-            this.MaybeWantOid(spec);
-        }
-
-        this.MarkLocal();
-    }
-
-    private void MarkLocal()
-    {
-        var odb = this.Repository!.ObjectDatabase;
-
-        if (this.negotiation.Depth != 0 /* a depth of 0 means the full history */)
-        {
-            this.needPack = true;
-        }
-        else
-        {
-            bool needPack = false;
-            foreach (var head in this.references)
-            {
-                if (odb.Exists(in head.oid))
-                {
-                    head.Local = true;
-                }
-                else
-                {
-                    needPack = true;
-                }
-            }
-
-            if (needPack) // Original behavior, doesn't write unless it's writing true
-            {
-                this.needPack = true;
+                guess = head;
+                break;
             }
         }
-    }
 
-    private void MaybeWant(GitRemoteHead head, GitRemoteAutoTagOption tagOpts)
-    {
-        GitReference.ThrowIfInvalidReferenceName(head.Name, GitReferenceFormat.AllowOneLevel);
-
-        if ((tagOpts == GitRemoteAutoTagOption.All && FetchTagsSpec.SourceMatches(head.Name)) || this.MatchingRefSpec(head.Name) != null)
-        {
-            this.references.Add(head);
-        }
-    }
-
-    private void MaybeWantOid(GitRefSpec spec)
-    {
-        var head = new GitRemoteHead()
-        {
-            oid = GitObjectID.Parse(spec.Source, this.Repository.ObjectIdType)
-        };
-
-        if (spec.Destination != null)
-        {
-            head.Name = spec.Destination;
-        }
-
-        this.localHeads.Add(head);
-        this.references.Add(head);
+        return guess?.Name;
     }
 
     public GitRemote Clone()

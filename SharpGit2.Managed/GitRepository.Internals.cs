@@ -1855,7 +1855,7 @@ public sealed partial class GitRepository
 
     private static void InitCreateOrigin(GitRepository repository, string url)
     {
-        GitRemote.Create(repository, Constants.GitRemoteOrigin, new Uri(url), null, default);
+        GitRemote.Create(repository, Constants.GitRemoteOrigin, url, null, default);
     }
 
     internal void ConfigMapLookupCacheClear()

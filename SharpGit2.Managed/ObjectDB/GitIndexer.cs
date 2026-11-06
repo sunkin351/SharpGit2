@@ -558,6 +558,12 @@ public sealed class GitIndexer : IDisposable
             {
                 this.CheckConnectivity(entry.Oid, type, contents.WrittenSpan);
             }
+            else if (this.doVerify)
+            {
+                // Every object, blobs included, crosses itself off the expected list. A blob refers to nothing, so its contents
+                // aren't needed for that.
+                this.expectedOids.Remove(entry.Oid);
+            }
 
             this.AddEntry(in entry);
 
@@ -930,7 +936,7 @@ public sealed class GitIndexer : IDisposable
     }
 
     /// <summary>Writes the header of an entry in a pack: its type and size, with the size in groups of 7 bits after the first 4.</summary>
-    private static int WriteObjectHeader(Span<byte> destination, GitObjectType type, long size)
+    internal static int WriteObjectHeader(Span<byte> destination, GitObjectType type, long size)
     {
         int length = 0;
         byte c = (byte)(((int)type << 4) | (int)(size & 15));

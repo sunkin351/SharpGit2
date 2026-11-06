@@ -1,8 +1,9 @@
 ﻿using System.Buffers;
-using System.Diagnostics;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Unicode;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
@@ -10,7 +11,6 @@ using JetBrains.Annotations;
 
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
 
 using ValueCollections;
 
@@ -23,10 +23,9 @@ public sealed class GitTree : GitObject
 {
     internal const StatMode S_IFGITLINK = (StatMode)0xE000;
 
-    private Dictionary<string, GitTreeEntry>? _nameLookup;
+    // Keyed by the raw name bytes, see GitTreeEntry for why.
+    private Dictionary<ImmutableArray<byte>, GitTreeEntry>? _nameLookup;
     private GitValueList<GitTreeEntry> _entryList = new();
-
-    internal override GitObjectType ObjectType => GitObjectType.Tree;
 
     internal GitTree(in GitObjectID oid, GitRepository repository) : base(in oid, repository)
     {
@@ -46,17 +45,10 @@ public sealed class GitTree : GitObject
 
     private GitTreeEntry GetEntryByPath(ReadOnlySpan<char> path, string originalPath)
     {
-        if (this._nameLookup is null or { Count: 0 })
-        {
-            goto EntryDoesNotExist;
-        }
-
-        var lookup = this._nameLookup.GetAlternateLookup<ReadOnlySpan<char>>();
-
         int idx = path.IndexOf('/');
         var name = idx < 0 ? path : path.Slice(0, idx);
 
-        if (!lookup.TryGetValue(name, out var entry))
+        if (!GitTreeEntryNames.TryGet(this._nameLookup, name, out var entry))
         {
             goto EntryDoesNotExist;
         }
@@ -95,6 +87,11 @@ public sealed class GitTree : GitObject
     /// to skip the entry (and, for a tree, its contents) in <see cref="GitTreeWalkMode.Pre"/> mode, or zero to
     /// continue. Positive values are ignored in <see cref="GitTreeWalkMode.Post"/> mode.
     /// </param>
+    /// <remarks>
+    /// The path is text for display: a directory whose name is not valid UTF-8 (see
+    /// <see cref="GitTreeEntry.IsFileNameValidUtf8"/>) appears with U+FFFD in its place. Use the entry's
+    /// <see cref="GitTreeEntry.FileNameBytes"/> when the exact name matters.
+    /// </remarks>
     public void Walk(GitTreeWalkMode mode, Func<string, GitTreeEntry, int> callback)
     {
         ArgumentNullException.ThrowIfNull(callback);
@@ -155,7 +152,7 @@ public sealed class GitTree : GitObject
         {
             ArgumentException.ThrowIfNullOrEmpty(name);
 
-            return this._nameLookup?[name] ?? throw new KeyNotFoundException();
+            return this.GetByName(name) ?? throw new KeyNotFoundException();
         }
     }
 
@@ -181,22 +178,24 @@ public sealed class GitTree : GitObject
             return null;
         }
 
-        GitTreeEntry? entry = null;
-        this._nameLookup?.TryGetValue(name, out entry); // Failing here just means we return null anyway
-        return entry;
+        return this.GetByName(name.AsSpan());
     }
 
+    /// <summary>
+    /// Finds an entry by its name as text. The name is compared as UTF-8 bytes, so it can only match an entry whose
+    /// name is valid UTF-8; use <see cref="GetByName(ReadOnlySpan{byte})"/> for the others.
+    /// </summary>
     public GitTreeEntry? GetByName(ReadOnlySpan<char> name)
     {
-        if (name.IsEmpty)
-        {
-            return null;
-        }
+        return GitTreeEntryNames.TryGet(this._nameLookup, name, out var entry) ? entry : null;
+    }
 
-        GitTreeEntry? value = null;
-        _ = this._nameLookup?.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out value);
-
-        return value;
+    /// <summary>
+    /// Finds an entry by the exact bytes of its name, which may not be valid UTF-8.
+    /// </summary>
+    public GitTreeEntry? GetByName(ReadOnlySpan<byte> name)
+    {
+        return GitTreeEntryNames.TryGet(this._nameLookup, name, out var entry) ? entry : null;
     }
 
     protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
@@ -211,14 +210,14 @@ public sealed class GitTree : GitObject
         public GitRepository Repository { get; }
         public int Count => this.Map.Count;
 
-        private Dictionary<string, GitTreeEntry> Map;
+        private Dictionary<ImmutableArray<byte>, GitTreeEntry> Map;
 
         public Builder(GitRepository repo, GitTree? source = null)
         {
             ArgumentNullException.ThrowIfNull(repo);
 
             this.Repository = repo;
-            this.Map = new Dictionary<string, GitTreeEntry>(8);
+            this.Map = new Dictionary<ImmutableArray<byte>, GitTreeEntry>(8, GitTreeEntryNames.Comparer);
 
             // Entries already in a stored tree are not re-validated (no ODB reads, and legacy modes are preserved
             // as-is). Entries are immutable, so they can be shared with the source tree.
@@ -226,7 +225,7 @@ public sealed class GitTree : GitObject
             {
                 foreach (var entry in source._nameLookup.Values)
                 {
-                    this.Map[entry.FileName] = entry;
+                    this.Map[entry.FileNameBytes] = entry;
                 }
             }
         }
@@ -244,19 +243,19 @@ public sealed class GitTree : GitObject
             }
 
             var entry = new GitTreeEntry(filename, in id, (StatMode)mode);
-            this.Map[filename] = entry;
+            this.Map[entry.FileNameBytes] = entry;
 
             return entry;
         }
 
-        internal GitTreeEntry? Get(string filename)
+        internal GitTreeEntry? Get(ReadOnlySpan<char> filename)
         {
-            return this.Map.TryGetValue(filename, out var value) ? value : null;
+            return GitTreeEntryNames.TryGet(this.Map, filename, out var value) ? value : null;
         }
 
-        internal bool Remove(string filename)
+        internal bool Remove(ReadOnlySpan<char> filename)
         {
-            return this.Map.Remove(filename);
+            return GitTreeEntryNames.Remove(this.Map, filename);
         }
 
         public GitObjectID Write()
@@ -284,7 +283,7 @@ public sealed class GitTree : GitObject
         {
             // Dictionary enumeration will throw if the collection is modified during enumeration.
             // Save the keys we want removed and remove them after we're done finding everything.
-            List<string> toRemove = [];
+            List<ImmutableArray<byte>> toRemove = [];
 
             foreach (var pair in this.Map)
             {
@@ -294,7 +293,7 @@ public sealed class GitTree : GitObject
                 }
             }
 
-            foreach (string key in toRemove)
+            foreach (var key in toRemove)
             {
                 this.Map.Remove(key);
             }
@@ -327,34 +326,19 @@ public sealed class GitTree : GitObject
                 span.Slice(0, length).Reverse();
                 span[length++] = (byte)' ';
 
-                int maxNameLen = Encoding.UTF8.GetMaxByteCount(entry.FileName.Length);
+                buffer.Advance(length);
 
-                if (span.Length - length < maxNameLen + 1)
-                {
-                    buffer.Advance(length);
-                    length = 0;
-                    span = buffer.GetSpan(maxNameLen + 1);
-                }
-
-                length += Encoding.UTF8.GetBytes(entry.FileName, span.Slice(length));
-
-                span[length++] = 0;
-
+                // The name is written exactly as stored, whether or not it is valid UTF-8.
+                var name = entry.FileNameBytes.AsSpan();
                 var oidSpan = ((ReadOnlySpan<byte>)entry.Oid.Id).Slice(0, oidSize);
-                if (oidSpan.TryCopyTo(span.Slice(length)))
-                {
-                    buffer.Advance(length + oidSize);
-                }
-                else
-                {
-                    buffer.Advance(length);
 
-                    span = buffer.GetSpan(oidSpan.Length);
+                span = buffer.GetSpan(name.Length + 1 + oidSpan.Length);
 
-                    oidSpan.CopyTo(span);
+                name.CopyTo(span);
+                span[name.Length] = 0;
+                oidSpan.CopyTo(span.Slice(name.Length + 1));
 
-                    buffer.Advance(oidSpan.Length);
-                }
+                buffer.Advance(name.Length + 1 + oidSpan.Length);
             }
         }
     }
@@ -501,13 +485,6 @@ public sealed class GitTree : GitObject
         }
     }
 
-    internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
-    {
-        Debug.Assert(GitObjectID.Equals(in this.Oid, in obj.Oid));
-
-        this.Parse(obj.RawObject.Data.AsSpan(), oidType);
-    }
-
     /// <summary>
     /// Checks that <paramref name="data"/> is a well-formed tree, without creating any objects.
     /// </summary>
@@ -530,7 +507,7 @@ public sealed class GitTree : GitObject
     {
         int oidSize = oidType.HashSize;
 
-        Dictionary<string, GitTreeEntry>? entries = null;
+        Dictionary<ImmutableArray<byte>, GitTreeEntry>? entries = null;
 
         if (target != null)
         {
@@ -539,7 +516,7 @@ public sealed class GitTree : GitObject
             if (entries is null)
             {
                 // Tree entry names are case-sensitive (byte-wise) in git, regardless of platform or core.ignorecase.
-                entries = new Dictionary<string, GitTreeEntry>(StringComparer.Ordinal);
+                entries = new Dictionary<ImmutableArray<byte>, GitTreeEntry>(GitTreeEntryNames.Comparer);
                 target._nameLookup = entries;
             }
             else
@@ -593,12 +570,12 @@ public sealed class GitTree : GitObject
             if (target != null)
             {
                 var entry = new GitTreeEntry(
-                    Encoding.UTF8.GetString(fileName),
+                    ImmutableArray.Create(fileName),
                     new GitObjectID(oidType, data[..oidSize]),
                     (StatMode)mode);
 
                 // A corrupt tree may contain duplicate names; keep the first for name lookups (the entry list retains all).
-                entries!.TryAdd(entry.FileName, entry);
+                entries!.TryAdd(entry.FileNameBytes, entry);
                 target._entryList.Add(entry);
             }
 
@@ -758,7 +735,7 @@ public sealed class GitTree : GitObject
                 var component = path.Slice(0, slash);
                 var last = stack.Peek();
 
-                var entry = last.Tree?.GetByName(component) ?? last.Builder.Get(component.ToString());
+                var entry = last.Tree?.GetByName(component) ?? last.Builder.Get(component);
 
                 if (entry != null && entry.Type != GitObjectType.Tree)
                 {
@@ -862,17 +839,87 @@ public enum GitTreeWalkMode
     Post
 }
 
+/// <summary>
+/// An entry of a <see cref="GitTree"/>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// In git, an entry's name is a sequence of bytes, not text: it does not have to be valid UTF-8 (trees from before
+/// UTF-8 became the norm, or made on systems using another encoding, contain names such as Latin-1 "café").
+/// So an entry keeps the exact bytes of its name in <see cref="FileNameBytes"/>, and <see cref="FileName"/> is only
+/// a decoded copy for display and for the common case of valid UTF-8. Names are compared, looked up, sorted and
+/// written using the bytes, which avoids three problems that going through a string would cause:
+/// </para>
+/// <list type="number">
+/// <item>
+/// <description>
+/// <b>Rewriting changes history.</b> Decoding replaces invalid bytes with U+FFFD, which encodes back to different
+/// bytes. A tree read and written again, or updated with <see cref="GitTree.CreateUpdated"/>, would get a different
+/// hash, with nothing to say why.
+/// </description>
+/// </item>
+/// <item>
+/// <description>
+/// <b>Distinct names collapse.</b> Two names that differ only in invalid bytes decode to the same string, so a
+/// string-keyed lookup would hide one of them and a builder would drop it.
+/// </description>
+/// </item>
+/// <item>
+/// <description>
+/// <b>Wrong order.</b> Git sorts entries by their bytes. Comparing UTF-16 strings orders some characters differently
+/// (for example U+FF5E before an emoji in UTF-8, but after it in UTF-16), which produces a tree git considers
+/// unsorted.
+/// </description>
+/// </item>
+/// </list>
+/// </remarks>
 [PublicAPI]
 public sealed class GitTreeEntry : IComparable<GitTreeEntry>
 {
+    /// <summary>
+    /// The name decoded as UTF-8, for display. If <see cref="IsFileNameValidUtf8"/> is <see langword="false"/>, invalid
+    /// bytes have been replaced by U+FFFD, so this is not enough to identify the entry: use
+    /// <see cref="FileNameBytes"/>.
+    /// </summary>
     public string FileName { get; }
+
+    /// <summary>
+    /// The exact bytes of the entry's name, as stored in the tree.
+    /// </summary>
+    public ImmutableArray<byte> FileNameBytes { get; }
+
+    /// <summary>
+    /// Whether <see cref="FileNameBytes"/> is valid UTF-8, that is, whether <see cref="FileName"/> is exactly the name.
+    /// </summary>
+    public bool IsFileNameValidUtf8 { get; }
+
     public StatMode FileModeRaw { get; }
 
     internal readonly GitObjectID Oid;
 
+    /// <summary>
+    /// Creates an entry from a name given as text.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="filename"/> contains an unpaired surrogate, which has no UTF-8 encoding.</exception>
     internal GitTreeEntry(string filename, in GitObjectID id, StatMode fileMode)
     {
         this.FileName = filename;
+        this.FileNameBytes = GitTreeEntryNames.Encode(filename, nameof(filename));
+        this.IsFileNameValidUtf8 = true;
+        this.Oid = id;
+        this.FileModeRaw = fileMode;
+    }
+
+    /// <summary>
+    /// Creates an entry from the bytes of its name, as read from a stored tree.
+    /// </summary>
+    internal GitTreeEntry(ImmutableArray<byte> filenameBytes, in GitObjectID id, StatMode fileMode)
+    {
+        var bytes = filenameBytes.AsSpan();
+
+        this.FileNameBytes = filenameBytes;
+        this.IsFileNameValidUtf8 = Utf8.IsValid(bytes);
+        this.FileName = Encoding.UTF8.GetString(bytes);
         this.Oid = id;
         this.FileModeRaw = fileMode;
     }
@@ -900,7 +947,12 @@ public sealed class GitTreeEntry : IComparable<GitTreeEntry>
 
     public int CompareTo(GitTreeEntry? other)
     {
-        return GitPath.ComparePaths(this.FileName, this.IsTree, other!.FileName, other.IsTree, true);
+        if (other is null)
+        {
+            return 1;
+        }
+
+        return GitTreeEntryNames.Compare(this.FileNameBytes.AsSpan(), this.IsTree, other.FileNameBytes.AsSpan(), other.IsTree);
     }
 
     public GitObject ToObject(GitRepository repo)
@@ -936,5 +988,186 @@ public sealed class GitTreeEntry : IComparable<GitTreeEntry>
         }
 
         return GitFileMode.Blob;
+    }
+}
+
+/// <summary>
+/// Handling of tree entry names, which are bytes (see <see cref="GitTreeEntry"/>).
+/// </summary>
+internal static class GitTreeEntryNames
+{
+    private const int StackLimit = 256;
+
+    public static readonly NameComparer Comparer = new();
+
+    /// <summary>
+    /// Encodes a name as UTF-8, refusing a string that has no encoding (an unpaired surrogate) instead of silently
+    /// replacing it with U+FFFD, which would write a different name than the one asked for.
+    /// </summary>
+    public static ImmutableArray<byte> Encode(string name, string paramName)
+    {
+        byte[]? rented = null;
+        int max = Encoding.UTF8.GetMaxByteCount(name.Length);
+
+        Span<byte> buffer = max <= StackLimit
+            ? stackalloc byte[StackLimit]
+            : (rented = ArrayPool<byte>.Shared.Rent(max));
+
+        try
+        {
+            if (!TryEncode(name, buffer, out int written))
+            {
+                throw new ArgumentException(
+                    "The name contains an unpaired surrogate and can not be encoded as UTF-8.",
+                    paramName);
+            }
+
+            return ImmutableArray.Create<byte>(buffer.Slice(0, written));
+        }
+        finally
+        {
+            if (rented != null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    public static bool TryEncode(ReadOnlySpan<char> name, Span<byte> destination, out int written)
+    {
+        return Utf8.FromUtf16(name, destination, out _, out written, replaceInvalidSequences: false)
+               == OperationStatus.Done;
+    }
+
+    /// <summary>
+    /// Finds an entry by a name given as text. A name that has no UTF-8 encoding can not match anything.
+    /// </summary>
+    public static bool TryGet(
+        Dictionary<ImmutableArray<byte>, GitTreeEntry>? entries,
+        ReadOnlySpan<char> name,
+        [NotNullWhen(true)] out GitTreeEntry? entry)
+    {
+        entry = null;
+
+        if (entries is null or { Count: 0 } || name.IsEmpty)
+        {
+            return false;
+        }
+
+        byte[]? rented = null;
+        int max = Encoding.UTF8.GetMaxByteCount(name.Length);
+
+        Span<byte> buffer = max <= StackLimit
+            ? stackalloc byte[StackLimit]
+            : (rented = ArrayPool<byte>.Shared.Rent(max));
+
+        try
+        {
+            return TryEncode(name, buffer, out int written)
+                   && TryGet(entries, buffer.Slice(0, written), out entry);
+        }
+        finally
+        {
+            if (rented != null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    public static bool TryGet(
+        Dictionary<ImmutableArray<byte>, GitTreeEntry>? entries,
+        ReadOnlySpan<byte> name,
+        [NotNullWhen(true)] out GitTreeEntry? entry)
+    {
+        entry = null;
+
+        return entries is not (null or { Count: 0 })
+               && !name.IsEmpty
+               && entries.GetAlternateLookup<ReadOnlySpan<byte>>().TryGetValue(name, out entry);
+    }
+
+    public static bool Remove(Dictionary<ImmutableArray<byte>, GitTreeEntry> entries, ReadOnlySpan<char> name)
+    {
+        if (entries.Count == 0 || name.IsEmpty)
+        {
+            return false;
+        }
+
+        byte[]? rented = null;
+        int max = Encoding.UTF8.GetMaxByteCount(name.Length);
+
+        Span<byte> buffer = max <= StackLimit
+            ? stackalloc byte[StackLimit]
+            : (rented = ArrayPool<byte>.Shared.Rent(max));
+
+        try
+        {
+            return TryEncode(name, buffer, out int written)
+                   && entries.GetAlternateLookup<ReadOnlySpan<byte>>().Remove(buffer.Slice(0, written));
+        }
+        finally
+        {
+            if (rented != null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Git's tree order: names are compared byte by byte, and where one is a prefix of the other, a directory
+    /// continues as if its name were followed by <c>/</c> and anything else as if followed by a NUL.
+    /// </summary>
+    public static int Compare(ReadOnlySpan<byte> name1, bool isDirectory1, ReadOnlySpan<byte> name2, bool isDirectory2)
+    {
+        int length = Math.Min(name1.Length, name2.Length);
+        int result = name1.Slice(0, length).SequenceCompareTo(name2.Slice(0, length));
+
+        if (result != 0)
+        {
+            return result;
+        }
+
+        int next1 = length < name1.Length ? name1[length] : isDirectory1 ? '/' : 0;
+        int next2 = length < name2.Length ? name2[length] : isDirectory2 ? '/' : 0;
+
+        return next1.CompareTo(next2);
+    }
+
+    /// <summary>
+    /// Compares names as raw bytes, also accepting a span as the key to avoid allocating one to look an entry up.
+    /// </summary>
+    public sealed class NameComparer :
+        IEqualityComparer<ImmutableArray<byte>>,
+        IAlternateEqualityComparer<ReadOnlySpan<byte>, ImmutableArray<byte>>
+    {
+        public bool Equals(ImmutableArray<byte> x, ImmutableArray<byte> y)
+        {
+            return x.AsSpan().SequenceEqual(y.AsSpan());
+        }
+
+        public int GetHashCode(ImmutableArray<byte> obj)
+        {
+            return GetHashCode(obj.AsSpan());
+        }
+
+        public bool Equals(ReadOnlySpan<byte> alternate, ImmutableArray<byte> other)
+        {
+            return alternate.SequenceEqual(other.AsSpan());
+        }
+
+        public int GetHashCode(ReadOnlySpan<byte> alternate)
+        {
+            var hash = new HashCode();
+            hash.AddBytes(alternate);
+
+            return hash.ToHashCode();
+        }
+
+        public ImmutableArray<byte> Create(ReadOnlySpan<byte> alternate)
+        {
+            return ImmutableArray.Create(alternate);
+        }
     }
 }

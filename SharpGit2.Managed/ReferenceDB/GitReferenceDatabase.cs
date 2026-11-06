@@ -276,6 +276,12 @@ public sealed class GitReferenceDatabase : IDisposable
 
         int value = this.Repository.Config.ConfigMapLookup(GitConfigMapItem.LogalLRefUpdates);
 
+        // When unset, the default is the opposite of the repository being bare.
+        if (value == GitConfigMapValues.LogalLRefUpdatesUnset)
+        {
+            value = this.Repository.IsBare ? GitConfigMapValues.LogalLRefUpdatesFalse : GitConfigMapValues.LogalLRefUpdatesTrue;
+        }
+
         switch (value)
         {
             case 1: // true

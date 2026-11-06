@@ -14,7 +14,7 @@ internal class GitSmartSubTransport : IGitSmartSubTransport
         throw new NotImplementedException();
     }
 
-    public Stream Action(Uri url, GitSmartServiceType action)
+    public Stream Action(string url, GitSmartServiceType action)
     {
         throw new NotImplementedException();
     }

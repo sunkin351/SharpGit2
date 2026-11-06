@@ -113,17 +113,18 @@ public sealed class GitRemoteConnectOptions
         }
     }
 
-    internal static GitRemoteConnectOptionsInternal FromFetchOptions(GitRemote remote, in GitFetchOptions fetchOptions)
+    /// <summary>
+    /// Takes the connect options of a fetch from its fetch options.
+    /// </summary>
+    internal static GitRemoteConnectOptions FromFetchOptions(GitFetchOptions? fetchOptions)
     {
-        GitRemoteConnectOptionsInternal options = new()
+        return new GitRemoteConnectOptions
         {
-            Callbacks = fetchOptions.Callbacks,
-            ProxyOptions = fetchOptions.ProxyOptions,
-            CustomHeaders = fetchOptions.CustomHeaders,
-            FollowRedirects = fetchOptions.FollowRedirects
+            Callbacks = fetchOptions?.Callbacks,
+            ProxyOptions = fetchOptions?.ProxyOptions,
+            CustomHeaders = fetchOptions?.CustomHeaders ?? default,
+            FollowRedirects = fetchOptions?.FollowRedirects ?? default
         };
-
-        return options.Normalize(remote.Repository);
     }
 
     internal static GitRemoteConnectOptionsInternal FromPushOptions(GitRemote remote, in GitPushOptions pushOptions)
@@ -140,21 +141,62 @@ public sealed class GitRemoteConnectOptions
     }
 }
 
-public struct GitFetchOptions
+/// <summary>
+/// Options for <see cref="GitRemote.FetchAsync"/> and <see cref="GitRemote.DownloadAsync"/>.
+/// </summary>
+[PublicAPI]
+public sealed class GitFetchOptions
 {
-    public IGitRemoteCallbacks Callbacks;
-    public GitFetchPruneType Prune;
-    public GitRemoteUpdateFlags UpdateFetchHead;
-    public GitRemoteAutoTagOption DownloadTags;
-    public GitProxyOptions? ProxyOptions;
-    public int Depth;
-    public GitRemoteRedirectType FollowRedirects;
-    public ImmutableArray<string> CustomHeaders;
+    /// <summary>
+    /// Callbacks for progress, credentials, certificates and reference updates.
+    /// </summary>
+    public IGitRemoteCallbacks? Callbacks { get; set; }
+
+    /// <summary>
+    /// Whether to remove remote-tracking references that no longer exist on the remote. Unspecified uses the
+    /// remote's configuration (<see cref="GitRemote.PruneRefs"/>).
+    /// </summary>
+    public GitFetchPruneType Prune { get; set; }
+
+    /// <summary>
+    /// How to update references; by default FETCH_HEAD is written.
+    /// </summary>
+    public GitRemoteUpdateFlags UpdateFlags { get; set; } = GitRemoteUpdateFlags.FetchHead;
+
+    /// <summary>
+    /// Whether to download tags. Unspecified uses the remote's configuration (<see cref="GitRemote.AutoTag"/>).
+    /// </summary>
+    public GitRemoteAutoTagOption DownloadTags { get; set; }
+
+    public GitProxyOptions? ProxyOptions { get; set; }
+
+    /// <summary>
+    /// The depth of history to fetch (a shallow fetch), or 0 for the full history.
+    /// </summary>
+    public int Depth { get; set; }
+
+    /// <summary>
+    /// Whether to follow HTTP redirects. Unset (0) uses the "http.followRedirects" configuration.
+    /// </summary>
+    public GitRemoteRedirectType FollowRedirects { get; set; }
+
+    /// <summary>
+    /// Extra HTTP headers ("Name: value") to send.
+    /// </summary>
+    public ImmutableArray<string> CustomHeaders { get; set; }
 }
 
+/// <summary>
+/// Whether a fetch prunes remote-tracking references.
+/// </summary>
 public enum GitFetchPruneType
 {
+    /// <summary>Use the configuration.</summary>
     Unspecified,
+
+    /// <summary>Remove remote-tracking references that no longer exist on the remote.</summary>
     Prune,
+
+    /// <summary>Don't remove any.</summary>
     NoPrune
 }

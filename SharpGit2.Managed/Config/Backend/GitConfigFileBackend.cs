@@ -85,11 +85,33 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         }
     }
 
+    /// <summary>
+    /// Removes every value of <paramref name="key"/> that matches <paramref name="regex"/>.
+    /// </summary>
+    /// <returns>False when the key does not exist.</returns>
     public bool DeleteMultiVar(string key, Regex regex)
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        ArgumentNullException.ThrowIfNull(regex);
 
-        throw new NotImplementedException();
+        string normalized = GitConfig.NormalizeName(key);
+
+        lock (this._valuesLock)
+        {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
+
+            this.RefreshNoLock();
+
+            if (!this._nameLookup.ContainsKey(normalized))
+            {
+                return false;
+            }
+
+            // A null value removes the matching entries instead of replacing them
+            this.ConfigFileWrite(key, normalized, regex, null);
+            return true;
+        }
     }
 
     public GitConfigEntry? Get(string name)

@@ -65,6 +65,25 @@ public class GraftedRepositoryTests : SharpGit2RepositoryTestBase
             this.Lookup("66cc22a015f6ca75b34c82d28f78ba663876bade").Parents.Select(static p => p.ToString()));
     }
 
+    [Fact(DisplayName = "Grafts: a revision walk follows the grafts")]
+    public void GraftedRevWalk()
+    {
+        // The revwalk over the grafted history, from refs/heads/branch
+        var walk = new GitRevWalk(this.Repository!);
+        walk.PushReference("refs/heads/branch");
+
+        Assert.True(walk.Next(out var oid0));
+        Assert.Equal("8a00e91619098618be97c0d2ceabb05a2c58edd9", oid0.ToString());
+        Assert.True(walk.Next(out var oid1));
+        Assert.Equal("f503807ffa920e407a600cfaee96b7152259acc7", oid1.ToString());
+        Assert.True(walk.Next(out var oid2));
+        Assert.Equal("2f3053cbff8a4ca2f0666de364ddb734a28a31a9", oid2.ToString());
+
+        Assert.False(walk.Next(out _));
+
+        Assert.Single(this.Repository!.Objects.LookupCommit(in oid0).Parents);
+    }
+
     [Fact(DisplayName = "Grafts: history reachable from a branch follows the grafts")]
     public void GraftedHistory()
     {

@@ -35,7 +35,7 @@ public static partial class GitRevParse
                     EnsureBaseRevLoaded(spec, identifierLength, repository, false, ref baseRev, ref reference);
                     Debug.Assert(baseRev != null);
 
-                    if ((uint)pos < (uint)spec.Length && spec[pos + 1] == '{')
+                    if ((uint)pos + 1 < (uint)spec.Length && spec[pos + 1] == '{')
                     {
                         baseRev = HandleCaretCurlySyntax(baseRev, ExtractCurlyBracesContent(spec, ref pos));
                     }
@@ -154,9 +154,7 @@ public static partial class GitRevParse
             reference = null;
         }
 
-
-
-        throw new NotImplementedException();
+        return (baseRev!, reference);
 
         static ReadOnlySpan<char> ExtractCurlyBracesContent(string spec, scoped ref int position)
         {
@@ -187,7 +185,7 @@ public static partial class GitRevParse
         {
             if (curlyBracesContent.IsEmpty)
             {
-                return obj.ObjectType == GitObjectType.Tag ? obj.Peel(GitObjectType.Any) : obj;
+                return obj is GitTag ? obj.Peel(GitObjectType.Any) : obj;
             }
 
             if (curlyBracesContent.StartsWith('/'))
@@ -379,9 +377,8 @@ public static partial class GitRevParse
             return;
         }
 
-        var tmp = repository.ReferenceLookupByDWIM(spec);
-
-        if (tmp != null)
+        // A reference lookup that finds nothing falls through to the abbreviated id lookup
+        if (repository.TryReferenceLookupByDWIM(spec, out var tmp))
         {
             Debug.Assert(tmp.ReferenceType == GitReferenceType.Direct);
 

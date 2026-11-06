@@ -47,9 +47,14 @@ public class GitCommitGraph : IDisposable
     {
         if (!this.@checked)
         {
+            // Checked once, whatever the result
             this.@checked = true;
 
-            this.file = GitCommitGraphFile.Open(this.fileName, this.oidType);
+            // A repository without a commit-graph simply has none
+            if (File.Exists(this.fileName))
+            {
+                this.file = GitCommitGraphFile.Open(this.fileName, this.oidType);
+            }
         }
 
         return this.file;

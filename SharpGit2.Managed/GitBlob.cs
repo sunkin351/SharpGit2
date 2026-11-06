@@ -1,19 +1,14 @@
 ﻿using System.Collections.Immutable;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
 using JetBrains.Annotations;
-
-using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed;
 
 [PublicAPI]
 public sealed class GitBlob : GitObject
 {
-    internal override GitObjectType ObjectType => GitObjectType.Blob;
-
     private ImmutableArray<byte> data;
 
     internal GitBlob(in GitObjectID oid, GitRepository repository) : base(in oid, repository)
@@ -58,15 +53,6 @@ public sealed class GitBlob : GitObject
     {
         this.RawSize = data.Length;
         this.data = [.. data];
-    }
-
-    internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
-    {
-        Debug.Assert(!obj.RawObject.Data.IsDefault);
-        Debug.Assert(obj.ObjectType == GitObjectType.Blob);
-
-        this.data = obj.RawObject.Data;
-        this.RawSize = this.data.Length;
     }
 
     protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)

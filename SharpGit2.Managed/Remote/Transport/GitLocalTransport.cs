@@ -1,17 +1,23 @@
+using System.Globalization;
+
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Remote.Push;
 
 namespace SharpGit2.Managed.Remote.Transport;
 
+/// <summary>
+/// Talks directly to a repository on the local file system.
+/// </summary>
 internal sealed class GitLocalTransport : GitTransport
 {
-    private GitRemote owner;
-    private Uri? url;
+    private readonly GitRemote owner;
+    private string? url;
     private GitDirection direction;
-    private volatile int cancelled;
+    private volatile bool cancelled;
     private GitRepository? repository;
     private GitRemoteConnectOptionsInternal connectOptions;
-    private List<GitRemoteHead> references;
+    private readonly List<GitRemoteHead> references = [];
+    private GitObjectIDType oidType;
     private bool connected, haveRefs, disposed;
 
     public GitLocalTransport(GitRemote owner)
@@ -20,21 +26,24 @@ internal sealed class GitLocalTransport : GitTransport
     }
 
     public override GitRemoteCapabilities Capabilities => GitRemoteCapabilities.TipOID | GitRemoteCapabilities.ReachableOid;
-    public override GitObjectIDType OidType => this.repository.ObjectIdType;
+
+    /// <summary>
+    /// The object format of the remote repository; stays available after <see cref="Close"/>.
+    /// </summary>
+    public override GitObjectIDType OidType => this.oidType;
+
     public override bool IsConnected => this.connected;
 
     public override ValueTask ConnectAsync(
-        Uri url,
+        string url,
         GitDirection direction,
         GitRemoteConnectOptions? options,
         CancellationToken cancelToken = default)
     {
         try
         {
-            if (!url.IsFile)
-            {
-                throw new ArgumentException("Url is expected to be a local file path!", nameof(url));
-            }
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+            ArgumentNullException.ThrowIfNull(url);
 
             if (direction is not GitDirection.Fetch and not GitDirection.Push)
             {
@@ -51,32 +60,31 @@ internal sealed class GitLocalTransport : GitTransport
             // local transport implementation for obvious reasons.
             this.connectOptions = GitRemoteConnectOptions.NormalizeInternal(options, this.owner.Repository);
 
-            if (cancelToken.IsCancellationRequested)
-            {
-                return ValueTask.FromCanceled(cancelToken);
-            }
+            cancelToken.ThrowIfCancellationRequested();
 
             this.references.Clear();
+            this.cancelled = false;
 
             this.url = url;
             this.direction = direction;
 
-            this.repository = GitRepository.Open(url.AbsolutePath);
+            // 'url' may be a "file://" URL or a path
+            var repo = GitRepository.Open(GitNetUrl.PathFromUrlOrPath(url));
 
             try
             {
-                cancelToken.ThrowIfCancellationRequested();
-
-                this.StoreReferences(cancelToken);
+                this.StoreReferences(repo, cancelToken);
             }
-            catch (Exception e)
+            catch
             {
-                this.repository.Dispose();
-                this.repository = null!;
-                return ValueTask.FromException(e);
+                repo.Dispose();
+                throw;
             }
 
+            this.repository = repo;
+            this.oidType = repo.ObjectIdType;
             this.connected = true;
+
             return ValueTask.CompletedTask;
         }
         catch (Exception e)
@@ -85,8 +93,14 @@ internal sealed class GitLocalTransport : GitTransport
         }
     }
 
+    public override void Cancel()
+    {
+        this.cancelled = true;
+    }
+
     public override void Close()
     {
+        // The advertised references and object format stay available after disconnecting
         this.connected = false;
 
         this.repository?.Dispose();
@@ -100,8 +114,9 @@ internal sealed class GitLocalTransport : GitTransport
         if (this.disposed)
             return;
 
-        this.references.Clear();
         this.Close();
+        this.references.Clear();
+        this.haveRefs = false;
 
         this.disposed = true;
     }
@@ -118,7 +133,12 @@ internal sealed class GitLocalTransport : GitTransport
 
     public override IEnumerable<GitRemoteHead> EnumerateRemoteReferences()
     {
-        return this.references;
+        if (!this.haveRefs)
+        {
+            throw new GitNetException("The transport has not yet loaded the refs!");
+        }
+
+        return this.references.AsReadOnly();
     }
 
     public override ValueTask PushAsync(GitPush push, CancellationToken cancelToken = default)
@@ -127,7 +147,7 @@ internal sealed class GitLocalTransport : GitTransport
         {
             var remoteCallbacks = this.connectOptions.Callbacks;
 
-            using var remoteRepo = GitRepository.Open(this.url!.AbsolutePath);
+            using var remoteRepo = GitRepository.Open(GitNetUrl.PathFromUrlOrPath(this.url!));
 
             // Pushing to a non-bare repository isn't supported yet. Supporting it would mean checking the
             // configuration to see whether the default refusal should be overridden.
@@ -188,16 +208,64 @@ internal sealed class GitLocalTransport : GitTransport
         }
     }
 
+    /// <summary>
+    /// Fills in <see cref="GitRemoteHead.LocalOid"/> for every advertised reference.
+    /// </summary>
     public override ValueTask NegotiateFetchAsync(GitRepository repository, GitFetchNegotiation fetchData, CancellationToken cancelToken)
     {
-        if (fetchData.Depth != 0)
+        try
         {
-            throw new GitNetException("Shallow fetch is not supported by the local transport!");
+            ArgumentNullException.ThrowIfNull(repository);
+
+            if (fetchData.Depth != 0)
+            {
+                throw new NotSupportedException("Shallow fetch is not supported by the local transport!");
+            }
+
+            foreach (var head in this.references)
+            {
+                cancelToken.ThrowIfCancellationRequested();
+
+                if (TryResolveLocal(repository, head.Name, out var localId))
+                {
+                    head.LocalOid = localId;
+                }
+            }
+
+            return ValueTask.CompletedTask;
+        }
+        catch (Exception e)
+        {
+            return ValueTask.FromException(e);
+        }
+    }
+
+    /// <summary>
+    /// Resolves an advertised name ("refs/heads/x" or a peeled "refs/tags/x^{}") in the local repository, using revision
+    /// parsing. Returns false when the name doesn't resolve.
+    /// </summary>
+    private static bool TryResolveLocal(GitRepository repository, string name, out GitObjectID id)
+    {
+        const string PeeledSuffix = "^{}";
+
+        bool peel = name.EndsWith(PeeledSuffix, StringComparison.Ordinal);
+        string referenceName = peel ? name[..^PeeledSuffix.Length] : name;
+
+        if (!repository.References.TryLookup(referenceName, out var reference)
+            || !reference.TryResolve(out var resolved))
+        {
+            id = default;
+            return false;
         }
 
+        id = resolved.DirectTarget;
 
+        if (peel && repository.Objects.TryLookup(in id, out var obj) && obj.TryPeel(GitObjectType.Any, out var target))
+        {
+            id = target.ObjectID;
+        }
 
-        throw new NotImplementedException();
+        return true;
     }
 
     public override IEnumerable<GitObjectID> GetShallowRoots()
@@ -205,148 +273,181 @@ internal sealed class GitLocalTransport : GitTransport
         return [];
     }
 
+    /// <summary>
+    /// Packs everything the remote advertised that the local repository's references don't already reach, and writes
+    /// it into the local object database.
+    /// </summary>
     public override ValueTask DownloadPackAsync(GitRepository repository, GitIndexerProgress stats, CancellationToken cancelToken)
     {
-        var remoteRepository = this.repository!;
-
-        var walk = new GitRevWalk(remoteRepository);
-        walk.Sorting(GitRevWalk.SortType.Time);
-
-        var builder = new GitPackBuilder(remoteRepository);
-
-        builder.SetCallbacks(this.DownloadPack_Counting);
-
-        stats.TotalObjects = 0;
-        stats.IndexedObjects = 0;
-        stats.ReceivedObjects = 0;
-        stats.ReceivedBytes = 0;
-
-        foreach (var rhead in this.references)
+        try
         {
-            var obj = remoteRepository.Objects.Lookup(in rhead.oid);
+            ArgumentNullException.ThrowIfNull(repository);
+            ArgumentNullException.ThrowIfNull(stats);
 
-            if (obj is GitCommit)
+            var remoteRepository = this.repository ?? throw new GitNetException("The transport is not connected!");
+            var callbacks = this.connectOptions.Callbacks;
+
+            var walk = new GitRevWalk(remoteRepository);
+            walk.Sorting(GitRevWalk.SortType.Time);
+
+            var builder = new GitPackBuilder(remoteRepository);
+            builder.SetCallbacks(this.LocalCounting);
+
+            stats.TotalObjects = 0;
+            stats.IndexedObjects = 0;
+            stats.ReceivedObjects = 0;
+            stats.ReceivedBytes = 0;
+
+            foreach (var rhead in this.references)
             {
-                walk.Push(in rhead.oid);
+                cancelToken.ThrowIfCancellationRequested();
+
+                var obj = remoteRepository.Objects.Lookup(rhead.Oid, GitObjectType.Any);
+
+                if (obj is GitCommit)
+                {
+                    // The revision walk includes only the wanted commits
+                    walk.Push(rhead.Oid);
+                }
+                else
+                {
+                    // A tag or another wanted object is added on its own
+                    builder.InsertRecursive(rhead.Oid, rhead.Name);
+                }
             }
-            else
+
+            // Hides what the local references already have, so the pack leaves it out
+            foreach (var reference in repository.References)
             {
-                builder.InsertRecursive(in rhead.oid, rhead.Name);
+                if (reference.ReferenceType != GitReferenceType.Direct)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    walk.Hide(in reference.DirectTarget);
+                }
+                catch (Exception e) when (e is GitObjectNotFoundException or GitInvalidObjectException)
+                {
+                    // The reference is local, so its target may not exist on the remote, and may not be a commit.
+                }
             }
+
+            builder.InsertWalk(walk);
+
+            if (callbacks != null)
+            {
+                callbacks.SideBandProgress($"Counting objects {builder.ObjectCount}\r");
+
+                // One last one with the newline
+                callbacks.SideBandProgress($"Counting objects {builder.ObjectCount}\r\n");
+            }
+
+            // Write the data to the local object database
+            using var writePack = repository.ObjectDatabase.WritePack(callbacks == null ? null : callbacks.TransferProgress);
+
+            // Auto-detect
+            builder.SetParallelism(0);
+
+            builder.WriteTo(writePack, stats, cancelToken);
+
+            writePack.Commit(stats, cancelToken);
+
+            return ValueTask.CompletedTask;
         }
-
-        foreach (var reference in repository.References)
+        catch (Exception e)
         {
-            if (reference.ReferenceType == GitReferenceType.Direct)
-            {
-                // TODO: Handle not found and invalid
-                walk.Hide(in reference.DirectTarget);
-            }
+            return ValueTask.FromException(e);
         }
-
-        builder.InsertWalk(walk);
-
-        var callbacks = this.connectOptions.Callbacks;
-
-        var odb = repository.ObjectDatabase;
-
-        callbacks?.SideBandProgress($"Counting objects {builder.ObjectCount}\n");
-
-        using var writePack = odb.WritePack(callbacks == null ? null : callbacks.TransferProgress);
-
-        // Auto-detect
-        builder.SetParallelism(0);
-
-        builder.WriteTo(writePack);
-
-        writePack.Commit(stats);
-
-        return ValueTask.CompletedTask;
     }
 
-    private void DownloadPack_Counting(GitPackBuilderStage stage, uint current, uint total)
+    /// <summary>
+    /// Forwards the progress of counting objects to the callbacks.
+    /// </summary>
+    private void LocalCounting(GitPackBuilderStage stage, uint current, uint total)
     {
         if (this.connectOptions.Callbacks is not { } callbacks)
         {
             return;
         }
 
-        string progressInfo = "";
-        switch (stage)
+        string progressInfo = stage switch
         {
-            case GitPackBuilderStage.AddingObjects:
-                progressInfo = $"Counting objects {current}\r";
-                break;
-            case GitPackBuilderStage.Deltafication:
-            {
-                float percent = (float)((double)current / total * 100);
-                progressInfo = current == total
-                    ? $"Compressing objects: {percent:0.0} ({current}/{total}), done\n"
-                    : $"Compressing objects: {percent:0.0} ({current}/{total})\r";
-                break;
-            }
-        }
+            GitPackBuilderStage.AddingObjects => $"Counting objects {current}\r",
+            GitPackBuilderStage.Deltafication => string.Create(CultureInfo.InvariantCulture,
+                $"Compressing objects: {(float)current / total * 100:0}% ({current}/{total}){(current == total ? ", done\n" : "\r")}"),
+            _ => ""
+        };
 
         callbacks.SideBandProgress(progressInfo);
     }
 
-    private void StoreReferences(CancellationToken cancelToken)
+    /// <summary>
+    /// Reads the local repository's references and stores them as the advertised ones.
+    /// </summary>
+    private void StoreReferences(GitRepository repo, CancellationToken cancelToken)
     {
         this.references.Clear();
+        this.haveRefs = false;
 
-        var names = this.repository!.References.EnumerateReferenceNames().Order();
+        var names = repo.References.EnumerateReferenceNames().Order(StringComparer.Ordinal).ToList();
 
+        // Add HEAD only when fetching
         if (this.direction == GitDirection.Fetch)
         {
-            this.AddReference(Constants.GitHeadFile);
+            this.AddReference(repo, Constants.GitHeadFile);
         }
 
         foreach (string name in names)
         {
-            if (cancelToken.IsCancellationRequested)
+            if (this.cancelled)
             {
-                this.references.Clear();
-                throw new OperationCanceledException(cancelToken);
+                throw new OperationCanceledException("The operation was cancelled!");
             }
 
-            this.AddReference(name);
+            cancelToken.ThrowIfCancellationRequested();
+
+            this.AddReference(repo, name);
         }
 
         this.haveRefs = true;
     }
 
-    private void AddReference(string referenceName)
+    /// <summary>
+    /// Adds one reference to the advertised list; a tag also adds its peeled target.
+    /// </summary>
+    private void AddReference(GitRepository repo, string referenceName)
     {
-        const string peeled = "\0^{}";
+        const string PeeledSuffix = "^{}";
 
-        if (!this.repository.References.TryLookup(referenceName, out var reference))
+        if (!repo.References.TryLookup(referenceName, out var reference))
         {
             // This reference was deleted between the time it was enumerated and now.
             return;
         }
 
-        var resolved = reference.Resolve();
-
-        // It's fine if the head reference doesn't resolve. Empty repositories typically have a HEAD that doesn't point to anything real.
-        if (resolved == null && referenceName != Constants.GitHeadFile)
+        if (!reference.TryResolve(out var resolved))
         {
+            // It's fine if HEAD doesn't resolve: an empty repository's HEAD often points to a missing branch, so it is skipped
+            if (referenceName == Constants.GitHeadFile)
+            {
+                return;
+            }
+
             throw new GitReferenceException("Could not resolve reference: " + referenceName);
         }
 
         var head = new GitRemoteHead()
         {
             Name = referenceName,
-            oid = resolved?.DirectTarget ?? default,
+            Oid = resolved.DirectTarget,
+            SymRefTarget = reference.ReferenceType == GitReferenceType.Symbolic ? reference.SymbolicTarget : null
         };
-
-        if (reference.ReferenceType == GitReferenceType.Symbolic)
-        {
-            head.SymRefTarget = reference.SymbolicTarget;
-        }
 
         this.references.Add(head);
 
-        var obj = this.repository.ObjectLookup(in head.oid, GitObjectType.Any);
+        var obj = repo.ObjectLookup(head.Oid, GitObjectType.Any);
 
         // Only an annotated tag needs handling, and only when fetching
         if (obj is not GitTag || this.direction != GitDirection.Fetch)
@@ -354,12 +455,14 @@ internal sealed class GitLocalTransport : GitTransport
             return;
         }
 
+        // For a tag, also add its fully peeled target
         if (obj.TryPeel(GitObjectType.Any, out var target))
         {
-            head.Name = referenceName + peeled;
-            head.oid = target.ObjectID;
-
-            this.references.Add(head);
+            this.references.Add(new GitRemoteHead()
+            {
+                Name = referenceName + PeeledSuffix,
+                Oid = target.ObjectID
+            });
         }
     }
 

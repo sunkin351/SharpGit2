@@ -1,4 +1,5 @@
 using SharpGit2.Managed.ObjectDB;
+using SharpGit2.Managed.RefSpec;
 using SharpGit2.Managed.Remote.Transport;
 
 namespace SharpGit2.Managed.Remote;
@@ -23,7 +24,7 @@ public interface IGitRemoteCallbacks
     /// </param>
     /// <param name="allowedTypes">The credential types that may be returned.</param>
     /// <returns>The credential.</returns>
-    GitCredential? Credentials(Uri url, string? usernameFromUrl, GitCredentialType allowedTypes);
+    GitCredential? Credentials(string url, string? usernameFromUrl, GitCredentialType allowedTypes);
 
     /// <summary>
     /// Called when certificate verification fails, so the callback can decide whether the connection proceeds.
@@ -51,5 +52,17 @@ public interface IGitRemoteCallbacks
 
     void RemoteReady(GitRemote gitRemote, GitDirection direction);
 
-    GitTransport? GetTransportForRemote(GitRemote remote, Uri url) => null;
+    GitTransport? GetTransportForRemote(GitRemote remote, string url) => null;
+
+    /// <summary>
+    /// Called when fetching (or pruning) changes a local reference.
+    /// </summary>
+    /// <param name="referenceName">The local reference that changed.</param>
+    /// <param name="oldId">Its previous target, or a zero ID when it was created.</param>
+    /// <param name="newId">Its new target, or a zero ID when it was deleted.</param>
+    /// <param name="refSpec">The refspec that caused the update, or null (e.g. when pruning).</param>
+    /// <remarks>Throw to abort the operation.</remarks>
+    void UpdateReference(string referenceName, in GitObjectID oldId, in GitObjectID newId, GitRefSpec? refSpec)
+    {
+    }
 }

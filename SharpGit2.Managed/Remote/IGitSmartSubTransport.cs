@@ -2,7 +2,7 @@ namespace SharpGit2.Managed.Remote;
 
 public interface IGitSmartSubTransport : IDisposable
 {
-    Stream Action(Uri url, GitSmartServiceType action);
+    Stream Action(string url, GitSmartServiceType action);
 
     void Close();
 }

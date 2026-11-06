@@ -52,7 +52,21 @@ public abstract class GitObject : IEquatable<GitObject>
 
     public ref readonly GitObjectID ObjectID => ref this.Oid;
 
-    internal abstract GitObjectType ObjectType { get; }
+    /// <summary>
+    /// Whether this object is of exactly the given kind. Never true for <see cref="GitObjectType.Any"/> or
+    /// <see cref="GitObjectType.Invalid"/>, which describe requests and not objects.
+    /// </summary>
+    internal bool IsObjectType(GitObjectType type)
+    {
+        return type switch
+        {
+            GitObjectType.Commit => this is GitCommit,
+            GitObjectType.Tree => this is GitTree,
+            GitObjectType.Blob => this is GitBlob,
+            GitObjectType.Tag => this is GitTag,
+            _ => false
+        };
+    }
 
     internal GitObject(in GitObjectID oid, GitRepository repository)
     {
@@ -81,7 +95,7 @@ public abstract class GitObject : IEquatable<GitObject>
 
     public bool TryPeel(GitObjectType targetType, [NotNullWhen(true)] out GitObject? peeledObject)
     {
-        if (this.ObjectType == targetType)
+        if (this.IsObjectType(targetType))
         {
             peeledObject = this;
             return true;
@@ -90,8 +104,8 @@ public abstract class GitObject : IEquatable<GitObject>
         var parent = this;
         while (parent.TryPeelInternal(out var nextObject))
         {
-            if (nextObject.ObjectType == targetType
-                || (targetType == GitObjectType.Any && nextObject.ObjectType != parent.ObjectType))
+            if (nextObject.IsObjectType(targetType)
+                || (targetType == GitObjectType.Any && nextObject.GetType() != parent.GetType()))
             {
                 peeledObject = nextObject;
                 return true;
@@ -177,8 +191,6 @@ public abstract class GitObject : IEquatable<GitObject>
 
     internal abstract void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType);
 
-    internal abstract void Parse(GitOdbObject obj, GitObjectIDType oidType);
-
     /// <summary>
     /// Determines whether <paramref name="data"/> is the well-formed contents of an object of type
     /// <paramref name="objectType"/>, using the same rules as parsing but without creating the object.
@@ -211,28 +223,6 @@ public abstract class GitObject : IEquatable<GitObject>
             GitFileMode.Blob or GitFileMode.BlobExecutable or GitFileMode.Link => GitObjectType.Blob,
             _ => GitObjectType.Invalid
         };
-    }
-
-    internal static GitObject FromODBObject(GitRepository repository, GitOdbObject odbObject, GitObjectType type)
-    {
-        if (type != GitObjectType.Any && type != odbObject.RawObject.Type)
-        {
-            ThrowObjectTypeMismatch();
-        }
-
-        // Switch on the actual type from the ODB; the requested type may be Any.
-        GitObject obj = odbObject.RawObject.Type switch
-        {
-            GitObjectType.Commit => new GitCommit(in odbObject.Oid, repository),
-            GitObjectType.Tree => new GitTree(in odbObject.Oid, repository),
-            GitObjectType.Blob => new GitBlob(in odbObject.Oid, repository),
-            GitObjectType.Tag => new GitTag(in odbObject.Oid, repository),
-            _ => throw new GitInternalException("Object database returned an invalid object type (should not be possible)")
-        };
-
-        obj.Parse(odbObject, repository.ObjectIdType);
-
-        return obj;
     }
 
     /// <summary>

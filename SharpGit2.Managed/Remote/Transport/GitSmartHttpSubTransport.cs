@@ -184,7 +184,7 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
                 };
 
                 ref var options = ref this.owner.connectOptions;
-                if (options.ProxyOptions is { } proxyOptions)
+                if (options.ProxyOptions is { ProxyType: not GitProxyType.None })
                 {
                     throw new NotImplementedException("Proxy support for HTTP(S) (for git, specifically) is presently not implemented!");
                 }
@@ -211,12 +211,20 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
     /// <summary>
     /// Returns a Stream for the given git service action.
     /// </summary>
-    public Stream Action(Uri url, GitSmartServiceType action)
+    public Stream Action(string url, GitSmartServiceType action)
     {
         // After a redirect, keep the location it gave us. Authorization must continue against the redirect target,
         // not the URL the caller gave: the endpoint may have redirected from HTTP to HTTPS, and an auth scheme such
         // as HTTP Basic is insecure in plaintext.
-        this.server.Url ??= url;
+        if (this.server.Url == null)
+        {
+            if (!GitNetUrl.TryParseHttpUrl(url, out var parsed))
+            {
+                throw new GitNetException($"Invalid HTTP URL: '{url}'");
+            }
+
+            this.server.Url = parsed;
+        }
 
         var service = HttpService.Select(action);
 
@@ -254,7 +262,7 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
     {
         var baseUrl = this.server.Url ?? throw new InvalidOperationException("Server URL not set.");
 
-        return new Uri(baseUrl, service.PathAndQuery.TrimEnd('/'));
+        return GitNetUrl.JoinPath(baseUrl, service.PathAndQuery);
     }
 
     /// <summary>
@@ -417,15 +425,13 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
             var location = response.Headers.Location
                            ?? throw new GitNetException("HTTP Redirect without location!");
 
-            if (!this.AllowRedirect(isInitialService))
-            {
-                throw new GitNetException("Unexpected HTTP redirect!");
-            }
-
-            // Update the server URL to the redirect destination.
-            this.server.Url = location.IsAbsoluteUri
-                ? location
-                : new Uri(this.server.Url!, location);
+            // Update the server URL to the redirect destination, minus the service path.
+            // Same-host redirects are always followed; FollowRedirects decides about other hosts.
+            this.server.Url = GitNetUrl.ApplyRedirect(
+                this.server.Url!,
+                location.OriginalString,
+                this.AllowRedirect(isInitialService),
+                service.PathAndQuery);
 
             return false; // not complete – caller should replay
         }
@@ -541,7 +547,7 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
     private GitCredential AcquireCredential(
         ref HttpServer server,
         string serverType,
-        Func<Uri, string, GitCredentialType, GitCredential?>? callback,
+        Func<string, string?, GitCredentialType, GitCredential?>? callback,
         GitCredentialType allowedTypes)
     {
         // 1. Try credentials embedded in the URL (username:password@host).
@@ -561,10 +567,16 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
             return GitCredential.CreatePlaintextUserPass(username, password);
         }
 
-        // 2. Ask the caller-supplied callback.
+        // 2. Ask the caller-supplied callback. The URL is passed without user info so the
+        // password embedded in it (if any) is not handed out.
+        var serverUrl = server.Url!;
+        string? usernameFromUrl = serverUrl.UserInfo.Length > 0
+            ? Uri.UnescapeDataString(serverUrl.UserInfo.Split(':', 2)[0])
+            : null;
+
         var cred = callback?.Invoke(
-            server.Url!,
-            server.Url!.UserInfo,
+            serverUrl.GetComponents(UriComponents.AbsoluteUri & ~UriComponents.UserInfo, UriFormat.UriEscaped),
+            string.IsNullOrEmpty(usernameFromUrl) ? null : usernameFromUrl,
             allowedTypes);
 
         return cred ?? throw new GitNetAuthException($"{serverType} authentication required but no callback set");
@@ -692,7 +704,7 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
                 this.responseBody?.Dispose();
 
                 var request = this.transport.BuildRequest(this.service);
-                var response = this.transport.httpClient.Send(request, HttpCompletionOption.ResponseHeadersRead);
+                var response = this.transport.HttpClient.Send(request, HttpCompletionOption.ResponseHeadersRead);
 
                 bool complete = this.transport.HandleResponse(
                     response,
@@ -741,7 +753,7 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
                 this.activeResponse?.Dispose();
 
                 var request = this.transport.BuildRequest(this.service);
-                var response = await this.transport.httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                var response = await this.transport.HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
                 try
                 {

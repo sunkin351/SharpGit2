@@ -25,7 +25,7 @@ public sealed class GitRefSpec
 
     internal bool IsNegative => this.Source is { Length: > 0 } source && source[0] == '^';
 
-    public GitDirection Direction { get; }
+    public GitDirection Direction => this.Push ? GitDirection.Push : GitDirection.Fetch;
 
     private GitRefSpec()
     {
@@ -276,7 +276,11 @@ public sealed class GitRefSpec
             destinationObject.Push = push;
             destinationObject.Force = force;
             destinationObject.IsPattern = isGlob;
-            destinationObject.Destination = source.SequenceEqual(destination) ? destinationObject.Source : destination.ToString();
+            // A fetch refspec without a right-hand side (or with an empty one) has no destination, while a push refspec
+            // without one pushes to the same name.
+            destinationObject.Destination = !push && destination.IsEmpty
+                ? null
+                : source.SequenceEqual(destination) ? destinationObject.Source : destination.ToString();
         }
 
         return true;
@@ -287,11 +291,15 @@ public sealed class GitRefSpec
         throw new NotImplementedException();
     }
 
+    /// <summary>
+    /// Expands shorthand names ("master" to "refs/heads/master" when the remote has it) and adds the result to
+    /// <paramref name="destination"/>. A refspec without a destination (like "HEAD") keeps none.
+    /// </summary>
     internal void DoWhatIMeanOnce(List<GitRemoteHead> references, ref GitValueList<GitRefSpec> destination)
     {
-        if (this.Source == null || this.Destination == null)
+        if (this.Source == null)
         {
-            throw new InvalidOperationException("GitRefSpec source or destination was found to be null!");
+            throw new InvalidOperationException("GitRefSpec source was found to be null!");
         }
 
         string? source = null;
@@ -328,7 +336,7 @@ public sealed class GitRefSpec
 
         string? dest = null;
 
-        if (!this.Destination.StartsWith(Constants.RefsDir))
+        if (this.Destination != null && !this.Destination.StartsWith(Constants.RefsDir))
         {
             dest = (this.Destination.StartsWith("remotes/") ? Constants.RefsDir : Constants.RefsHeadsDir) + this.Destination;
         }

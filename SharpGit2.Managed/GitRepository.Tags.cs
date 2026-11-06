@@ -4,6 +4,8 @@ using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
+using SharpGit2.Managed.Tree;
+
 namespace SharpGit2.Managed;
 
 public sealed partial class GitRepository
@@ -32,12 +34,13 @@ public sealed partial class GitRepository
 
         header.CopyTo(span);
 
-        var type = target.ObjectType switch
+        var type = target switch
         {
-            GitObjectType.Commit => "commit\n"u8,
-            GitObjectType.Tree => "tree\n"u8,
-            GitObjectType.Blob => "blob\n"u8,
-            GitObjectType.Tag => "tag\n"u8,
+            GitCommit => "commit\n"u8,
+            GitTree => "tree\n"u8,
+            GitBlob => "blob\n"u8,
+            GitTag => "tag\n"u8,
+            _ => throw new GitInternalException("Unknown kind of object (should not be possible)")
         };
 
         type.CopyTo(span[header.Length..]);

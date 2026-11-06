@@ -13,6 +13,17 @@ public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFor
 
     public string Email { get; }
 
+    /// <summary>
+    /// The time of the signature, with the UTC offset it was made in.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The offset is stored in minutes, so <c>+0000</c> and <c>-0000</c> are the same value here, and a signature
+    /// read with <c>-0000</c> is written back as <c>+0000</c>. Git records <c>-0000</c> to mean "the offset is
+    /// unknown", but this library doesn't keep the sign, as both mean UTC.
+    /// This only changes the bytes of an object that is written again, never the instant it denotes.
+    /// </para>
+    /// </remarks>
     public DateTimeOffset When { get; }
 
     /// <summary>

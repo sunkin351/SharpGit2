@@ -263,10 +263,22 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
             foreach (string name in this._common.Loose)
             {
-                if (this._common.Backend.LooseLookup(name) is { } reference)
-                {
-                    seenNames.Add(name);
+                // A loose file shadows the packed reference of the same name even when it can't be read, and unreadable
+                // (corrupt) loose references are skipped.
+                seenNames.Add(name);
 
+                GitReference? reference;
+                try
+                {
+                    reference = this._common.Backend.LooseLookup(name);
+                }
+                catch (GitReferenceException)
+                {
+                    continue;
+                }
+
+                if (reference != null)
+                {
                     yield return reference;
                 }
             }
@@ -313,10 +325,22 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
             foreach (string name in this._common.Loose)
             {
-                if (this._common.Backend.LooseLookup_Exists(name))
-                {
-                    seenNames.Add(name);
+                // A loose file shadows the packed reference of the same name even when it can't be read, and unreadable
+                // (corrupt) loose references are skipped.
+                seenNames.Add(name);
 
+                bool exists;
+                try
+                {
+                    exists = this._common.Backend.LooseLookup_Exists(name);
+                }
+                catch (GitReferenceException)
+                {
+                    continue;
+                }
+
+                if (exists)
+                {
                     yield return name;
                 }
             }
@@ -615,7 +639,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             return false;
         }
 
-        if (reference.ReferenceType != GitReferenceType.Direct)
+        // A symbolic old target can only match a symbolic reference.
+        if (reference.ReferenceType != GitReferenceType.Symbolic)
         {
             return false;
         }
@@ -716,7 +741,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         {
             reader = new StreamReader(logPath);
         }
-        catch (FileNotFoundException)
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             this.EnsureLog(referenceName);
             return log;
@@ -824,7 +849,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
             try
             {
-                File.Move(tempPath, newPath);
+                // Like POSIX rename, replace an existing reflog at the destination.
+                File.Move(tempPath, newPath, true);
             }
             catch (Exception e)
             {
@@ -1167,11 +1193,20 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             }
 
             string text;
-            using (var stream = new FileStream(cache.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
-            using (var reader = new StreamReader(stream))
+            try
             {
+                using var stream = new FileStream(cache.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var reader = new StreamReader(stream);
+
                 currentWriteTime = File.GetLastWriteTimeUtc(stream.SafeFileHandle); // Possible to have changed in between now and the previous call
                 text = reader.ReadToEnd();
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // Without a packed-refs file there are simply no packed references.
+                cache.Clear(false);
+                cache.FileTimeStamp = currentWriteTime;
+                return;
             }
 
             cache.Clear(false);
@@ -1195,7 +1230,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                 {
                     PackRef packRef = default;
 
-                    packRef.Oid = GitObjectID.Parse(text.AsSpan(scan, oidHexSize));
+                    packRef.Oid = GitObjectID.Parse(text.AsSpan(scan, oidHexSize), this._objectIdType);
                     scan += oidHexSize;
 
                     if (text[scan++] != ' ')
@@ -1220,7 +1255,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                     if ((uint)scan < (uint)text.Length && text[scan] == '^')
                     {
                         scan += 1;
-                        packRef.Peel = GitObjectID.Parse(text.AsSpan(scan, oidHexSize));
+                        packRef.Peel = GitObjectID.Parse(text.AsSpan(scan, oidHexSize), this._objectIdType);
                         scan += oidHexSize;
 
                         if (scan < text.Length)
@@ -1566,7 +1601,19 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     private static void LooseReadBuffer(IBufferWriter<char> buffer, string @base, string path)
     {
-        File.ReadAllText(LoosePath(@base, path), buffer);
+        string fullPath = LoosePath(@base, path);
+
+        try
+        {
+            File.ReadAllText(fullPath, buffer);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException
+                                  && e is not FileNotFoundException and not DirectoryNotFoundException
+                                  && Directory.Exists(fullPath))
+        {
+            // A directory where the reference file would be counts as 'not found'.
+            throw new FileNotFoundException("The reference is a directory", fullPath, e);
+        }
     }
 
     private void LooseLookupToPackFile(string name)

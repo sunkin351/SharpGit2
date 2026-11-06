@@ -86,7 +86,7 @@ public class GitReferenceException : GitException
 }
 
 /// <summary>
-/// Thrown when an object being created already exists. See <see cref="GitRepository.RemoteCollection.Create(string, Uri, string?, Remote.GitRemoteCreateFlags)"/>
+/// Thrown when an object being created already exists. See <see cref="GitRepository.RemoteCollection.Create(string, string, string?, Remote.GitRemoteCreateFlags)"/>
 /// </summary>
 public class GitExistsException : GitReferenceException
 {
@@ -284,6 +284,19 @@ public class GitInvalidRevSpecException : GitException
     }
 
     public GitInvalidRevSpecException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+/// <summary>
+/// The FETCH_HEAD file could not be parsed.
+/// </summary>
+public class GitFetchHeadException : GitException
+{
+    public GitFetchHeadException(string message) : base(message)
+    {
+    }
+
+    public GitFetchHeadException(string message, Exception? innerException) : base(message, innerException)
     {
     }
 }

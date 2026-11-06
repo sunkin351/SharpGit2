@@ -103,7 +103,7 @@ public partial class GitRepository
 
     private static void EnsureObjectType(GitObject obj, GitObjectType type)
     {
-        if (type != GitObjectType.Any && obj.ObjectType != type)
+        if (type != GitObjectType.Any && !obj.IsObjectType(type))
         {
             GitObject.ThrowObjectTypeMismatch();
         }
@@ -147,7 +147,10 @@ public partial class GitRepository
 
         var shortId = GitObjectID.CopyPrefix(in id, prefixLength);
 
-        var result = this.ObjectDatabase.ReadPrefix(in shortId, prefixLength, out var odbObject);
+        // Resolve the prefix without reading any content, then load the object like any other lookup. That way a
+        // prefix lookup hits the cache, checks the type from the header, and streams large blobs instead of
+        // reading them into memory just to learn their ID.
+        var result = this.ObjectDatabase.ExistsPrefix(in shortId, prefixLength, out var fullId);
 
         if (result == GitOdbPrefixResult.NotFound)
         {
@@ -160,15 +163,7 @@ public partial class GitRepository
             throw new GitObjectDatabaseException("Object ID Prefix is ambiguous!");
         }
 
-        Debug.Assert(odbObject != null);
-
-        obj = this.GetObjectCache().GetOrAdd(
-            odbObject.Oid,
-            (_, args) => GitObject.FromODBObject(args.Item1, args.odbObject, args.type),
-            (this, odbObject, type));
-
-        EnsureObjectType(obj, type);
-        return true;
+        return this.TryObjectLookup(in fullId, type, out obj);
     }
 
     internal GitObjectID CreateCommitInternal(

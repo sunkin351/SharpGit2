@@ -376,7 +376,8 @@ internal sealed class GitCommitGraphFile : IDisposable
 
         int lastChunkIndex = -1;
 
-        for (int i = 0; i < chunkCount; ++i)
+        // Each chunk table entry is a 4-byte ID followed by an 8-byte offset
+        for (int i = 0; i < chunkCount; ++i, chunkHeader += 12)
         {
             long chunkOffset = checked((long)Utilities.ReadUInt64BigEndianFromPointer(chunkHeader + 4));
 

@@ -233,13 +233,23 @@ public sealed partial class GitReference : IComparable<GitReference>
 
     public bool TryResolve([NotNullWhen(true)] out GitReference? result)
     {
-        var tmp = this.ReferenceType switch
+        GitReference? tmp;
+
+        try
         {
-            // Git Reference objects in memory should be immutable, and as such, returning this instance should not be a problem
-            GitReferenceType.Direct => this,
-            GitReferenceType.Symbolic => this.Repository.References.LookupResolved(this.SymbolicTarget!),
-            _ => throw new InvalidOperationException("Invalid Reference!")
-        };
+            tmp = this.ReferenceType switch
+            {
+                // Git Reference objects in memory should be immutable, and as such, returning this instance should not be a problem
+                GitReferenceType.Direct => this,
+                GitReferenceType.Symbolic => this.Repository.References.LookupResolved(this.SymbolicTarget!),
+                _ => throw new InvalidOperationException("Invalid Reference!")
+            };
+        }
+        catch (GitInvalidReferenceNameException)
+        {
+            // A symbolic reference to an invalid name (e.g. "refs/heads/") can't resolve, and is reported as not found
+            tmp = null;
+        }
 
         result = tmp;
         return tmp != null;

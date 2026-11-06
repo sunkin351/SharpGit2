@@ -1,18 +1,13 @@
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 using JetBrains.Annotations;
-
-using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed;
 
 [PublicAPI]
 public sealed class GitTag : GitObject
 {
-    internal override GitObjectType ObjectType => GitObjectType.Tag;
-
     public GitObjectType TargetType { get; private set; }
 
     private GitObjectID target;
@@ -181,13 +176,6 @@ public sealed class GitTag : GitObject
 
         error = null;
         return true;
-    }
-
-    internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
-    {
-        Debug.Assert(obj.ObjectType == GitObjectType.Tag);
-
-        this.Parse(obj.ObjectData, oidType);
     }
 
     /// <summary>

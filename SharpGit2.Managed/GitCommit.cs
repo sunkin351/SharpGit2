@@ -1,6 +1,5 @@
 ﻿using System.Buffers;
 using System.Collections.Immutable;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -8,7 +7,6 @@ using System.Text;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Tree;
 
 using ValueCollections;
@@ -18,8 +16,6 @@ namespace SharpGit2.Managed;
 [PublicAPI]
 public sealed class GitCommit : GitObject
 {
-    internal override GitObjectType ObjectType => GitObjectType.Commit;
-
     public ImmutableArray<GitObjectID> Parents { get; private set; }
 
     public string Message { get; private set; }
@@ -283,14 +279,6 @@ public sealed class GitCommit : GitObject
                     e);
             }
         }
-    }
-
-    internal override void Parse(GitOdbObject obj, GitObjectIDType oidType)
-    {
-        Debug.Assert(obj.ObjectType == GitObjectType.Commit);
-
-        this.Parse(obj.ObjectData, oidType);
-        this.ApplyGrafts();
     }
 
     /// <summary>
