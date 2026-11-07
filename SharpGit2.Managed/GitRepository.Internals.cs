@@ -982,43 +982,53 @@ public sealed partial class GitRepository
     {
         var config = new GitConfig();
 
-        if (repo != null)
+        try
         {
-            if (repo.TryGetItemPath(GitRepositoryItemType.Config, out string? configPath))
+            if (repo != null)
             {
-                config.AddFileOnDisk(configPath, GitConfigLevel.Local, repo, false);
+                if (repo.TryGetItemPath(GitRepositoryItemType.Config, out string? configPath))
+                {
+                    AddLevel(config, configPath, GitConfigLevel.Local, repo);
+                }
+
+                if (HasConfigWorktree(config)
+                    && repo.TryGetItemPath(GitRepositoryItemType.WorkTreeConfig, out configPath))
+                {
+                    AddLevel(config, configPath, GitConfigLevel.Worktree, repo);
+                }
             }
 
-            if (HasConfigWorktree(config)
-                && repo.TryGetItemPath(GitRepositoryItemType.WorkTreeConfig, out configPath))
-            {
-                config.AddFileOnDisk(configPath, GitConfigLevel.Worktree, repo, false);
-            }
-        }
+            AddLevel(config, globalConfigPath, GitConfigLevel.Global, repo);
+            AddLevel(config, xdgConfigPath, GitConfigLevel.XDG, repo);
+            AddLevel(config, systemConfigPath, GitConfigLevel.System, repo);
+            AddLevel(config, programdataPath, GitConfigLevel.ProgramData, repo);
 
-        if (globalConfigPath != null)
+            config.SetWriteOrder([GitConfigLevel.Local]);
+        }
+        catch
         {
-            config.AddFileOnDisk(globalConfigPath, GitConfigLevel.Global, repo, false);
+            config.Dispose();
+            throw;
         }
-
-        if (xdgConfigPath != null)
-        {
-            config.AddFileOnDisk(xdgConfigPath, GitConfigLevel.XDG, repo, false);
-        }
-
-        if (systemConfigPath != null)
-        {
-            config.AddFileOnDisk(systemConfigPath, GitConfigLevel.System, repo, false);
-        }
-
-        if (programdataPath != null)
-        {
-            config.AddFileOnDisk(programdataPath, GitConfigLevel.ProgramData, repo, false);
-        }
-
-        config.SetWriteOrder([GitConfigLevel.Local]);
 
         return config;
+
+        // A file that is unreadable (not found) is skipped rather than failing the load.
+        static void AddLevel(GitConfig config, string? path, GitConfigLevel level, GitRepository? repo)
+        {
+            if (path == null)
+            {
+                return;
+            }
+
+            try
+            {
+                config.AddFileOnDisk(path, level, repo, false);
+            }
+            catch (GitConfigNotFoundException)
+            {
+            }
+        }
     }
 
     private static string? ConfigPathSystem(bool useEnv)
@@ -1625,7 +1635,7 @@ public sealed partial class GitRepository
                 {
                     try
                     {
-                        var config = GitConfig.OpenDefault();
+                        using var config = GitConfig.OpenDefault();
 
                         tdir = config.GetString("init.templatedir");
                     }
@@ -1839,12 +1849,19 @@ public sealed partial class GitRepository
 
         if (initialHead == null)
         {
-            var config = GitConfig.OpenDefault();
-            string? configBranch = config.GetString("init.defaultbranch");
-
-            if (!string.IsNullOrEmpty(configBranch))
+            // Falls back to the default branch if the default config can't be opened or read
+            try
             {
-                initialHead = configBranch;
+                using var config = GitConfig.OpenDefault();
+                string? configBranch = config.GetString("init.defaultbranch");
+
+                if (!string.IsNullOrEmpty(configBranch))
+                {
+                    initialHead = configBranch;
+                }
+            }
+            catch (GitConfigException)
+            {
             }
         }
 

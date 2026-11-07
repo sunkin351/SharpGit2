@@ -45,7 +45,6 @@ internal sealed class GitConfigParser : GitParser
         {
         restart:
             var currentLine = this.GetRemainingLine();
-            int line_len = currentLine.Length;
 
             if (!this.TryPeek(true, out char c)
                 && !this.TryPeek(false, out c))
@@ -81,9 +80,11 @@ internal sealed class GitConfigParser : GitParser
                     break;
                 default: // assume variable declaration
                 {
-                    (string name, string? value) = this.ParseVariable(ref line_len);
+                    (string name, string? value, string? rawText) = this.ParseVariable(currentLine);
 
-                    callbacks.OnVariable(this, currentSection, name, value, currentLine);
+                    // A multiline value invalidates `currentLine` (the buffer is reused for the following lines), so
+                    // the parser hands back a copy of every line the variable spans instead.
+                    callbacks.OnVariable(this, currentSection, name, value, rawText ?? currentLine);
 
                     break;
                 }
@@ -221,7 +222,9 @@ internal sealed class GitConfigParser : GitParser
                 this.ThrowError(this.LinePosition + i, "Unexpected character in header");
             }
 
-            builder.Append(c);
+            // Section names are case-insensitive, so they're stored lowercased (this includes the subsection of the
+            // deprecated [section.subsection] syntax). Quoted subsections keep their case.
+            builder.Append(char.ToLowerInvariant(c));
             i += 1;
         }
         while ((uint)i < (uint)name.Length && name[i] != ']');
@@ -281,10 +284,9 @@ internal sealed class GitConfigParser : GitParser
         bufferWriter.Advance(outputIdx);
     }
 
-    private void ParseMultilineVariable(IBufferWriter<char> bufferWriter, int in_quotes, ref int lineLen)
+    private void ParseMultilineVariable(IBufferWriter<char> bufferWriter, int in_quotes, StringBuilder rawText)
     {
         Debug.Assert(in_quotes >= 0);
-        Debug.Assert(lineLen >= 0);
 
         bool multline = true;
         while (multline)
@@ -296,7 +298,7 @@ internal sealed class GitConfigParser : GitParser
 
             var line = this.GetCurrentLine();
 
-            lineLen = checked(line.Length + lineLen);
+            rawText.Append(line);
 
             int quoteCount = StripComments(ref line, in_quotes);
             if (line.IsEmpty)
@@ -315,10 +317,14 @@ internal sealed class GitConfigParser : GitParser
         return char.IsAsciiLetterOrDigit(c) || c == '-';
     }
 
-    private void ParseName(ReadOnlySpan<char> line, out ReadOnlySpan<char> name, out ReadOnlySpan<char> value)
+    /// <returns>
+    /// True when the name is followed by '=', in which case <paramref name="value"/> is the (possibly empty) rest of the line.
+    /// </returns>
+    private bool ParseName(ReadOnlySpan<char> line, out ReadOnlySpan<char> name, out ReadOnlySpan<char> value)
     {
         name = default;
         value = default;
+        bool hasValue = false;
 
         int name_end = 0;
         while ((uint)name_end < (uint)line.Length && IsNameCharacter(line[name_end]))
@@ -343,6 +349,7 @@ internal sealed class GitConfigParser : GitParser
             if (line[value_start] == '=')
             {
                 value = line.Slice(value_start + 1);
+                hasValue = true;
             }
             else
             {
@@ -351,9 +358,15 @@ internal sealed class GitConfigParser : GitParser
         }
 
         name = line.Slice(0, name_end);
+        return hasValue;
     }
 
-    private (string name, string? value) ParseVariable(ref int line_len)
+    /// <param name="currentLine">The text the variable starts on, used to build <c>rawText</c>.</param>
+    /// <returns>
+    /// <c>rawText</c> is every line the variable spans, when its value continues onto more lines; otherwise null, and
+    /// <paramref name="currentLine"/> is still the variable's whole text.
+    /// </returns>
+    private (string name, string? value, string? rawText) ParseVariable(ReadOnlySpan<char> currentLine)
     {
         this.AdvanceWhitespace();
 
@@ -361,10 +374,11 @@ internal sealed class GitConfigParser : GitParser
 
         int quote_count = StripComments(ref line, 0);
 
-        this.ParseName(line, out var name, out var value_start);
+        // A variable without '=' has no value (null, which is "true" as a boolean), unlike "key =" which is empty
+        bool hasValue = this.ParseName(line, out var name, out var value_start);
 
         string? value = null;
-        if (!value_start.IsEmpty)
+        if (hasValue)
         {
             value_start = value_start.TrimStart();
 
@@ -377,13 +391,19 @@ internal sealed class GitConfigParser : GitParser
 
             if (multiline)
             {
-                this.ParseMultilineVariable(valueTextBuffer, quote_count % 2, ref line_len);
+                // Copy the name before the buffer it points into is reused for the next lines
+                string nameText = name.ToString();
+                var rawBuilder = new StringBuilder().Append(currentLine);
+
+                this.ParseMultilineVariable(valueTextBuffer, quote_count % 2, rawBuilder);
+
+                return (nameText, valueTextBuffer.WrittenSpan.ToString(), rawBuilder.ToString());
             }
 
             value = valueTextBuffer.WrittenSpan.ToString();
         }
 
-        return (name.ToString(), value);
+        return (name.ToString(), value, null);
     }
 
     [DoesNotReturn]

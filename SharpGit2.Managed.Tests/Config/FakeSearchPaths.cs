@@ -2,14 +2,15 @@ namespace SharpGit2.Managed.Tests.Config;
 
 /// <summary>
 /// The home/global/XDG/system search paths are process wide state. Every test class that modifies them has to be part
-/// of this collection, so those classes never run concurrently with each other.
+/// of this collection. Parallelization is disabled so the collection runs on its own, after every parallel test,
+/// because any test that opens a repository reads these paths.
 /// </summary>
 public static class SearchPathCollection
 {
     public const string Name = "SharpGit2 config search paths";
 }
 
-[CollectionDefinition(SearchPathCollection.Name)]
+[CollectionDefinition(SearchPathCollection.Name, DisableParallelization = true)]
 public sealed class SearchPathCollectionDefinition;
 
 /// <summary>

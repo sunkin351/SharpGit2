@@ -32,19 +32,28 @@ public partial class GitConfig
         file.Open(level, repo);
         file.Config = this;
 
-        this.AddInstance(file, level, force);
+        // If this throws, the caller still owns the backend
+        this.AddInstance(new BackendInstance(file), level, (int)level, force);
     }
 
-    private IGitConfigBackend? FindBackendByLevel(GitConfigLevel level, bool throwIfNotFound)
+    /// <remarks>
+    /// <see cref="GitConfigLevel.HighestLevel"/> finds the backend with the highest level; <paramref name="foundLevel"/>
+    /// is the level it is actually stored at.
+    /// </remarks>
+    private BackendInstance? FindBackendByLevel(GitConfigLevel level, bool throwIfNotFound, out GitConfigLevel foundLevel)
     {
-        IGitConfigBackend? found = null;
+        BackendInstance? found = null;
+        foundLevel = default;
 
         var readers = this._readers;
         if (level == GitConfigLevel.HighestLevel)
         {
+            // readers are sorted from the highest level to the lowest
             if (readers.Count > 0)
             {
-                found = this._backendArray[readers[0]].Backend;
+                ref var entry = ref this._backendArray[readers[0]];
+                found = entry.Instance;
+                foundLevel = entry.Level;
             }
         }
         else
@@ -53,8 +62,9 @@ public partial class GitConfig
 
             if (entry.EntryInUse)
             {
-                Debug.Assert(entry.Backend != null);
-                found = entry.Backend;
+                Debug.Assert(entry.Instance != null);
+                found = entry.Instance;
+                foundLevel = level;
             }
         }
 
@@ -79,26 +89,26 @@ public partial class GitConfig
 
         if (entry.EntryInUse)
         {
-            Debug.Assert(entry.Backend != null);
+            Debug.Assert(entry.Instance != null);
             Debug.Assert(entry.Level == level);
 
             this._readers.Remove(entryIndex);
             this._writers.Remove(entryIndex);
 
             // in case the dispose implementation decides to access the parent config for whatever reason,
-            // ensure the disposed backend is removed before disposal.
-            var backend = entry.Backend;
+            // ensure the entry is removed before the backend can be disposed.
+            var instance = entry.Instance;
             entry = default;
 
-            backend.Dispose();
+            instance.Release();
         }
 
-        Debug.Assert(entry.Backend == null);
+        Debug.Assert(entry.Instance == null);
         Debug.Assert(entry.EntryInUse == false);
-        Debug.Assert(!backends.Any(x => x.Level == level));
+        Debug.Assert(!backends.Any(x => x.EntryInUse && x.Level == level));
     }
 
-    private void AddInstance(IGitConfigBackend instance, GitConfigLevel level, bool force)
+    private void AddInstance(BackendInstance instance, GitConfigLevel level, int writeOrder, bool force)
     {
         if (force)
         {
@@ -113,7 +123,7 @@ public partial class GitConfig
             throw new InvalidOperationException($"Configuration at level '{level}' already exists!");
         }
 
-        entry = new BackendEntry(instance, level, (int)level); // automatically sets the `EntryInUse` field to true
+        entry = new BackendEntry(instance, level, writeOrder); // automatically sets the `EntryInUse` field to true
         Debug.Assert(entry.EntryInUse == true);
 
         var readers = this._readers;
@@ -142,9 +152,16 @@ public partial class GitConfig
         {
             writers.Insert(~idx, backendEntryIndex);
         }
+
+        instance.AddRef();
     }
 
     private IGitConfigBackend? GetWriter()
+    {
+        return this.GetWriterInstance()?.Backend;
+    }
+
+    private BackendInstance? GetWriterInstance()
     {
         foreach (int index in this._writers)
         {
@@ -157,17 +174,45 @@ public partial class GitConfig
                 continue;
             }
 
-            return entry.Backend;
+            return entry.Instance;
         }
 
         return null;
     }
 
-    private struct BackendEntry(IGitConfigBackend backend, GitConfigLevel level, int writeOrder)
+    /// <summary>
+    /// A backend shared between configs (e.g. a parent and the views returned by <see cref="OpenLevel"/>). It's
+    /// disposed when the last config (or transaction) holding it releases it.
+    /// </summary>
+    private sealed class BackendInstance(IGitConfigBackend backend)
     {
-        public IGitConfigBackend Backend = backend;
+        public readonly IGitConfigBackend Backend = backend;
+        private int _refCount;
+
+        public void AddRef()
+        {
+            Interlocked.Increment(ref this._refCount);
+        }
+
+        public void Release()
+        {
+            int count = Interlocked.Decrement(ref this._refCount);
+            Debug.Assert(count >= 0);
+
+            if (count == 0)
+            {
+                this.Backend.Dispose();
+            }
+        }
+    }
+
+    private struct BackendEntry(BackendInstance instance, GitConfigLevel level, int writeOrder)
+    {
+        public BackendInstance Instance = instance;
         public GitConfigLevel Level = level;
         public int WriteOrder = writeOrder;
         public bool EntryInUse = true;
+
+        public readonly IGitConfigBackend Backend => this.Instance.Backend;
     }
 }

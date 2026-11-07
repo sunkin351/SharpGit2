@@ -385,5 +385,40 @@ public class LevelTests : ConfigTestBase
         Assert.Equal("[a]\nk = 2\n", this.ReadFile("local"));
     }
 
+    [Fact]
+    public void ReplacingALevelInAViewKeepsTheParentsBackend()
+    {
+        string local = this.MakeFile("local", "[a]\nk = 1\n");
+        string other = this.MakeFile("other", "[a]\nk = 2\n");
+
+        using var cfg = WithFiles((local, GitConfigLevel.Local));
+        using var view = cfg.OpenLevel(GitConfigLevel.Local);
+
+        // Releases the view's reference to the shared backend, which the parent still holds
+        view.AddFileOnDisk(other, GitConfigLevel.Local, null, true);
+
+        Assert.Equal("2", view.GetString("a.k"));
+        Assert.Equal("1", cfg.GetString("a.k"));
+    }
+
+    [Fact]
+    public void HighestLevelViewIsReadOnly()
+    {
+        string global = this.MakeFile("global", "[a]\nk = 1\n");
+        string local = this.MakeFile("local", "[a]\nk = 2\n");
+
+        using var cfg = WithFiles((global, GitConfigLevel.Global), (local, GitConfigLevel.Local));
+        using var highest = cfg.OpenLevel(GitConfigLevel.HighestLevel);
+        using var byLevel = cfg.OpenLevel(GitConfigLevel.Local);
+
+        // An entry with a write order of -1 is never picked as the writer
+        Assert.Equal("2", highest.GetString("a.k"));
+        Assert.Throws<InvalidOperationException>(() => highest.Set("a.k", "changed"));
+
+        // The same backend opened by its own level stays writable
+        byLevel.Set("a.k", "changed");
+        Assert.Equal("changed", highest.GetString("a.k"));
+    }
+
     #endregion
 }

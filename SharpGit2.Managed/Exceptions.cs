@@ -72,6 +72,21 @@ public class GitConfigException : GitException
 }
 
 /// <summary>
+/// A configuration file exists but can't be used (it isn't readable, or it's a directory). Repository config
+/// loading skips such files.
+/// </summary>
+public class GitConfigNotFoundException : GitConfigException
+{
+    public GitConfigNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitConfigNotFoundException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
 /// An error related to git references was detected
 /// </summary>
 public class GitReferenceException : GitException

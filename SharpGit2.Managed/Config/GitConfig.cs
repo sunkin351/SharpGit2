@@ -8,7 +8,6 @@ using System.Text.RegularExpressions;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Config.Backend;
 using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.Transaction;
 
@@ -30,7 +29,19 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         | UnixFileMode.OtherRead
         | UnixFileMode.OtherWrite;
 
-    internal static string GlobalLocation { get; }
+    /// <summary>
+    /// Where the global config file goes when none exists yet: <see cref="FileNameGlobal"/> in the first global
+    /// search directory. Null when there are no global directories.
+    /// </summary>
+    internal static string? GlobalLocation
+    {
+        get
+        {
+            string? directory = SystemDirectory.GetDirectories(SystemDirectory.Type.Global).FirstOrDefault();
+
+            return string.IsNullOrEmpty(directory) ? null : Path.Combine(directory, FileNameGlobal);
+        }
+    }
 
     public static string? FindGlobal()
     {
@@ -212,9 +223,47 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return config;
     }
 
+    /// <summary>
+    /// Parses a boolean config value: <c>true</c>/<c>yes</c>/<c>on</c> or
+    /// <c>false</c>/<c>no</c>/<c>off</c> in any case, otherwise an integer (with an optional k/m/g suffix) where
+    /// non-zero is true. A missing value (a variable without '=') is true and an empty value is false.
+    /// </summary>
     public static bool TryParseBoolean(string? value, out bool result)
     {
-        if (value == null || value.Length is 0 or > 5)
+        if (TryParseBooleanKeyword(value, out result))
+        {
+            return true;
+        }
+
+        if (TryParseInt32(value, out int numericValue))
+        {
+            result = numericValue != 0;
+            return true;
+        }
+
+        result = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Parses the boolean keywords, a missing value and an empty value.
+    /// </summary>
+    private static bool TryParseBooleanKeyword(string? value, out bool result)
+    {
+        // A missing value means true
+        if (value == null)
+        {
+            result = true;
+            return true;
+        }
+
+        if (value.Length == 0)
+        {
+            result = false;
+            return true;
+        }
+
+        if (value.Length > 5)
         {
             result = default;
             return false;
@@ -225,10 +274,10 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
         switch (lowerValue[..value.Length])
         {
-            case "true" or "yes" or "on" or "1":
+            case "true" or "yes" or "on":
                 result = true;
                 return true;
-            case "false" or "no" or "off" or "0":
+            case "false" or "no" or "off":
                 result = false;
                 return true;
             default:
@@ -265,33 +314,26 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         {
             if ((uint)consumed < (uint)value.Length)
             {
-                long tresult = result;
-
-                switch (value[consumed])
+                int shift = value[consumed] switch
                 {
-                    case 'g' or 'G':
-                        tresult *= 1024 * 1024 * 1024;
-                        break;
+                    'g' or 'G' => 30,
+                    'm' or 'M' => 20,
+                    'k' or 'K' => 10,
+                    _ => -1,
+                };
 
-                    case 'm' or 'M':
-                        tresult *= 1024 * 1024;
-                        break;
-
-                    case 'k' or 'K':
-                        tresult *= 1024;
-                        break;
-
-                    default:
-                        goto FailParse;
-                }
-
-                consumed += 1;
-                if ((uint)consumed < (uint)value.Length)
+                // The suffix must be the last character
+                if (shift < 0 || consumed + 1 != value.Length)
                 {
                     goto FailParse;
                 }
 
-                result = tresult;
+                if (result > (long.MaxValue >> shift) || result < (long.MinValue >> shift))
+                {
+                    goto FailParse;
+                }
+
+                result <<= shift;
             }
 
             return true;
@@ -362,15 +404,17 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
             return;
         }
 
-        foreach (ref var backend in this._backendArray.AsSpan())
+        foreach (ref var entry in this._backendArray.AsSpan())
         {
-            if (backend.EntryInUse)
+            if (entry.EntryInUse)
             {
-                Debug.Assert(backend.Backend != null);
+                Debug.Assert(entry.Instance != null);
 
-                backend.Backend.Dispose();
+                var instance = entry.Instance;
+                entry = default;
 
-                backend = default;
+                // Only disposes the backend once no other config (e.g. one from OpenLevel) uses it
+                instance.Release();
             }
         }
 
@@ -385,7 +429,16 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
         var file = GetBackendFromFile(path);
 
-        this.AddBackend(file, level, repo, force);
+        try
+        {
+            this.AddBackend(file, level, repo, force);
+        }
+        catch
+        {
+            // The config doesn't own the backend yet
+            file.Dispose();
+            throw;
+        }
     }
 
     public bool? GetBoolean(string name)
@@ -394,7 +447,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
         var entry = this.GetEntry(name, true, false);
 
-        if (entry?.Value == null)
+        if (entry == null)
         {
             return null;
         }
@@ -402,11 +455,6 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         if (TryParseBoolean(entry.Value, out bool value))
         {
             return value;
-        }
-
-        if (int.TryParse(entry.Value, CultureInfo.InvariantCulture, out int numericValue))
-        {
-            return numericValue != 0;
         }
 
         throw new GitConfigException($"Failed to parse '{name}' as a boolean value!");
@@ -423,11 +471,12 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
         var entry = this.GetEntry(name, true, false);
 
-        if (entry?.Value == null)
+        if (entry == null)
         {
             return null;
         }
 
+        // A variable without a value is not an integer
         if (TryParseInt32(entry.Value, out int result))
         {
             return result;
@@ -449,17 +498,18 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
         var entry = this.GetEntry(name, true, false);
 
-        if (entry?.Value == null)
+        if (entry == null)
         {
             return null;
         }
 
+        // A variable without a value is not an integer
         if (TryParseInt64(entry.Value, out long result))
         {
             return result;
         }
 
-        throw new GitException($"Failed to parse '{name}' as an Int64 value!");
+        throw new GitConfigException($"Failed to parse '{name}' as an Int64 value!");
     }
 
     internal void Set(string name, long value)
@@ -473,8 +523,10 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
+        var entry = this.GetEntry(name, true, false);
 
-        return this.GetEntry(name, true, false)?.Value;
+        // A variable without a value reads as an empty string
+        return entry == null ? null : entry.Value ?? "";
     }
 
     public void Set(string name, string value)
@@ -618,18 +670,12 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
 
-        string? value = this.GetEntry(key, false, false)?.Value;
+        var entry = this.GetEntry(key, false, false);
 
-        if (value != null)
+        // A variable without a value is true
+        if (entry != null && TryParseBoolean(entry.Value, out bool result))
         {
-            if (TryParseBoolean(value, out bool result))
-            {
-                return result;
-            }
-            else if (TryParseInt32(value, out int intVal))
-            {
-                return intVal != 0;
-            }
+            return result;
         }
 
         return fallbackValue;
@@ -655,18 +701,19 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         {
             case GitConfigMapItem.AutoCRLF:
             {
-                string? value = this.GetString("core.autocrlf");
-
-                if (value == null)
+                // The raw value is used: a variable without a value is "true" here, not an empty string
+                if (!this.TryGetEntry("core.autocrlf", out var entry))
                 {
                     return GitConfigMapValues.AutoCrlfDefault;
                 }
+
+                string? value = entry.Value;
 
                 if (TryParseBoolean(value, out bool x))
                 {
                     return x ? GitConfigMapValues.AutoCrlfTrue : GitConfigMapValues.AutoCrlfFalse;
                 }
-                else if (value == "input")
+                else if (string.Equals(value, "input", StringComparison.OrdinalIgnoreCase))
                 {
                     return GitConfigMapValues.AutoCrlfInput;
                 }
@@ -678,11 +725,21 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
             case GitConfigMapItem.EOL:
             {
-                string? value = this.GetString("core.eol");
-
-                return value switch
+                if (!this.TryGetEntry("core.eol", out var entry))
                 {
-                    null => GitConfigMapValues.Eol_Unset,
+                    return GitConfigMapValues.Eol_Unset;
+                }
+
+                string? value = entry.Value;
+
+                // "false" (or an empty value) also means unset
+                if (TryParseBoolean(value, out bool x) && !x)
+                {
+                    return GitConfigMapValues.Eol_Unset;
+                }
+
+                return value?.ToLowerInvariant() switch
+                {
                     "crlf" => GitConfigMapValues.Eol_CRLF,
                     "lf" => GitConfigMapValues.Eol_LF,
                     "native" => OperatingSystem.IsWindows() ? GitConfigMapValues.Eol_CRLF : GitConfigMapValues.Eol_LF,
@@ -697,7 +754,8 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
             case GitConfigMapItem.FileMode:
             {
-                return this.GetInt32("core.filemode") ?? (int)Constants.DefaultFileMode;
+                // Whether the executable bit is trusted, not a permission mask (true by default)
+                return this.GetBoolean("core.filemode") ?? true ? 1 : 0;
             }
 
             case GitConfigMapItem.IgnoreCase:
@@ -717,12 +775,12 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
             case GitConfigMapItem.Abbrev:
             {
-                string? value = this.GetString("core.abbrev");
-
-                if (value is null or "auto")
+                if (!this.TryGetEntry("core.abbrev", out var entry))
                 {
                     return Constants.GitAbbrevDefault;
                 }
+
+                string? value = entry.Value;
 
                 if (TryParseInt32(value, out int result))
                 {
@@ -732,6 +790,11 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
                 if (TryParseBoolean(value, out bool x) && !x)
                 {
                     return GitObjectID.MaxHexSize;
+                }
+
+                if (string.Equals(value, "auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Constants.GitAbbrevDefault;
                 }
 
                 throw new GitConfigException($"Failed to map `core.abbrev` value! Found value: '{value}'");
@@ -744,19 +807,19 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
             case GitConfigMapItem.SafeCRLF:
             {
-                string? value = this.GetString("core.safecrlf");
-
-                if (value == null)
+                if (!this.TryGetEntry("core.safecrlf", out var entry))
                 {
                     return 0;
                 }
+
+                string? value = entry.Value;
 
                 if (TryParseBoolean(value, out bool x))
                 {
                     return x ? 1 : 0;
                 }
 
-                if (value == "warn")
+                if (string.Equals(value, "warn", StringComparison.OrdinalIgnoreCase))
                 {
                     return 2;
                 }
@@ -766,19 +829,19 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
             case GitConfigMapItem.LogalLRefUpdates:
             {
-                string? value = this.GetString("core.logallrefupdates");
-
-                if (value == null)
+                if (!this.TryGetEntry("core.logallrefupdates", out var entry))
                 {
                     return GitConfigMapValues.LogalLRefUpdatesUnset; // unset
                 }
+
+                string? value = entry.Value;
 
                 if (TryParseBoolean(value, out bool x))
                 {
                     return x ? GitConfigMapValues.LogalLRefUpdatesTrue : GitConfigMapValues.LogalLRefUpdatesFalse;
                 }
 
-                if (value == "always")
+                if (string.Equals(value, "always", StringComparison.OrdinalIgnoreCase))
                 {
                     return GitConfigMapValues.LogalLRefUpdatesAlways;
                 }
@@ -935,24 +998,28 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return this.TryOpenLevel(GitConfigLevel.Global, out config);
     }
 
+    /// <summary>
+    /// Opens a config containing only the backend at <paramref name="level"/>. The backend is shared with this config,
+    /// and stays alive until both configs are disposed.
+    /// </summary>
+    /// <remarks>
+    /// A config opened with <see cref="GitConfigLevel.HighestLevel"/> is read-only.
+    /// </remarks>
     public GitConfig OpenLevel(GitConfigLevel level)
     {
         ValidateConfigLevel(level, false);
 
-        var instance = this.FindBackendByLevel(level, true)!;
+        var instance = this.FindBackendByLevel(level, true, out var foundLevel)!;
 
-        var config = new GitConfig();
-
-        config.AddInstance(instance, level, true);
-
-        return config;
+        return OpenInstance(instance, level, foundLevel);
     }
 
+    /// <inheritdoc cref="OpenLevel"/>
     public bool TryOpenLevel(GitConfigLevel level, [NotNullWhen(true)] out GitConfig? result)
     {
         ValidateConfigLevel(level, false);
 
-        var instance = this.FindBackendByLevel(level, false);
+        var instance = this.FindBackendByLevel(level, false, out var foundLevel);
 
         if (instance == null)
         {
@@ -960,12 +1027,21 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
             return false;
         }
 
+        result = OpenInstance(instance, level, foundLevel);
+        return true;
+    }
+
+    private static GitConfig OpenInstance(BackendInstance instance, GitConfigLevel requestedLevel, GitConfigLevel foundLevel)
+    {
         var config = new GitConfig();
 
-        config.AddInstance(instance, level, true);
+        // The HighestLevel entry gets a write order of -1, and writers with a negative write order are skipped,
+        // which makes the view read-only.
+        int writeOrder = requestedLevel == GitConfigLevel.HighestLevel ? -1 : (int)foundLevel;
 
-        result = config;
-        return true;
+        config.AddInstance(instance, foundLevel, writeOrder, true);
+
+        return config;
     }
 
     public bool DeleteEntry(string name, bool throwIfReadOnly = true)
@@ -1021,9 +1097,12 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
     public GitTransaction Lock()
     {
-        var instance = this.GetWriter() ?? throw new GitConfigException("Cannot lock: the configuration is read-only!");
+        var instance = this.GetWriterInstance() ?? throw new GitConfigException("Cannot lock: the configuration is read-only!");
 
-        instance.Lock();
+        instance.Backend.Lock();
+
+        // The transaction holds a reference, so the backend outlives this config until it's unlocked
+        instance.AddRef();
 
         return new GitTransaction(this, instance);
     }
@@ -1032,11 +1111,16 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
     {
         ArgumentNullException.ThrowIfNull(data);
 
-        var instance = (IGitConfigBackend)data;
+        var instance = (BackendInstance)data;
 
-        Debug.Assert(instance == this.GetWriter());
-
-        instance.Unlock(commit);
+        try
+        {
+            instance.Backend.Unlock(commit);
+        }
+        finally
+        {
+            instance.Release();
+        }
     }
 
     public IEnumerable<GitConfigEntry> EnumerateRegex(Regex regex)
@@ -1089,10 +1173,16 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         }
     }
 
+    /// <summary>
+    /// Yields every entry, starting with the lowest level backend so that entries from higher levels come later (and
+    /// win, for callers where the last value wins).
+    /// </summary>
     private sealed class AllEnumerator : IEnumerator<GitConfigEntry>
     {
         private readonly GitConfig _parent;
-        private List<int>.Enumerator _readerEnumerator;
+
+        // Readers are sorted from the highest level to the lowest, so walk them backwards
+        private int _readerIndex;
         private IEnumerator<GitConfigEntry>? _entryEnumerator;
         private bool _disposed = false;
 
@@ -1101,7 +1191,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         public AllEnumerator(GitConfig parent)
         {
             this._parent = parent;
-            this._readerEnumerator = parent._readers.GetEnumerator();
+            this._readerIndex = parent._readers.Count;
         }
 
         public bool MoveNext()
@@ -1116,15 +1206,18 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
             while (true)
             {
-                if (!this._readerEnumerator.MoveNext())
+                if (this._readerIndex == 0)
                 {
                     this.Current = null!;
                     return false;
                 }
 
+                this._readerIndex -= 1;
+
                 this._entryEnumerator?.Dispose();
 
-                this._entryEnumerator = this._parent._backendArray[this._readerEnumerator.Current].Backend.GetEnumerator();
+                int entryIndex = this._parent._readers[this._readerIndex];
+                this._entryEnumerator = this._parent._backendArray[entryIndex].Backend.GetEnumerator();
 
                 if (this._entryEnumerator.MoveNext())
                 {
@@ -1138,7 +1231,6 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 
         public void Dispose()
         {
-            // List<T>.Enumerator has an empty Dispose method, don't even call it.
             var tmp = this._entryEnumerator;
             if (tmp != null)
             {

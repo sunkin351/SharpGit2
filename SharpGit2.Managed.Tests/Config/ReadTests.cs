@@ -541,7 +541,8 @@ public class ReadTests : ConfigTestBase
     }
 
     /// <summary>
-    /// git silently ignores configuration files that are not readable.
+    /// git silently ignores configuration files that are not readable. Opening such a file directly fails,
+    /// so loading the repository's config skips it.
     /// </summary>
     [FactOnUnix]
     public void UnreadableFileIgnored()
@@ -551,14 +552,26 @@ public class ReadTests : ConfigTestBase
 
         try
         {
-            using var cfg = GitConfig.OpenOnDisk(path);
+            Assert.Throws<GitConfigNotFoundException>(() => GitConfig.OpenOnDisk(path));
 
-            Assert.Null(cfg.GetString("some.var"));
+            using var cfg = new GitConfig();
+            Assert.Throws<GitConfigNotFoundException>(() => cfg.AddFileOnDisk(path, GitConfigLevel.Local, null, false));
+            Assert.False(cfg.TryOpenLevel(GitConfigLevel.Local, out _));
         }
         finally
         {
             File.SetUnixFileMode(path, GitConfig.FileMode);
         }
+    }
+
+    [Fact]
+    public void DirectoryIsNotAConfigFile()
+    {
+        string path = this.P("a-directory");
+        Directory.CreateDirectory(path);
+
+        // A directory is read as not found, like an unreadable file
+        Assert.Throws<GitConfigNotFoundException>(() => GitConfig.OpenOnDisk(path));
     }
 
     [Fact]

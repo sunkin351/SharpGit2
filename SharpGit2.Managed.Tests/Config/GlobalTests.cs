@@ -195,6 +195,29 @@ public class GlobalTests : ConfigTestBase
         Assert.Throws<GitConfigException>(() => cfg.OpenGlobal());
     }
 
+    [FactOnUnix]
+    public void RepositoryConfigSkipsAnUnreadableGlobalConfig()
+    {
+        string global = Path.Combine(this.Home, ".gitconfig");
+        File.WriteAllText(global, "[some]\n\tvar = global\n");
+        File.SetUnixFileMode(global, UnixFileMode.None);
+
+        try
+        {
+            // A file that is not found is ignored for each level
+            using var repo = GitRepository.InitRepository(this.P("repo"), false);
+
+            Assert.False(repo.Config.TryOpenLevel(GitConfigLevel.Global, out _));
+            Assert.Null(repo.Config.GetString("some.var"));
+            Assert.True(repo.Config.TryOpenLevel(GitConfigLevel.Local, out var local));
+            local.Dispose();
+        }
+        finally
+        {
+            File.SetUnixFileMode(global, GitConfig.FileMode);
+        }
+    }
+
     [Fact]
     public void DefaultConfigWithoutAnyFilesIsEmpty()
     {

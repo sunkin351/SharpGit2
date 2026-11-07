@@ -229,6 +229,22 @@ public class MultiVarTests : ConfigTestBase
     }
 
     [Fact]
+    public void MultiVarAcrossLevelsStartsWithTheLowestLevel()
+    {
+        string system = this.MakeFile("system", "[a]\nk = system1\nk = system2\n");
+        string global = this.MakeFile("global", "[a]\nk = global\n");
+        string local = this.MakeFile("local", "[a]\nk = local\n");
+
+        // Added out of order on purpose; the enumeration walks from the lowest level up
+        using var cfg = WithFiles(
+            (local, GitConfigLevel.Local),
+            (system, GitConfigLevel.System),
+            (global, GitConfigLevel.Global));
+
+        Assert.Equal(["system1", "system2", "global", "local"], cfg.EnumerateMultiVar("a.k").Select(x => x.Value));
+    }
+
+    [Fact]
     public void GetStringReturnsTheLastValueOfAMultiVar()
     {
         using var cfg = GitConfig.OpenOnDisk(this.Config("config11"));

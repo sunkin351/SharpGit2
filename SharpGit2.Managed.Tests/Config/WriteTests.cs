@@ -1,4 +1,5 @@
 using SharpGit2.Managed.Config;
+using SharpGit2.Managed.Transaction;
 
 namespace SharpGit2.Managed.Tests.Config;
 
@@ -676,6 +677,52 @@ public class WriteTests : ConfigTestBase
     }
 
     [Fact]
+    public void TransactionOutlivesItsConfig()
+    {
+        string path = this.MakeFile("locked-file", Section);
+
+        GitTransaction tx;
+
+        using (var cfg = GitConfig.OpenOnDisk(path))
+        {
+            tx = cfg.Lock();
+            cfg.Set("section.name", "other value");
+        }
+
+        // The transaction holds its own reference to the backend
+        using (tx)
+        {
+            tx.Commit();
+        }
+
+        Assert.False(File.Exists(path + ".lock"));
+
+        using var reopened = GitConfig.OpenOnDisk(path);
+        Assert.Equal("other value", reopened.GetString("section.name"));
+    }
+
+    [Fact]
+    public void LevelViewCanWriteAfterParentIsDisposed()
+    {
+        string path = this.MakeFile("config", Section);
+
+        GitConfig view;
+
+        using (var cfg = new GitConfig())
+        {
+            cfg.AddFileOnDisk(path, GitConfigLevel.Local, null, false);
+            view = cfg.OpenLevel(GitConfigLevel.Local);
+        }
+
+        using (view)
+        {
+            view.Set("section.name", "changed");
+        }
+
+        Assert.Contains("changed", this.ReadFile("config"));
+    }
+
+    [Fact]
     public void LockingTwiceFails()
     {
         string path = this.MakeFile("locked-file", Section);
@@ -748,6 +795,53 @@ public class WriteTests : ConfigTestBase
     }
 
     #region Additional coverage
+
+    private const string MultiLineAlias = "[alias]\n\tm = cmd \\\n\";;\" \\\n\";;\" \\\nbar\n\tm2 = x\n";
+
+    [Fact]
+    public void MultiLineValueIsKeptVerbatimWhenAnotherKeyIsWritten()
+    {
+        string path = this.MakeFile("testconfig", MultiLineAlias);
+
+        using (var cfg = GitConfig.OpenOnDisk(path))
+        {
+            cfg.Set("some.thing", "foo");
+        }
+
+        Assert.Equal(MultiLineAlias + "[some]\n\tthing = foo\n", this.ReadFile("testconfig"));
+    }
+
+    [Fact]
+    public void ReplacingAMultiLineValueRemovesAllOfItsLines()
+    {
+        string path = this.MakeFile("testconfig", MultiLineAlias);
+
+        using (var cfg = GitConfig.OpenOnDisk(path))
+        {
+            cfg.Set("alias.m", "new");
+        }
+
+        Assert.Equal("[alias]\n\tm = new\n\tm2 = x\n", this.ReadFile("testconfig"));
+    }
+
+    [Fact]
+    public void MultiLineValueSpanningTheParserBufferIsKeptVerbatim()
+    {
+        // Pushes the continuation lines past the parser's first 1024 character read
+        string content = "# " + new string('x', 1010) + "\n" + MultiLineAlias;
+        string path = this.MakeFile("testconfig", content);
+
+        using (var cfg = GitConfig.OpenOnDisk(path))
+        {
+            Assert.Equal("cmd ;; ;; bar", cfg.GetString("alias.m"));
+
+            cfg.Set("alias.m2", "y");
+
+            Assert.Equal("cmd ;; ;; bar", cfg.GetString("alias.m"));
+        }
+
+        Assert.Equal(content.Replace("m2 = x", "m2 = y"), this.ReadFile("testconfig"));
+    }
 
     [Fact]
     public void SetBooleanWritesKeyword()

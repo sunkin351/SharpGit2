@@ -19,6 +19,11 @@ public class ValueParsingTests
     [InlineData("on")]
     [InlineData("ON")]
     [InlineData("1")]
+    [InlineData("2")] // any non-zero integer
+    [InlineData("-1")]
+    [InlineData("0x10")]
+    [InlineData("1k")]
+    [InlineData(" 1")] // like any config integer, leading whitespace is skipped
     public void TryParseBooleanTrue(string value)
     {
         Assert.True(GitConfig.TryParseBoolean(value, out bool result));
@@ -33,6 +38,8 @@ public class ValueParsingTests
     [InlineData("off")]
     [InlineData("OFF")]
     [InlineData("0")]
+    [InlineData("00")]
+    [InlineData("0k")]
     public void TryParseBooleanFalse(string value)
     {
         Assert.True(GitConfig.TryParseBoolean(value, out bool result));
@@ -44,7 +51,9 @@ public class ValueParsingTests
     [InlineData("truee")]
     [InlineData("tru")]
     [InlineData("y")]
-    [InlineData("2")]
+    [InlineData("1 ")]
+    [InlineData("1x")]
+    [InlineData("4294967296")] // integers must fit in 32 bits
     [InlineData(" true")]
     [InlineData("true ")]
     [InlineData("offf")]
@@ -321,6 +330,10 @@ public class ConfigMapTests
     [InlineData("autocrlf = false", GitConfigMapValues.AutoCrlfFalse)]
     [InlineData("autocrlf = off", GitConfigMapValues.AutoCrlfFalse)]
     [InlineData("autocrlf = input", GitConfigMapValues.AutoCrlfInput)]
+    [InlineData("autocrlf = INPUT", GitConfigMapValues.AutoCrlfInput)]
+    [InlineData("autocrlf = 1", GitConfigMapValues.AutoCrlfTrue)]
+    [InlineData("autocrlf", GitConfigMapValues.AutoCrlfTrue)] // no value means true
+    [InlineData("autocrlf =", GitConfigMapValues.AutoCrlfFalse)] // an empty value means false
     public void AutoCrlf(string? line, int expected)
     {
         Assert.Equal(expected, Lookup(line, GitConfigMapItem.AutoCRLF));
@@ -336,6 +349,9 @@ public class ConfigMapTests
     [InlineData(null, GitConfigMapValues.Eol_Unset)]
     [InlineData("eol = crlf", GitConfigMapValues.Eol_CRLF)]
     [InlineData("eol = lf", GitConfigMapValues.Eol_LF)]
+    [InlineData("eol = LF", GitConfigMapValues.Eol_LF)]
+    [InlineData("eol = false", GitConfigMapValues.Eol_Unset)]
+    [InlineData("eol =", GitConfigMapValues.Eol_Unset)]
     public void Eol(string? line, int expected)
     {
         Assert.Equal(expected, Lookup(line, GitConfigMapItem.EOL));
@@ -349,10 +365,13 @@ public class ConfigMapTests
             Lookup("eol = native", GitConfigMapItem.EOL));
     }
 
-    [Fact]
-    public void EolInvalid()
+    [Theory]
+    [InlineData("eol = cr")]
+    [InlineData("eol = true")]
+    [InlineData("eol")] // no value means true, which core.eol doesn't accept
+    public void EolInvalid(string line)
     {
-        AssertInvalid("eol = cr", GitConfigMapItem.EOL);
+        AssertInvalid(line, GitConfigMapItem.EOL);
     }
 
     [Theory]
@@ -406,6 +425,7 @@ public class ConfigMapTests
     [InlineData("safecrlf = false", GitConfigMapValues.SafeCrlfFalse)]
     [InlineData("safecrlf = true", GitConfigMapValues.SafeCrlfFail)]
     [InlineData("safecrlf = warn", GitConfigMapValues.SafeCrlfWarn)]
+    [InlineData("safecrlf", GitConfigMapValues.SafeCrlfFail)]
     public void SafeCrlf(string? line, int expected)
     {
         Assert.Equal(expected, Lookup(line, GitConfigMapItem.SafeCRLF));
@@ -422,6 +442,7 @@ public class ConfigMapTests
     [InlineData("logallrefupdates = true", GitConfigMapValues.LogalLRefUpdatesTrue)]
     [InlineData("logallrefupdates = false", GitConfigMapValues.LogalLRefUpdatesFalse)]
     [InlineData("logallrefupdates = always", GitConfigMapValues.LogalLRefUpdatesAlways)]
+    [InlineData("logallrefupdates", GitConfigMapValues.LogalLRefUpdatesTrue)]
     public void LogAllRefUpdates(string? line, int expected)
     {
         Assert.Equal(expected, Lookup(line, GitConfigMapItem.LogalLRefUpdates));
@@ -484,17 +505,39 @@ public class ConfigMapTests
         }
     }
 
-    [Fact]
-    public void AbbrevInvalid()
+    [Theory]
+    [InlineData("abbrev = lots")]
+    [InlineData("abbrev")] // no value means true, which core.abbrev doesn't accept
+    public void AbbrevInvalid(string line)
     {
-        AssertInvalid("abbrev = lots", GitConfigMapItem.Abbrev);
+        AssertInvalid(line, GitConfigMapItem.Abbrev);
     }
 
     [Fact]
-    public void FileMode()
+    public void AbbrevAutoIsCaseInsensitive()
     {
-        Assert.Equal((int)Constants.DefaultFileMode, Lookup(null, GitConfigMapItem.FileMode));
-        Assert.Equal(0, Lookup("filemode = 0", GitConfigMapItem.FileMode));
+        Assert.Equal(GitConfigMapValues.AbbrevDefault, Lookup("abbrev = AUTO", GitConfigMapItem.Abbrev));
+    }
+
+    /// <summary>
+    /// core.filemode is a boolean (whether to trust the executable bit) that defaults to true, like core.symlinks.
+    /// </summary>
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData("filemode = true", 1)]
+    [InlineData("filemode", 1)]
+    [InlineData("filemode = false", 0)]
+    [InlineData("filemode = 0", 0)]
+    [InlineData("filemode = 755", 1)]
+    public void FileMode(string? line, int expected)
+    {
+        Assert.Equal(expected, Lookup(line, GitConfigMapItem.FileMode));
+    }
+
+    [Fact]
+    public void FileModeInvalid()
+    {
+        AssertInvalid("filemode = sometimes", GitConfigMapItem.FileMode);
     }
 
     [Fact]

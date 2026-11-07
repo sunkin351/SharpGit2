@@ -126,7 +126,9 @@ internal static partial class Utilities
         }
 
         bool neg = false;
-        if (input[p] is '+' or '-')
+
+        // Compare as TChar: a constant pattern ("is '-'") only matches when TChar is char, never for UTF-8 bytes
+        if (input[p] == TChar.CreateChecked('+') || input[p] == TChar.CreateChecked('-'))
         {
             neg = input[p] == TChar.CreateChecked('-');
 
@@ -203,7 +205,25 @@ internal static partial class Utilities
                 break;
             }
 
-            result = checked(result * numberBase + intermediate);
+            // Accumulate with the sign applied so that long.MinValue is representable.
+            // The product fits in a long when the high half is just the sign extension of the low half.
+            long high = Math.BigMul(result, numberBase, out long low);
+
+            if (high != (low >> 63))
+            {
+                goto fail;
+            }
+
+            long digit = neg ? -intermediate : intermediate;
+            long sum = low + digit;
+
+            // Signed add overflows when both operands share a sign that the sum does not
+            if (((low ^ sum) & (digit ^ sum)) < 0)
+            {
+                goto fail;
+            }
+
+            result = sum;
             digits += 1;
         }
 
@@ -213,7 +233,7 @@ internal static partial class Utilities
         }
 
         consumed = p;
-        value = neg ? -result : result;
+        value = result;
         return true;
 
     fail:

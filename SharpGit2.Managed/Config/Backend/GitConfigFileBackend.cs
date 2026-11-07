@@ -58,7 +58,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             this._nameLookup.Clear();
             this._entries.Clear();
             this._repository = null;
-            this._file = default;
+            this._file = null!;
         }
     }
 
@@ -157,18 +157,33 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         char[]? content = null;
         try
         {
-            using var stream = File.OpenRead(this._file.Path); // open/readonly
+            FileStream stream;
+            try
+            {
+                stream = File.OpenRead(this._file.Path); // open/readonly
+            }
+            catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // A missing file is locked with empty content and created on commit
+                this._lockedContent = ArrayPool<char>.Shared.Rent(0);
+                this._lockedContentLength = 0;
+                this._locked = true;
+                return;
+            }
 
-            int length = Encoding.UTF8.GetMaxCharCount(checked((int)stream.Length));
+            using (stream)
+            {
+                int length = Encoding.UTF8.GetMaxCharCount(checked((int)stream.Length));
 
-            using var reader = new StreamReader(stream);
+                using var reader = new StreamReader(stream);
 
-            content = ArrayPool<char>.Shared.Rent(length);
+                content = ArrayPool<char>.Shared.Rent(length);
 
-            this._lockedContentLength = reader.Read(content, 0, length);
-            Debug.Assert(reader.EndOfStream);
+                this._lockedContentLength = reader.Read(content, 0, length);
+                Debug.Assert(reader.EndOfStream);
 
-            this._lockedContent = content;
+                this._lockedContent = content;
+            }
         }
         catch
         {
@@ -236,19 +251,33 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         this._level = level;
         this._repository = repo;
 
-        // Like git, a config file that can't be read is ignored rather than failing. This matters for sandboxed apps on
-        // macOS, where the config files may not be readable.
-        // This returns false for unauthorized access exceptions
-        if (!File.Exists(this._file.Path))
+        string path = this._file.Path;
+
+        // A directory counts as not found, so the backend isn't added
+        if (Directory.Exists(path))
+        {
+            throw new GitConfigNotFoundException($"Config file '{path}' is a directory");
+        }
+
+        // A missing file is an empty config that is created when written to
+        if (!File.Exists(path))
         {
             return;
+        }
+
+        // Like git, a config file that can't be read is ignored rather than failing. This matters for sandboxed apps on
+        // macOS, where the config files may not be readable.
+        // An unreadable file throws GitConfigNotFoundException, which callers loading a repository's config skip
+        if (!IsReadable(path))
+        {
+            throw new GitConfigNotFoundException($"Config file '{path}' is not readable");
         }
 
         try
         {
             // This object is not expected to be accessed from multiple threads during this phase.
             // Forego the lock.
-            this.ConfigFileRead(repo, ref this._file, level, 0);
+            this.ConfigFileRead(repo, this._file, level, 0);
         }
         catch
         {
@@ -335,7 +364,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             this._nameLookup.Clear();
             this._entries.Clear();
 
-            this.ConfigFileRead(this._repository, ref this._file, this._level, 0, reader);
+            this.ConfigFileRead(this._repository, this._file, this._level, 0, reader);
         }
     }
 
@@ -351,12 +380,8 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             return;
         }
 
-        this._file.ClearIncludes();
-
-        this._nameLookup.Clear();
-        this._entries.Clear();
-
-        this.ConfigFileRead(this._repository, ref this._file, this._level, 0);
+        // A file deleted after the check above leaves the current entries untouched.
+        _ = this.ConfigFileRead(this._repository, this._file, this._level, 0);
     }
 
     private void Refresh()
@@ -367,9 +392,52 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         }
     }
 
-    private void ConfigFileRead(GitRepository? repo, ref ConfigFile file, GitConfigLevel level, int depth)
+    /// <summary>
+    /// Opens a config file for reading, or returns null when it does not exist. A path that is a directory counts
+    /// as not found.
+    /// </summary>
+    /// <summary>
+    /// Whether the file can be read.
+    /// </summary>
+    private static bool IsReadable(string path)
     {
-        using var stream = new FileStream(file.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            // Share everything so another process holding the file open doesn't look like a permission problem
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static FileStream? TryOpenRead(string path)
+    {
+        try
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException) when (Directory.Exists(path))
+        {
+            return null;
+        }
+    }
+
+    /// <returns>False when the file does not exist, in which case nothing is changed.</returns>
+    private bool ConfigFileRead(GitRepository? repo, ConfigFile file, GitConfigLevel level, int depth)
+    {
+        using var stream = TryOpenRead(file.Path);
+
+        if (stream == null)
+        {
+            return false;
+        }
 
         Debug.Assert(((ReadOnlySpan<byte>)file.Checksum).Length == SHA256.HashSizeInBytes);
         int written = SHA256.HashData(stream, file.Checksum);
@@ -379,12 +447,13 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
         using var reader = new StreamReader(stream);
 
-        this.ConfigFileRead(repo, ref file, level, depth, reader);
+        this.ConfigFileRead(repo, file, level, depth, reader);
+        return true;
     }
 
     private void ConfigFileRead(
         GitRepository? repo,
-        ref ConfigFile file,
+        ConfigFile file,
         GitConfigLevel level,
         int depth,
         TextReader reader)
@@ -407,12 +476,17 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             Repo = repo
         };
 
-        this._nameLookup.Clear();
-        this._entries.Clear();
+        // Included files add to the entries of the file including them; only a top-level read starts over
+        if (depth == 0)
+        {
+            this._nameLookup.Clear();
+            this._entries.Clear();
+        }
+
+        // The includes are re-discovered while parsing
+        file.Includes.Clear();
 
         parser.Parse(callbacks);
-
-        file = callbacks.ConfigFile; // copy back, expected to be modified
     }
 
     private void ConfigFileWrite(string originalKey, string key, Regex? preparedRegex, string? value)
@@ -433,12 +507,26 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             {
                 file = new GitFileBuffer(this._file.Path, GitFileBuffer.Flags.HashSHA256, GitConfig.FileMode);
 
-                using var stream = new StreamReader(this._file.Path);
-
-                int read;
-                while ((read = stream.Read(content.GetSpan())) > 0)
+                StreamReader? stream = null;
+                try
                 {
-                    content.Advance(read);
+                    stream = new StreamReader(this._file.Path);
+                }
+                catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // Writing to a file that doesn't exist yet starts from empty content
+                }
+
+                if (stream != null)
+                {
+                    using (stream)
+                    {
+                        int read;
+                        while ((read = stream.Read(content.GetSpan())) > 0)
+                        {
+                            content.Advance(read);
+                        }
+                    }
                 }
             }
 
@@ -495,7 +583,7 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
                 // Refresh from written data
                 this.ConfigFileRead(
                     this._repository,
-                    ref this._file,
+                    this._file,
                     this._level,
                     0,
                     new SequenceTextReader(callbacks.TextBuilder.ToReadOnlySequence()));
@@ -641,48 +729,40 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         this._entries.AddLast(entry);
     }
 
-    private struct ConfigFile
+    /// <summary>
+    /// A config file and the files it includes, with what is needed to tell whether any of them changed on disk.
+    /// </summary>
+    private sealed class ConfigFile(string path)
     {
+        public readonly string Path = path;
         public DateTime TimeStamp;
         public Utilities.SHA256HashField Checksum;
-        public string Path;
-        private ConfigFile[] IncludesArray;
-        private int IncludeCount;
-
-        public readonly Span<ConfigFile> Includes => this.IncludesArray.AsSpan(0, this.IncludeCount);
-
-        public ConfigFile(string path)
-        {
-            this.Path = path;
-            this.IncludesArray = [];
-        }
+        public readonly List<ConfigFile> Includes = [];
 
         public void Clear()
         {
             this.TimeStamp = default;
             this.Checksum = default;
-            this.Path = null!;
-
-            this.ClearIncludes();
-        }
-
-        public void ClearIncludes()
-        {
-            Array.Clear(this.IncludesArray, 0, this.IncludeCount);
-            this.IncludeCount = 0;
+            this.Includes.Clear();
         }
 
         public bool IsModified()
         {
             if (File.GetLastWriteTimeUtc(this.Path) != this.TimeStamp)
             {
-                using var stream = new FileStream(this.Path, FileMode.Open, FileAccess.Read);
-
                 Span<byte> checksum = stackalloc byte[SHA256.HashSizeInBytes];
 
-                int result = SHA256.HashData(stream, checksum);
+                using (var stream = TryOpenRead(this.Path))
+                {
+                    if (stream == null)
+                    {
+                        // A missing file is not a modification: the current entries are kept
+                        return false;
+                    }
 
-                Debug.Assert(result == SHA256.HashSizeInBytes);
+                    int result = SHA256.HashData(stream, checksum);
+                    Debug.Assert(result == SHA256.HashSizeInBytes);
+                }
 
                 if (!checksum.SequenceEqual(this.Checksum))
                 {
@@ -690,13 +770,9 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
                 }
             }
 
-            var array = this.IncludesArray;
-            int len = this.IncludeCount;
-            Debug.Assert((uint)len <= (uint)array.Length);
-
-            for (int i = 0; i < len; ++i)
+            foreach (var include in this.Includes)
             {
-                if (array[i].IsModified())
+                if (include.IsModified())
                 {
                     return true;
                 }
@@ -705,16 +781,18 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             return false;
         }
 
-        public ref ConfigFile AllocateFile()
+        public ConfigFile AddInclude(string path)
         {
-            throw new NotImplementedException();
+            var include = new ConfigFile(path);
+            this.Includes.Add(include);
+            return include;
         }
     }
 
     private sealed class ConfigFileParseCallbacks : GitConfigParser.ICallbacks
     {
         public GitRepository? Repo;
-        public ConfigFile ConfigFile;
+        public required ConfigFile ConfigFile;
         public required GitConfigFileBackend Config;
         public GitConfigLevel Level;
         public uint Depth;
@@ -756,26 +834,32 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
 
             if (name == "include.path")
             {
-                this.ParseInclude(variableValue!);
+                this.ParseInclude(variableValue);
             }
-            else if (name.Length > includeIfText.Length + DotPathText.Length
-                && name.StartsWith(includeIfText)
-                && name.EndsWith(DotPathText))
+            else if (name.Length > IncludeIfText.Length + DotPathText.Length
+                && name.StartsWith(IncludeIfText, StringComparison.Ordinal)
+                && name.EndsWith(DotPathText, StringComparison.Ordinal))
             {
                 this.ParseConditionalInclude(name, variableValue);
             }
         }
 
-        private void ParseInclude(string file)
+        private void ParseInclude(string? file)
         {
+            // A valueless include.path includes nothing
+            if (file == null)
+            {
+                return;
+            }
+
             string directory = Path.GetDirectoryName(this.ConfigFile.Path)!;
             string path = IncludedPath(directory, file);
 
-            ref var include = ref this.ConfigFile.AllocateFile();
+            // Recorded even when the file doesn't exist, so creating it later counts as a modification.
+            // A missing file is otherwise ignored.
+            var include = this.ConfigFile.AddInclude(path);
 
-            include = new ConfigFile(path);
-
-            this.Config.ConfigFileRead(this.Repo, ref include, this.Level, (int)this.Depth + 1);
+            _ = this.Config.ConfigFileRead(this.Repo, include, this.Level, (int)this.Depth + 1);
         }
 
 
@@ -784,7 +868,8 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             if (path.StartsWith("~/"))
             {
                 // User's home directory
-                return SystemDirectory.ExpandHomeDirectoryFile(path.AsSpan(2))!;
+                return SystemDirectory.ExpandHomeDirectoryFile(path.AsSpan(2))
+                    ?? throw new GitConfigException($"Cannot expand '{path}': the home directory could not be found!");
             }
             else
             {
@@ -868,7 +953,8 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             ("onbranch:", ConditionalMatchOnBranch)
         ];
 
-        private const string includeIfText = "includeIf.";
+        // Section names are lowercased by the parser
+        private const string IncludeIfText = "includeif.";
         private const string DotPathText = ".path";
 
         private void ParseConditionalInclude(string section, string? file)
@@ -879,11 +965,11 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
             }
 
             Debug.Assert(
-                section.Length > includeIfText.Length + DotPathText.Length
-                && section.StartsWith(includeIfText)
-                && section.EndsWith(DotPathText));
+                section.Length > IncludeIfText.Length + DotPathText.Length
+                && section.StartsWith(IncludeIfText, StringComparison.Ordinal)
+                && section.EndsWith(DotPathText, StringComparison.Ordinal));
 
-            var condition = section.AsSpan()[includeIfText.Length..^DotPathText.Length];
+            var condition = section.AsSpan()[IncludeIfText.Length..^DotPathText.Length];
 
             foreach ((string prefix, var match) in Conditions)
             {
