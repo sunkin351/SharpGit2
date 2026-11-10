@@ -1,3 +1,4 @@
+using SharpGit2.Managed.Diff;
 using SharpGit2.Managed.Tree;
 
 using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
@@ -5,8 +6,7 @@ using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
 namespace SharpGit2.Managed.Tests.Diff;
 
 /// <summary>
-/// Tests of tree diffs (the deltas; the hunks and lines come with patches). The options version checks
-/// don't apply.
+/// Tests of tree diffs. The options version checks don't apply.
 /// </summary>
 public class DiffTreeTests : SharpGit2RepositoryTestBase
 {
@@ -29,30 +29,36 @@ public class DiffTreeTests : SharpGit2RepositoryTestBase
         var options = new GitDiffOptions { ContextLines = 1, InterhunkLines = 1 };
 
         var diff = GitDiff.TreeToTree(repo, a, b, options);
-        AssertCounts(CountFiles(diff), 5, added: 2, deleted: 1, modified: 2);
+        var expects = ForEach(diff);
+        AssertCounts(expects, 5, added: 2, deleted: 1, modified: 2);
+        AssertLines(expects, 5, 7 + 24 + 1 + 6 + 6, 1, 24 + 1 + 5 + 5, 7 + 1);
 
         diff = GitDiff.TreeToTree(repo, c, b, options);
-        AssertCounts(CountFiles(diff), 2, modified: 2);
+        expects = ForEach(diff);
+        AssertCounts(expects, 2, modified: 2);
+        AssertLines(expects, 2, 8 + 15, 1, 1, 7 + 14);
     }
 
-    public static TheoryData<int, GitDiffOptionFlags, int, int, int, int> OptionsData => new()
+    // To generate these values: git diff [options] 6bab5c79cd5140d0 605812ab7fe421fdd (in tests/resources/attr)
+    public static TheoryData<int, GitDiffOptionFlags, int, int[]> OptionsData => new()
     {
-        // a vs b tests
-        { 0, GitDiffOptionFlags.Normal, 5, 3, 0, 2 },
-        { 0, GitDiffOptionFlags.Reverse, 5, 0, 3, 2 },
-        { 0, GitDiffOptionFlags.ForceText, 5, 3, 0, 2 },
+        // a vs b tests: context, then files, added, deleted, modified, hunks, lines, context, adds, dels
+        { 0, GitDiffOptionFlags.Normal, 1, [5, 3, 0, 2, 4, 51, 2, 46, 3] },
+        { 0, GitDiffOptionFlags.Normal, 3, [5, 3, 0, 2, 4, 53, 4, 46, 3] },
+        { 0, GitDiffOptionFlags.Reverse, 2, [5, 0, 3, 2, 4, 52, 3, 3, 46] },
+        { 0, GitDiffOptionFlags.ForceText, 2, [5, 3, 0, 2, 5, 54, 3, 47, 4] },
 
         // c vs d tests
-        { 1, GitDiffOptionFlags.Normal, 1, 0, 0, 1 },
-        { 1, GitDiffOptionFlags.IgnoreWhitespace, 1, 0, 0, 1 },
-        { 1, GitDiffOptionFlags.IgnoreWhitespaceChange, 1, 0, 0, 1 },
-        { 1, GitDiffOptionFlags.IgnoreWhitespaceEOL, 1, 0, 0, 1 },
-        { 1, GitDiffOptionFlags.IgnoreWhitespace | GitDiffOptionFlags.Reverse, 1, 0, 0, 1 }
+        { 1, GitDiffOptionFlags.Normal, 3, [1, 0, 0, 1, 1, 22, 9, 10, 3] },
+        { 1, GitDiffOptionFlags.IgnoreWhitespace, 3, [1, 0, 0, 1, 1, 19, 12, 7, 0] },
+        { 1, GitDiffOptionFlags.IgnoreWhitespaceChange, 3, [1, 0, 0, 1, 1, 20, 11, 8, 1] },
+        { 1, GitDiffOptionFlags.IgnoreWhitespaceEOL, 3, [1, 0, 0, 1, 1, 20, 11, 8, 1] },
+        { 1, GitDiffOptionFlags.IgnoreWhitespace | GitDiffOptionFlags.Reverse, 1, [1, 0, 0, 1, 1, 18, 11, 0, 7] }
     };
 
     [Theory]
     [MemberData(nameof(OptionsData))]
-    public void Options(int abOrCd, GitDiffOptionFlags flags, int files, int added, int deleted, int modified)
+    public void Options(int abOrCd, GitDiffOptionFlags flags, int contextLines, int[] expected)
     {
         var repo = this.Sandbox("attr");
 
@@ -61,13 +67,15 @@ public class DiffTreeTests : SharpGit2RepositoryTestBase
         var c = ResolveCommitToTree(repo, "f5b0af1fb4f5");
         var d = ResolveCommitToTree(repo, "a97cc019851");
 
-        var options = new GitDiffOptions { Flags = flags, ContextLines = 3, InterhunkLines = 1 };
+        var options = new GitDiffOptions { Flags = flags, ContextLines = contextLines, InterhunkLines = 1 };
 
         var diff = abOrCd == 0
             ? GitDiff.TreeToTree(repo, a, b, options)
             : GitDiff.TreeToTree(repo, c, d, options);
 
-        AssertCounts(CountFiles(diff), files, added: added, deleted: deleted, modified: modified);
+        var expects = ForEach(diff);
+        AssertCounts(expects, expected[0], added: expected[1], deleted: expected[2], modified: expected[3]);
+        AssertLines(expects, expected[4], expected[5], expected[6], expected[7], expected[8]);
     }
 
     [Fact]
@@ -80,7 +88,9 @@ public class DiffTreeTests : SharpGit2RepositoryTestBase
 
         var diff = GitDiff.TreeToTree(repo, a, b, new GitDiffOptions { ContextLines = 1, InterhunkLines = 1 });
 
-        AssertCounts(CountFiles(diff), 3, added: 2, modified: 1);
+        var expects = ForEach(diff);
+        AssertCounts(expects, 3, added: 2, modified: 1);
+        AssertLines(expects, 3, 4, 0, 3, 1);
     }
 
     [Fact]
@@ -97,7 +107,9 @@ public class DiffTreeTests : SharpGit2RepositoryTestBase
 
         diff1.Merge(diff2);
 
-        AssertCounts(CountFiles(diff1), 6, added: 2, deleted: 1, modified: 3);
+        var expects = ForEach(diff1);
+        AssertCounts(expects, 6, added: 2, deleted: 1, modified: 3);
+        AssertLines(expects, 6, 59, 1, 36, 22);
     }
 
     [Fact]
@@ -112,6 +124,18 @@ public class DiffTreeTests : SharpGit2RepositoryTestBase
 
         Assert.Equal(2, diff.Count);
         Assert.Throws<ArgumentOutOfRangeException>(() => diff[2]);
+
+        foreach (var patch in diff.EnumeratePatches())
+        {
+            Assert.NotEmpty(patch.Hunks);
+
+            foreach (var hunk in patch.Hunks)
+            {
+                Assert.NotEmpty(hunk.Lines);
+            }
+        }
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => diff.GetPatch(2));
     }
 
     private DiffExpects ProcessTreeToTreeDiffing(string oldCommit, string newCommit, GitDiffOptions? options = null)
@@ -164,7 +188,7 @@ public class DiffTreeTests : SharpGit2RepositoryTestBase
         var a = ResolveCommitToTree(repo, "8a7ef04");
         var b = ResolveCommitToTree(repo, "7f483a7");
 
-        AssertCounts(CountFiles(GitDiff.TreeToTree(repo, a, b)), 1, modified: 1);
+        AssertCounts(ForEach(GitDiff.TreeToTree(repo, a, b)), 1, modified: 1);
     }
 
     [Fact]
@@ -176,7 +200,9 @@ public class DiffTreeTests : SharpGit2RepositoryTestBase
         var b = ResolveCommitToTree(repo, "7a9e0b02");
 
         var diff = GitDiff.TreeToTree(repo, a, b);
-        AssertCounts(CountFiles(diff), 2, modified: 2);
+        var expects = ForEach(diff);
+        AssertCounts(expects, 2, modified: 2);
+        AssertLines(expects, 6, 55, 33, 7, 15);
         Assert.Equal(3, diff.Options.ContextLines);
         Assert.Equal("a/", diff.Options.OldPrefix);
         Assert.Equal("b/", diff.Options.NewPrefix);
@@ -184,14 +210,18 @@ public class DiffTreeTests : SharpGit2RepositoryTestBase
         repo.Config.Set("diff.context", 1);
 
         diff = GitDiff.TreeToTree(repo, a, b);
-        AssertCounts(CountFiles(diff), 2, modified: 2);
+        expects = ForEach(diff);
+        AssertCounts(expects, 2, modified: 2);
+        AssertLines(expects, 7, 34, 12, 7, 15);
         Assert.Equal(1, diff.Options.ContextLines);
 
         repo.Config.Set("diff.context", 0);
         repo.Config.Set("diff.noprefix", true);
 
         diff = GitDiff.TreeToTree(repo, a, b);
-        AssertCounts(CountFiles(diff), 2, modified: 2);
+        expects = ForEach(diff);
+        AssertCounts(expects, 2, modified: 2);
+        AssertLines(expects, 7, 22, 0, 7, 15);
         Assert.Equal(0, diff.Options.ContextLines);
         Assert.Equal("", diff.Options.OldPrefix);
         Assert.Equal("", diff.Options.NewPrefix);
@@ -244,7 +274,19 @@ public class DiffTreeTests : SharpGit2RepositoryTestBase
 
         var diff = GitDiff.TreeToTree(repo, a, b);
 
-        AssertCounts(CountFiles(diff), 1, added: 1);
+        var expects = ForEach(diff);
+        AssertCounts(expects, 1, added: 1);
+        AssertLines(expects, 1, 1, 0, 1, 0);
+
+        Assert.Equal(
+            "diff --git a/blob b/blob\n"
+            + "new file mode 100644\n"
+            + "index 0000000..bbf2e80\n"
+            + "--- /dev/null\n"
+            + "+++ b/blob\n"
+            + "@@ -0,0 +1 @@\n"
+            + "+This is a blob\n",
+            diff.ToText(GitDiffFormat.Patch));
 
         Assert.Single(diff);
         Assert.Equal("blob", diff[0].NewFile.Path);

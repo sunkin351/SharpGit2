@@ -1,3 +1,4 @@
+using SharpGit2.Managed.Diff;
 using SharpGit2.Managed.Index;
 
 using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
@@ -5,8 +6,7 @@ using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
 namespace SharpGit2.Managed.Tests.Diff;
 
 /// <summary>
-/// Tests of the deltas of index diffs (the hunks and lines come with patches). The options version
-/// checks don't apply.
+/// Tests of index diffs. The options version checks don't apply.
 /// </summary>
 public class DiffIndexTests : SharpGit2RepositoryTestBase
 {
@@ -30,11 +30,15 @@ public class DiffIndexTests : SharpGit2RepositoryTestBase
 
         // git diff --name-status --cached 26a125ee1bf
         var diff = GitDiff.TreeToIndex(repo, a, null, options);
-        AssertCounts(CountFiles(diff), 8, added: 3, deleted: 2, modified: 3);
+        var expects = ForEach(diff);
+        AssertCounts(expects, 8, added: 3, deleted: 2, modified: 3);
+        AssertLines(expects, 8, 11, 3, 6, 2);
 
         // git diff --name-status --cached 0017bd4ab1ec3
         diff = GitDiff.TreeToIndex(repo, b, null, options);
-        AssertCounts(CountFiles(diff), 12, added: 7, deleted: 2, modified: 3);
+        expects = ForEach(diff);
+        AssertCounts(expects, 12, added: 7, deleted: 2, modified: 3);
+        AssertLines(expects, 12, 16, 3, 11, 2);
     }
 
     private DiffExpects DoConflictedDiff(GitDiffOptionFlags flags)
@@ -52,7 +56,7 @@ public class DiffIndexTests : SharpGit2RepositoryTestBase
 
         index.AddConflict(ancestor, ours, theirs);
 
-        return CountFiles(GitDiff.TreeToIndex(repo, a, index, options));
+        return ForEach(GitDiff.TreeToIndex(repo, a, index, options));
     }
 
     private static GitIndexEntry Entry(string path, string id) => new()
@@ -68,6 +72,7 @@ public class DiffIndexTests : SharpGit2RepositoryTestBase
         var expects = this.DoConflictedDiff(0);
 
         AssertCounts(expects, 8, added: 3, deleted: 2, modified: 2, conflicted: 1);
+        AssertLines(expects, 7, 9, 2, 5, 2);
     }
 
     [Fact]
@@ -76,6 +81,7 @@ public class DiffIndexTests : SharpGit2RepositoryTestBase
         var expects = this.DoConflictedDiff(GitDiffOptionFlags.Reverse);
 
         AssertCounts(expects, 8, added: 2, deleted: 3, modified: 2, conflicted: 1);
+        AssertLines(expects, 7, 9, 2, 2, 5);
     }
 
     [Fact]
@@ -105,6 +111,6 @@ public class DiffIndexTests : SharpGit2RepositoryTestBase
 
         var diff = GitDiff.IndexToIndex(repo, oldIndex, repo.Index);
 
-        AssertCounts(CountFiles(diff), 8, added: 3, deleted: 2, modified: 3);
+        AssertCounts(ForEach(diff), 8, added: 3, deleted: 2, modified: 3);
     }
 }

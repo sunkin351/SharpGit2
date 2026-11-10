@@ -1,5 +1,8 @@
 using JetBrains.Annotations;
 
+using SharpGit2.Managed.Attributes;
+using SharpGit2.Managed.Diff;
+
 namespace SharpGit2.Managed.Index;
 
 /// <summary>
@@ -27,9 +30,152 @@ public enum GitIndexMatchResult
 [PublicAPI]
 public delegate GitIndexMatchResult GitIndexMatchedPathCallback(string path, string? matchedPathspec);
 
-// Bulk operations: removing entries, and reading another index into this one.
+/// <summary>
+/// How <see cref="GitIndex.AddAll"/> treats ignored files and the pathspec.
+/// </summary>
+[Flags, PublicAPI]
+public enum GitIndexAddOptions
+{
+    Default = 0,
+
+    /// <summary>Add ignored files too, like <c>git add --force</c>.</summary>
+    Force = 1 << 0,
+
+    /// <summary>
+    /// The pathspec patterns are literal paths, for <see cref="CheckPathspec"/>. The files themselves are always
+    /// matched with globs.
+    /// </summary>
+    DisablePathspecMatch = 1 << 1,
+
+    /// <summary>
+    /// Fail when a pattern names an ignored file exactly (unless <see cref="Force"/> is set), like <c>git add</c>.
+    /// </summary>
+    CheckPathspec = 1 << 2
+}
+
+// Bulk operations: adding, updating and removing entries, and reading another index into this one.
 public sealed partial class GitIndex
 {
+    /// <summary>
+    /// Adds or updates the files of the working directory matching <paramref name="pathspec"/>, like <c>git add -A</c>:
+    /// new and modified files are added, and entries whose file is gone are removed. Ignored files are skipped, unless
+    /// they're already in the index or <see cref="GitIndexAddOptions.Force"/> is set. A conflicted path that is added is
+    /// resolved.
+    /// </summary>
+    /// <param name="pathspec">The files to add, or an empty pathspec for all of them.</param>
+    /// <param name="options">How to treat ignored files.</param>
+    /// <param name="callback">Called before each file is added or removed, to skip it or stop.</param>
+    /// <returns><see langword="false"/> if the callback stopped the operation.</returns>
+    /// <exception cref="GitBareRepositoryException">The repository is bare.</exception>
+    /// <exception cref="GitIndexException">The index doesn't belong to a repository.</exception>
+    /// <exception cref="GitInvalidPathspecException">
+    /// With <see cref="GitIndexAddOptions.CheckPathspec"/>, a pattern names an ignored file.
+    /// </exception>
+    public bool AddAll(
+        GitPathspec? pathspec = null,
+        GitIndexAddOptions options = GitIndexAddOptions.Default,
+        GitIndexMatchedPathCallback? callback = null)
+    {
+        var repo = this.Owner ?? throw new GitIndexException("cannot add all; the index is not backed up by a repository.");
+
+        if (repo.IsBare)
+        {
+            throw new GitBareRepositoryException("cannot index add all. This operation is not allowed against bare repositories.");
+        }
+
+        pathspec ??= new GitPathspec();
+
+        // Optionally check that the pathspec doesn't name any ignored files
+        if ((options & GitIndexAddOptions.CheckPathspec) != 0 && (options & GitIndexAddOptions.Force) == 0)
+        {
+            GitIgnores.CheckPathspecForExactIgnores(repo, pathspec, (options & GitIndexAddOptions.DisablePathspecMatch) != 0);
+        }
+
+        return this.ApplyToWorkDirDiff(repo, addAll: true, pathspec, options, callback);
+    }
+
+    /// <summary>
+    /// Updates the entries matching <paramref name="pathspec"/> from the working directory, like <c>git add -u</c>:
+    /// modified files are added again and entries whose file is gone are removed. New files aren't added.
+    /// </summary>
+    /// <param name="pathspec">The entries to update, or an empty pathspec for all of them.</param>
+    /// <param name="callback">Called before each entry is updated or removed, to skip it or stop.</param>
+    /// <returns><see langword="false"/> if the callback stopped the operation.</returns>
+    /// <exception cref="GitIndexException">The index doesn't belong to a repository.</exception>
+    /// <exception cref="GitBareRepositoryException">The repository is bare.</exception>
+    public bool UpdateAll(GitPathspec? pathspec = null, GitIndexMatchedPathCallback? callback = null)
+    {
+        var repo = this.Owner ?? throw new GitIndexException("cannot run update; the index is not backed up by a repository.");
+
+        return this.ApplyToWorkDirDiff(repo, addAll: false, pathspec ?? new GitPathspec(), GitIndexAddOptions.Default, callback);
+    }
+
+    /// <summary>
+    /// Adds or removes the paths that differ from the working directory.
+    /// </summary>
+    /// <remarks>
+    /// The pathspec is matched here rather than by the diff, so the callback can be told which pattern matched.
+    /// </remarks>
+    private bool ApplyToWorkDirDiff(
+        GitRepository repo,
+        bool addAll,
+        GitPathspec pathspec,
+        GitIndexAddOptions addOptions,
+        GitIndexMatchedPathCallback? callback)
+    {
+        var diffOptions = new GitDiffOptions { Flags = GitDiffOptionFlags.IncludeTypeChange };
+
+        if (addAll)
+        {
+            diffOptions.Flags |= GitDiffOptionFlags.IncludeUntracked | GitDiffOptionFlags.RecurseUntrackedDirectories;
+
+            // Force adds the ignored files, whichever other options are set.
+            if ((addOptions & GitIndexAddOptions.Force) != 0)
+            {
+                diffOptions.Flags |= GitDiffOptionFlags.IncludeIgnored | GitDiffOptionFlags.RecurseIgnoredDirectories;
+            }
+        }
+
+        var diff = GitDiff.IndexToWorkDir(repo, this, diffOptions);
+
+        foreach (var delta in diff)
+        {
+            // Skip the deltas that the diff options leave out.
+            if (GitDiff.ShouldSkip(diff.Options, delta))
+            {
+                continue;
+            }
+
+            string path = delta.OldFile.Path;
+
+            // Only the paths that match the pathspec
+            if (!pathspec.Match(path, false, this.IgnoreCase, out string? match, out _))
+            {
+                continue;
+            }
+
+            switch (callback?.Invoke(path, match) ?? GitIndexMatchResult.Apply)
+            {
+                case GitIndexMatchResult.Skip:
+                    continue;
+                case GitIndexMatchResult.Stop:
+                    return false;
+            }
+
+            // If the workdir item doesn't exist, remove it from the index
+            if ((delta.NewFile.Flags & GitDiffFlags.Exists) == 0)
+            {
+                this.RemoveByPath(path);
+            }
+            else
+            {
+                this.AddByPath(delta.NewFile.Path);
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// Removes the entries matching <paramref name="pathspec"/>, like <c>git rm --cached</c>. Their conflicts move to the
     /// resolve-undo data. The working directory isn't touched.

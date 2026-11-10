@@ -248,7 +248,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
     /// <summary>
     /// Parses the boolean keywords, a missing value and an empty value.
     /// </summary>
-    private static bool TryParseBooleanKeyword(string? value, out bool result)
+    internal static bool TryParseBooleanKeyword(string? value, out bool result)
     {
         // A missing value means true
         if (value == null)

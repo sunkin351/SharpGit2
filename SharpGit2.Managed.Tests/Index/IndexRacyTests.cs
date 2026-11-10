@@ -1,3 +1,4 @@
+using SharpGit2.Managed.Diff;
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
 

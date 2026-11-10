@@ -416,3 +416,35 @@ public class GitFetchHeadException : GitException
     {
     }
 }
+
+/// <summary>
+/// A patch couldn't be parsed or printed.
+/// </summary>
+public class GitPatchException : GitException
+{
+    public GitPatchException(string message) : base(message)
+    {
+    }
+
+    public GitPatchException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// The text has no patch in it.
+/// </summary>
+public class GitPatchNotFoundException : GitPatchException
+{
+    public GitPatchNotFoundException() : base("no patch found")
+    {
+    }
+
+    public GitPatchNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitPatchNotFoundException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}

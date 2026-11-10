@@ -48,6 +48,28 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
         }
     }
 
+    /// <summary>
+    /// Closes the repository and deletes the sandbox, so that the test can make another one.
+    /// </summary>
+    protected void CleanupSandbox()
+    {
+        this.Repository?.Dispose();
+        this.Repository = null;
+
+        if (this.TestSandboxPath != null)
+        {
+            try
+            {
+                Directory.Delete(this.TestSandboxPath, true);
+            }
+            catch (DirectoryNotFoundException)
+            {
+            }
+
+            this.TestSandboxPath = null;
+        }
+    }
+
     [MemberNotNull(nameof(Repository))]
     protected void InitSandbox(string suiteName, string? testName, string sandbox)
     {

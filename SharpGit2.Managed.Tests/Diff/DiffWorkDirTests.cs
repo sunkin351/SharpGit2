@@ -1,3 +1,7 @@
+using System.Globalization;
+using System.Text;
+
+using SharpGit2.Managed.Diff;
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.Tree;
@@ -7,13 +11,11 @@ using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
 namespace SharpGit2.Managed.Tests.Diff;
 
 /// <summary>
-/// Tests of workdir diffs (the deltas; the hunks, lines and patch text come with patches). The options
-/// version checks don't apply.
+/// Tests of workdir diffs. The options version checks don't apply.
 /// </summary>
 /// <remarks>
-/// Not covered: <c>submodules</c> (needs submodule status), the test that only writes the index when
-/// necessary (needs a reset), and the tests that only check patches (larger hunks, patience diff, binary
-/// detection, ignoring blank lines, ...).
+/// Not covered: <c>submodules</c> (needs submodule status) and the test that only writes the index when
+/// necessary (needs a reset).
 /// </remarks>
 public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 {
@@ -58,8 +60,10 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         var diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions());
 
-        // git diff --name-status
-        AssertCounts(CountFiles(diff), 13, deleted: 4, modified: 4, ignored: 1, untracked: 4);
+        // git diff --name-status, git diff
+        var expects = ForEach(diff);
+        AssertCounts(expects, 13, deleted: 4, modified: 4, ignored: 1, untracked: 4);
+        AssertLines(expects, 8, 14, 5, 4, 5);
 
         // 13 in the root and 3 in subdir
         Assert.Equal(13 + 3, diff.PerformanceData.StatCalls);
@@ -80,7 +84,9 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         var diff = GitDiff.IndexToWorkDir(repo, index, new GitDiffOptions { ContextLines = 3, InterhunkLines = 1 });
 
-        AssertCounts(CountFiles(diff), 9, deleted: 4, modified: 3, conflicted: 2);
+        var expects = ForEach(diff);
+        AssertCounts(expects, 9, deleted: 4, modified: 3, conflicted: 2);
+        AssertLines(expects, 7, 12, 4, 3, 5);
     }
 
     [Fact]
@@ -90,7 +96,7 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         // The initial diff
         var diff = GitDiff.IndexToWorkDir(repo, null, new GitDiffOptions());
-        AssertCounts(CountFiles(diff), 8, deleted: 4, modified: 4);
+        AssertCounts(ForEach(diff), 8, deleted: 4, modified: 4);
 
         // Mark a couple of entries as assume-unchanged
         var index = repo.Index;
@@ -108,7 +114,7 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         // Diff again: the entries are skipped
         diff = GitDiff.IndexToWorkDir(repo, null, new GitDiffOptions());
-        AssertCounts(CountFiles(diff), 6, deleted: 3, modified: 3);
+        AssertCounts(ForEach(diff), 6, deleted: 3, modified: 3);
     }
 
     [Fact]
@@ -123,30 +129,36 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         // There is no command line equivalent of a diff from a tree to the workdir: git wants to interpose the index
         var diff = GitDiff.TreeToWorkDir(repo, a, options);
-        AssertCounts(CountFiles(diff), 14, deleted: 4, modified: 4, ignored: 1, untracked: 5);
+        AssertCounts(ForEach(diff), 14, deleted: 4, modified: 4, ignored: 1, untracked: 5);
 
         // Stands in for "git diff <sha>": it resembles a workdir-to-tree comparison without being one.
         // Equivalent command: git diff --name-status 26a125ee1bf
         diff = GitDiff.TreeToIndex(repo, a, null, options);
         diff.Merge(GitDiff.IndexToWorkDir(repo, null, options));
-        AssertCounts(CountFiles(diff), 15, added: 2, deleted: 5, modified: 4, ignored: 1, untracked: 3);
+        var expects = ForEach(diff);
+        AssertCounts(expects, 15, added: 2, deleted: 5, modified: 4, ignored: 1, untracked: 3);
+        AssertLines(expects, 11, 17, 4, 8, 5);
 
         // git diff --name-status 0017bd4ab1ec3
         diff = GitDiff.TreeToIndex(repo, b, null, options);
         diff.Merge(GitDiff.IndexToWorkDir(repo, null, options));
-        AssertCounts(CountFiles(diff), 16, added: 5, deleted: 4, modified: 3, ignored: 1, untracked: 3);
+        expects = ForEach(diff);
+        AssertCounts(expects, 16, added: 5, deleted: 4, modified: 3, ignored: 1, untracked: 3);
+        AssertLines(expects, 12, 19, 3, 12, 4);
 
         // Once more, reversed
         options.Flags |= GitDiffOptionFlags.Reverse;
 
         diff = GitDiff.TreeToIndex(repo, b, null, options);
         diff.Merge(GitDiff.IndexToWorkDir(repo, null, options));
-        AssertCounts(CountFiles(diff), 16, added: 4, deleted: 5, modified: 3, ignored: 1, untracked: 3);
+        expects = ForEach(diff);
+        AssertCounts(expects, 16, added: 4, deleted: 5, modified: 3, ignored: 1, untracked: 3);
+        AssertLines(expects, 12, 19, 3, 4, 12);
 
         // TreeToWorkDirWithIndex is the same merge
         options.Flags &= ~GitDiffOptionFlags.Reverse;
         diff = GitDiff.TreeToWorkDirWithIndex(repo, b, options);
-        AssertCounts(CountFiles(diff), 16, added: 5, deleted: 4, modified: 3, ignored: 1, untracked: 3);
+        AssertCounts(ForEach(diff), 16, added: 5, deleted: 4, modified: 3, ignored: 1, untracked: 3);
     }
 
     [Fact]
@@ -156,16 +168,16 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         // A single null pattern is ignored
         var diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(0, null!));
-        AssertCounts(CountFiles(diff), 13, deleted: 4, modified: 4, ignored: 1, untracked: 4);
+        AssertCounts(ForEach(diff), 13, deleted: 4, modified: 4, ignored: 1, untracked: 4);
 
         diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(0, "modified_file"));
-        AssertCounts(CountFiles(diff), 1, modified: 1);
+        AssertCounts(ForEach(diff), 1, modified: 1);
 
         diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(0, "subdir"));
-        AssertCounts(CountFiles(diff), 3, deleted: 1, modified: 1, untracked: 1);
+        AssertCounts(ForEach(diff), 3, deleted: 1, modified: 1, untracked: 1);
 
         diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(0, "*_deleted"));
-        AssertCounts(CountFiles(diff), 2, deleted: 2);
+        AssertCounts(ForEach(diff), 2, deleted: 2);
     }
 
     [Fact]
@@ -176,32 +188,32 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         // An empty pathspec list is ignored
         var diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(literal));
-        AssertCounts(CountFiles(diff), 13, deleted: 4, modified: 4, ignored: 1, untracked: 4);
+        AssertCounts(ForEach(diff), 13, deleted: 4, modified: 4, ignored: 1, untracked: 4);
 
         // A single null pathspec is filtered out
         diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(literal, null!));
-        AssertCounts(CountFiles(diff), 13, deleted: 4, modified: 4, ignored: 1, untracked: 4);
+        AssertCounts(ForEach(diff), 13, deleted: 4, modified: 4, ignored: 1, untracked: 4);
 
         diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(literal, "modified_file"));
-        AssertCounts(CountFiles(diff), 1, modified: 1);
+        AssertCounts(ForEach(diff), 1, modified: 1);
 
         // Subdirectories can be given, with or without a trailing slash
         diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(literal, "subdir"));
-        AssertCounts(CountFiles(diff), 3, deleted: 1, modified: 1, untracked: 1);
+        AssertCounts(ForEach(diff), 3, deleted: 1, modified: 1, untracked: 1);
 
         diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(literal, "subdir/"));
-        AssertCounts(CountFiles(diff), 3, deleted: 1, modified: 1, untracked: 1);
+        AssertCounts(ForEach(diff), 3, deleted: 1, modified: 1, untracked: 1);
 
         // Fnmatch is completely disabled
         diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(literal, "subdir/*"));
-        AssertCounts(CountFiles(diff), 0);
+        AssertCounts(ForEach(diff), 0);
 
         // The prefix matching isn't braindead
         diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(literal, "subdi"));
-        AssertCounts(CountFiles(diff), 0);
+        AssertCounts(ForEach(diff), 0);
 
         diff = GitDiff.IndexToWorkDir(repo, null, StatusOptions(literal, "*_deleted"));
-        AssertCounts(CountFiles(diff), 0);
+        AssertCounts(ForEach(diff), 0);
     }
 
     private void ToggleFileMode(string path)
@@ -221,13 +233,13 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         // Once with no changes
         var diff = GitDiff.IndexToWorkDir(repo);
-        AssertCounts(CountFiles(diff), 0);
+        AssertCounts(ForEach(diff), 0);
 
         // chmod the file and test again
         this.ToggleFileMode("a.txt");
 
         diff = GitDiff.IndexToWorkDir(repo);
-        AssertCounts(CountFiles(diff), 1, modified: 1);
+        AssertCounts(ForEach(diff), 1, modified: 1);
 
         var delta = diff[0];
         Assert.Equal(GitFileMode.Blob, delta.OldFile.Mode);
@@ -243,13 +255,13 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         // Once with no changes
         var diff = GitDiff.IndexToWorkDir(repo);
-        AssertCounts(CountFiles(diff), 0);
+        AssertCounts(ForEach(diff), 0);
 
         // chmod the file and test again
         this.ToggleFileMode("a.txt");
 
         diff = GitDiff.IndexToWorkDir(repo);
-        AssertCounts(CountFiles(diff), 0);
+        AssertCounts(ForEach(diff), 0);
     }
 
     [Fact]
@@ -263,15 +275,22 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
         var indexToTree = GitDiff.TreeToIndex(repo, tree, null, options);
         var workDirToIndex = GitDiff.IndexToWorkDir(repo, null, options);
 
-        AssertCounts(CountFiles(indexToTree), 1, modified: 1);
-        AssertCounts(CountFiles(workDirToIndex), 1, modified: 1);
+        var expects = ForEach(indexToTree);
+        AssertCounts(expects, 1, modified: 1);
+        AssertLines(expects, 1, 2, 1, 1, 0);
+
+        expects = ForEach(workDirToIndex);
+        AssertCounts(expects, 1, modified: 1);
+        AssertLines(expects, 1, 3, 2, 1, 0);
 
         var headToIndex = indexToTree[0];
         var indexToWorkDir = workDirToIndex[0];
 
         indexToTree.Merge(workDirToIndex);
 
-        AssertCounts(CountFiles(indexToTree), 1, modified: 1);
+        expects = ForEach(indexToTree);
+        AssertCounts(expects, 1, modified: 1);
+        AssertLines(expects, 1, 3, 1, 2, 0);
 
         // The merged delta goes from HEAD to the workdir
         var merged = indexToTree[0];
@@ -302,7 +321,7 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
             Flags = GitDiffOptionFlags.IncludeUntracked | GitDiffOptionFlags.RecurseUntrackedDirectories
         };
 
-        var expects = CountFiles(GitDiff.TreeToWorkDir(repo, null, options));
+        var expects = ForEach(GitDiff.TreeToWorkDir(repo, null, options));
 
         Assert.True(expects.Files > 0);
         Assert.Equal(expects.Files, expects[GitDeltaType.Untracked]);
@@ -315,20 +334,57 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         this.WriteFile("emptyfile.txt", "");
 
-        var options = new GitDiffOptions { Flags = GitDiffOptionFlags.IncludeUntracked };
+        var options = new GitDiffOptions
+        {
+            ContextLines = 3,
+            InterhunkLines = 1,
+            Flags = GitDiffOptionFlags.IncludeUntracked | GitDiffOptionFlags.ShowUntrackedContent
+        };
 
         var diff = GitDiff.IndexToWorkDir(repo, null, options);
-        var delta = Assert.Single(diff);
-        Assert.Equal(0, delta.NewFile.Size);
-        Assert.Equal("emptyfile.txt", delta.NewFile.Path);
-        Assert.Equal(GitDeltaType.Untracked, delta.Status);
 
-        options.Flags |= GitDiffOptionFlags.ShowUntrackedContent;
+        // Without filters
+        var patch = diff.GetPatch(0);
+        Assert.NotNull(patch);
+        Assert.Equal(0, patch.Delta.NewFile.Size);
+        Assert.Equal("emptyfile.txt", patch.Delta.NewFile.Path);
 
-        diff = GitDiff.IndexToWorkDir(repo, null, options);
-        delta = Assert.Single(diff);
-        Assert.Equal(0, delta.NewFile.Size);
-        Assert.Equal("emptyfile.txt", delta.NewFile.Path);
+        // With a filter
+        repo.Config.Set("core.autocrlf", true);
+
+        patch = diff.GetPatch(0);
+        Assert.NotNull(patch);
+        Assert.Equal(0, patch.Delta.NewFile.Size);
+        Assert.Equal("emptyfile.txt", patch.Delta.NewFile.Path);
+    }
+
+    [Fact]
+    public void CanDiffEmptyFile()
+    {
+        var repo = this.Sandbox("attr_index");
+
+        // HEAD
+        var tree = ResolveCommitToTree(repo, "3812cfef3661");
+        var options = new GitDiffOptions();
+
+        // The baseline: no outstanding diffs
+        Assert.Equal(2, GitDiff.TreeToWorkDir(repo, tree, options).Count);
+
+        // Empty the file
+        File.WriteAllText(this.Sandboxed("README.txt"), "");
+        Assert.Equal(0, new FileInfo(this.Sandboxed("README.txt")).Length);
+
+        // The deltas are .gitattributes, README.txt and sub/sub/.gitattributes
+        var diff = GitDiff.TreeToWorkDir(repo, tree, options);
+        Assert.Equal(3, diff.Count);
+        Assert.NotNull(diff.GetPatch(1));
+
+        // Remove the file altogether
+        File.Delete(this.Sandboxed("README.txt"));
+
+        diff = GitDiff.TreeToWorkDir(repo, tree, options);
+        Assert.Equal(3, diff.Count);
+        Assert.NotNull(diff.GetPatch(1));
     }
 
     [Fact]
@@ -341,12 +397,14 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
         var options = new GitDiffOptions { ContextLines = 3, InterhunkLines = 1 };
 
         var diff = GitDiff.IndexToWorkDir(repo, null, options);
-        AssertCounts(CountFiles(diff), 0);
+        AssertCounts(ForEach(diff), 0);
 
         File.WriteAllText(this.Sandboxed("crlf_file.txt"), "first line\r\nsecond line modified\r\nboth with crlf");
 
         diff = GitDiff.IndexToWorkDir(repo, null, options);
-        AssertCounts(CountFiles(diff), 1, modified: 1);
+        var expects = ForEach(diff);
+        AssertCounts(expects, 1, modified: 1);
+        AssertLines(expects, 1, 5, 3, 1, 1);
     }
 
     [Fact]
@@ -361,11 +419,11 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
         var options = new GitDiffOptions { ContextLines = 3, InterhunkLines = 1 };
 
         var diff = GitDiff.TreeToWorkDir(repo, a, options);
-        AssertCounts(CountFiles(diff), 0);
+        AssertCounts(ForEach(diff), 0);
 
         diff = GitDiff.TreeToIndex(repo, a, null, options);
         diff.Merge(GitDiff.IndexToWorkDir(repo, null, options));
-        AssertCounts(CountFiles(diff), 0);
+        AssertCounts(ForEach(diff), 0);
     }
 
     [Fact]
@@ -381,38 +439,38 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
         var options = StatusOptions(0, "subdir");
 
         // The baseline for the "subdir" pathspec
-        var expects = CountFiles(GitDiff.IndexToWorkDir(repo, null, options), files0);
+        var expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options), files0);
         AssertCounts(expects, 3, deleted: 1, modified: 1, untracked: 1);
 
         // An empty directory
         Directory.CreateDirectory(this.Sandboxed("subdir/directory"));
 
-        expects = CountFiles(GitDiff.IndexToWorkDir(repo, null, options), files1);
+        expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options), files1);
         AssertCounts(expects, 4, deleted: 1, modified: 1, ignored: 1, untracked: 1);
 
         // An empty directory in an empty directory
         Directory.CreateDirectory(this.Sandboxed("subdir/directory/empty"));
 
-        expects = CountFiles(GitDiff.IndexToWorkDir(repo, null, options), files1);
+        expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options), files1);
         AssertCounts(expects, 4, deleted: 1, modified: 1, ignored: 1, untracked: 1);
 
         // A directory with only ignored files
         this.WriteFile("subdir/directory/deeper/ignored", "ignore me\n");
         this.WriteFile("subdir/directory/another/ignored", "ignore me\n");
 
-        expects = CountFiles(GitDiff.IndexToWorkDir(repo, null, options), files1);
+        expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options), files1);
         AssertCounts(expects, 4, deleted: 1, modified: 1, ignored: 1, untracked: 1);
 
         // A directory with an ignored directory (the contents are irrelevant)
         this.WriteFile("subdir/directory/more/ignored/notignored", "inside ignored dir\n");
 
-        expects = CountFiles(GitDiff.IndexToWorkDir(repo, null, options), files1);
+        expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options), files1);
         AssertCounts(expects, 4, deleted: 1, modified: 1, ignored: 1, untracked: 1);
 
         // The quick version avoids the directory scan
         options.Flags |= GitDiffOptionFlags.EnableFastUntrackedDirectories;
 
-        expects = CountFiles(GitDiff.IndexToWorkDir(repo, null, options), files1);
+        expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options), files1);
         AssertCounts(expects, 4, deleted: 1, modified: 1, untracked: 2);
 
         // A directory with nested non-ignored content
@@ -420,14 +478,14 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         this.WriteFile("subdir/directory/more/notignored", "not ignored deep under untracked\n");
 
-        expects = CountFiles(GitDiff.IndexToWorkDir(repo, null, options), files1);
+        expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options), files1);
         AssertCounts(expects, 4, deleted: 1, modified: 1, untracked: 2);
 
         // Recursing into untracked directories gets the actual untracked files (no ignores)
         options.Flags &= ~GitDiffOptionFlags.IncludeIgnored;
         options.Flags |= GitDiffOptionFlags.RecurseUntrackedDirectories;
 
-        expects = CountFiles(GitDiff.IndexToWorkDir(repo, null, options), files2);
+        expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options), files2);
         AssertCounts(expects, 4, deleted: 1, modified: 1, untracked: 2);
     }
 
@@ -491,12 +549,12 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 
         // First with the index object, which prevents a reload
         var diff = GitDiff.IndexToWorkDir(repo, index, options);
-        AssertCounts(CountFiles(diff), 17, deleted: 4, modified: 4, untracked: 4, unmodified: 5);
+        AssertCounts(ForEach(diff), 17, deleted: 4, modified: 4, untracked: 4, unmodified: 5);
 
         // Now without the index object, which triggers a reload: two files that were untracked become unmodified,
         // one that was unmodified becomes untracked, and one that was deleted is gone completely
         diff = GitDiff.IndexToWorkDir(repo, null, options);
-        AssertCounts(CountFiles(diff), 16, deleted: 3, modified: 4, untracked: 3, unmodified: 6);
+        AssertCounts(ForEach(diff), 16, deleted: 3, modified: 4, untracked: 3, unmodified: 6);
     }
 
     // Moves the times of every file in the working directory 3 seconds ahead
@@ -533,7 +591,7 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
     {
         var diff = GitDiff.IndexToWorkDir(repo, null, options);
 
-        AssertCounts(CountFiles(diff), 13, deleted: 4, modified: 4, ignored: 1, untracked: 4);
+        AssertCounts(ForEach(diff), 13, deleted: 4, modified: 4, ignored: 1, untracked: 4);
 
         return diff;
     }
@@ -675,10 +733,91 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
         Assert.Equal("abc.txt", delta.NewFile.Path);
         Assert.Equal(GitDeltaType.Modified, delta.Status);
         Assert.Equal(blob, delta.OldFile.Id);
+
+        Assert.Equal(
+            "diff --git a/abc.txt b/abc.txt\n"
+            + "index 257cc56..5716ca5 100644\n"
+            + "--- a/abc.txt\n"
+            + "+++ b/abc.txt\n"
+            + "@@ -1 +1 @@\n"
+            + "-foo\n"
+            + "+bar\n",
+            diff.ToText(GitDiffFormat.Patch));
+    }
+
+    [Fact]
+    public void PatienceDiff()
+    {
+        const string expectedNormal = "diff --git a/test.txt b/test.txt\nindex 34a5acc..d52725f 100644\n--- a/test.txt\n+++ b/test.txt\n@@ -1,10 +1,7 @@\n When I wrote this\n I did not know\n-how to create\n-a patience diff\n I did not know\n how to create\n+a patience diff\n another problem\n-I did not know\n-how to create\n a minimal diff\n";
+        const string expectedPatience = "diff --git a/test.txt b/test.txt\nindex 34a5acc..d52725f 100644\n--- a/test.txt\n+++ b/test.txt\n@@ -1,10 +1,7 @@\n When I wrote this\n I did not know\n+I did not know\n how to create\n a patience diff\n-I did not know\n-how to create\n another problem\n-I did not know\n-how to create\n a minimal diff\n";
+
+        var repo = this.Sandbox("empty_standard_repo");
+        repo.Config.Set("core.autocrlf", true);
+
+        // The index is committed too, which an index-to-workdir diff doesn't use
+        this.WriteFile("test.txt", "When I wrote this\nI did not know\nhow to create\na patience diff\nI did not know\nhow to create\nanother problem\nI did not know\nhow to create\na minimal diff\n");
+        repo.Index.AddByPath("test.txt");
+        repo.Index.Write();
+
+        this.WriteFile("test.txt", "When I wrote this\nI did not know\nI did not know\nhow to create\na patience diff\nanother problem\na minimal diff\n");
+
+        var options = new GitDiffOptions();
+
+        var diff = GitDiff.IndexToWorkDir(repo, null, options);
+        Assert.Single(diff);
+        Assert.Equal(expectedNormal, diff.GetPatch(0)!.ToText());
+
+        options.Flags |= GitDiffOptionFlags.Patience;
+
+        diff = GitDiff.IndexToWorkDir(repo, null, options);
+        Assert.Single(diff);
+        Assert.Equal(expectedPatience, diff.GetPatch(0)!.ToText());
+    }
+
+    [Fact]
+    public void IgnoreBlankLines()
+    {
+        var repo = this.Sandbox("rebase");
+        this.WriteFile("gravy.txt", "GRAVY SOUP.\n\n\nGet eight pounds of coarse lean beef--wash it clean and lay it in your\n\npot, put in the same ingredients as for the shin soup, with the same\nquantity of water, and follow the process directed for that. Strain the\nsoup through a sieve, and serve it up clear, with nothing more than\ntoasted bread in it; two table-spoonsful of mushroom catsup will add a\nfine flavour to the soup!\n");
+
+        var options = new GitDiffOptions();
+
+        // The diff, normally
+        var patch = GitDiff.IndexToWorkDir(repo, null, options).GetPatch(0)!;
+        Assert.Equal("diff --git a/gravy.txt b/gravy.txt\nindex c4e6cca..3c617e6 100644\n--- a/gravy.txt\n+++ b/gravy.txt\n@@ -1,8 +1,10 @@\n GRAVY SOUP.\n \n+\n Get eight pounds of coarse lean beef--wash it clean and lay it in your\n+\n pot, put in the same ingredients as for the shin soup, with the same\n quantity of water, and follow the process directed for that. Strain the\n soup through a sieve, and serve it up clear, with nothing more than\n toasted bread in it; two table-spoonsful of mushroom catsup will add a\n-fine flavour to the soup.\n+fine flavour to the soup!\n", patch.ToText());
+
+        // Ignoring blank lines
+        options.Flags |= GitDiffOptionFlags.IgnoreBlankLines;
+
+        patch = GitDiff.IndexToWorkDir(repo, null, options).GetPatch(0)!;
+        Assert.Equal("diff --git a/gravy.txt b/gravy.txt\nindex c4e6cca..3c617e6 100644\n--- a/gravy.txt\n+++ b/gravy.txt\n@@ -5,4 +7,4 @@ pot, put in the same ingredients as for the shin soup, with the same\n quantity of water, and follow the process directed for that. Strain the\n soup through a sieve, and serve it up clear, with nothing more than\n toasted bread in it; two table-spoonsful of mushroom catsup will add a\n-fine flavour to the soup.\n+fine flavour to the soup!\n", patch.ToText());
     }
 
     [Fact]
     public void ToIndexReversedContentLoads()
+    {
+        var repo = this.Sandbox("status");
+
+        var options = new GitDiffOptions
+        {
+            ContextLines = 3,
+            InterhunkLines = 1,
+            Flags = GitDiffOptionFlags.IncludeIgnored
+                | GitDiffOptionFlags.IncludeUntracked
+                | GitDiffOptionFlags.ShowUntrackedContent
+                | GitDiffOptionFlags.Reverse,
+            Pathspec = ["new_file"]
+        };
+
+        var expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options));
+
+        // Reversed, the untracked file's content is on the old side
+        AssertCounts(expects, 1, untracked: 1);
+        AssertLines(expects, 1, 1, 0, 0, 1);
+    }
+
+    [Fact]
+    public void ReversedSwapsAddedAndDeleted()
     {
         var repo = this.Sandbox("status");
 
@@ -692,7 +831,7 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
         var diff = GitDiff.IndexToWorkDir(repo, null, options);
 
         // Reversed: the deleted files are added
-        AssertCounts(CountFiles(diff), 13, added: 4, modified: 4, ignored: 1, untracked: 4);
+        AssertCounts(ForEach(diff), 13, added: 4, modified: 4, ignored: 1, untracked: 4);
 
         foreach (var delta in diff)
         {
@@ -702,6 +841,152 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
                 Assert.Equal(GitDiffFlags.Exists, delta.NewFile.Flags & GitDiffFlags.Exists);
             }
         }
+    }
+
+    [Fact]
+    public void EofNewlineChanges()
+    {
+        var repo = this.Sandbox("status");
+        var options = new GitDiffOptions { Pathspec = ["current_file"] };
+
+        var expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options));
+        AssertCounts(expects, 0);
+        AssertLines(expects, 0, 0, 0, 0, 0);
+
+        File.AppendAllText(this.Sandboxed("current_file"), "\n");
+
+        expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options));
+        AssertCounts(expects, 1, modified: 1);
+        AssertLines(expects, 1, 2, 1, 1, 0);
+
+        File.WriteAllText(this.Sandboxed("current_file"), "current_file");
+
+        // The "no newline at end of file" line counts as a deletion
+        expects = ForEach(GitDiff.IndexToWorkDir(repo, null, options));
+        AssertCounts(expects, 1, modified: 1);
+        AssertLines(expects, 1, 3, 0, 1, 2);
+    }
+
+    [Fact]
+    public void LargerHunks()
+    {
+        var repo = this.Sandbox("diff");
+
+        var a = ResolveCommitToTree(repo, "d70d245ed97ed2aa596dd1af6536e4bfdb047b69");
+        var b = ResolveCommitToTree(repo, "7a9e0b02e63179929fed24f0a3e0f19168114d10");
+        var options = new GitDiffOptions { ContextLines = 1, InterhunkLines = 0 };
+
+        foreach (var diff in new[]
+        {
+            GitDiff.IndexToWorkDir(repo, null, options),
+            GitDiff.TreeToWorkDir(repo, a, options),
+            GitDiff.TreeToWorkDir(repo, b, options)
+        })
+        {
+            Assert.Equal(2, diff.Count);
+
+            for (int d = 0; d < diff.Count; d++)
+            {
+                var patch = diff.GetPatch(d);
+                Assert.NotNull(patch);
+
+                foreach (var hunk in patch.Hunks)
+                {
+                    Assert.All(hunk.Lines, line => Assert.False(line.Content.IsEmpty));
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void BinaryDetection()
+    {
+        const string str7 = "0123456";
+        const string str8 = "01234567";
+        string str40 = string.Concat(Enumerable.Repeat(str8, 5));
+        string str200 = string.Concat(Enumerable.Repeat(str40, 5));
+        string str999Z = str200 + str200 + str200 + str200 + str40 + str40 + str40 + str40 + str8 + str8 + str8 + str8 + str7 + "\0";
+        string str1000 = string.Concat(Enumerable.Repeat(str200, 5));
+        string str3999Z = str1000 + str1000 + str1000 + str999Z;
+        string str4000 = str1000 + str1000 + str1000 + str1000;
+
+        byte[][] data =
+        [
+            "1234567890"u8.ToArray(),                                                      // 0 - all ascii text control
+            [0xC3, 0x85, 0xC3, 0xBC, 0xE2, 0x80, 0xA0, 0x48, 0xC3, 0xB8, 0xCF, 0x80, 0xCE, 0xA9], // 1 - UTF-8 multibyte text
+            [0xEF, 0xBB, 0xBF, 0xC3, 0x9C, 0xE2, 0xA4, 0x92, 0xC6, 0x92, 0x38, 0xC2, 0xA3, 0xE2, 0x82, 0xAC], // 2 - UTF-8 with BOM
+            Encoding.Latin1.GetBytes(str999Z),                                             // 3 - ASCII with NUL at 1000
+            Encoding.Latin1.GetBytes(str3999Z),                                            // 4 - ASCII with NUL at 4000
+            Encoding.Latin1.GetBytes(str4000 + str3999Z + "x"),                            // 5 - ASCII with NUL at 8000
+            Encoding.Latin1.GetBytes(str4000 + str4000 + "\0"),                            // 6 - ASCII with NUL at 8001
+            [0x00, 0xDC, 0x00, 0x6E, 0x21, 0x39, 0xFE, 0x0E, 0x00, 0x63, 0x00, 0xF8, 0x00, 0x64, 0x00, 0x65, 0x20, 0x48], // 7 - UTF-16 text
+            [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d,
+             0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d], // 8 - all non-printable (no NUL)
+            [.. "Hello "u8, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, .. " World!"u8, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07] // 9 - 50-50 non-printable
+        ];
+
+        bool[] binary = [false, false, false, true, true, true, false, true, false, false];
+
+        var repo = this.Sandbox("empty_standard_repo");
+        var index = repo.Index;
+
+        // ASCII in the index and the test data in the workdir...
+        for (int i = 0; i < 10; i++)
+        {
+            string name = i.ToString(CultureInfo.InvariantCulture);
+            this.WriteFile(name, "baseline");
+            index.AddByPath(name);
+            File.WriteAllBytes(this.Sandboxed(name), data[i]);
+        }
+
+        index.Write();
+
+        var diff = GitDiff.IndexToWorkDir(repo);
+        Assert.Equal(10, diff.Count);
+
+        // Using the diff binary detection (looking for a NUL byte); checked to match command-line git
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.Equal(binary[i], (diff.GetPatch(i)!.Delta.Flags & GitDiffFlags.Binary) != 0);
+        }
+
+        // ...then the test data in the index and ASCII in the workdir
+        for (int i = 0; i < 10; i++)
+        {
+            string name = i.ToString(CultureInfo.InvariantCulture);
+            index.AddByPath(name);
+            File.WriteAllText(this.Sandboxed(name), "baseline\n");
+        }
+
+        index.Write();
+
+        diff = GitDiff.IndexToWorkDir(repo);
+        Assert.Equal(10, diff.Count);
+
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.Equal(binary[i], (diff.GetPatch(i)!.Delta.Flags & GitDiffFlags.Binary) != 0);
+        }
+    }
+
+    [Fact]
+    public void CompletelyIgnoredShowsEmptyDiff()
+    {
+        var repo = this.Sandbox("status");
+        File.WriteAllText(this.Sandboxed("subdir.txt"), "Is it a bird?\n\nIs it a plane?\n");
+
+        var options = new GitDiffOptions { Pathspec = ["subdir.txt"] };
+
+        // The diff, normally
+        var patch = GitDiff.IndexToWorkDir(repo, null, options).GetPatch(0)!;
+        Assert.Equal("diff --git a/subdir.txt b/subdir.txt\nindex e8ee89e..53c8db5 100644\n--- a/subdir.txt\n+++ b/subdir.txt\n@@ -1,2 +1,3 @@\n Is it a bird?\n+\n Is it a plane?\n", patch.ToText());
+
+        // Ignoring blank lines, there's nothing (not even the file header)
+        options.Flags |= GitDiffOptionFlags.IgnoreBlankLines;
+
+        patch = GitDiff.IndexToWorkDir(repo, null, options).GetPatch(0)!;
+        Assert.Empty(patch.Hunks);
+        Assert.Equal("", patch.ToText());
     }
 
     [Fact]
@@ -744,7 +1029,7 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
         var before = File.ReadAllBytes(index.Path!);
 
         var diff = GitDiff.IndexToWorkDir(repo, index, new GitDiffOptions { Flags = GitDiffOptionFlags.UpdateIndex });
-        AssertCounts(CountFiles(diff), 8, deleted: 4, modified: 4);
+        AssertCounts(ForEach(diff), 8, deleted: 4, modified: 4);
 
         // The compared index got the stat data, and was written
         Assert.False(index.IsDirty);
@@ -755,7 +1040,7 @@ public class DiffWorkDirTests : SharpGit2RepositoryTestBase
         TickIndex(index);
 
         diff = GitDiff.IndexToWorkDir(repo, index, new GitDiffOptions { Flags = GitDiffOptionFlags.UpdateIndex });
-        AssertCounts(CountFiles(diff), 8, deleted: 4, modified: 4);
+        AssertCounts(ForEach(diff), 8, deleted: 4, modified: 4);
         Assert.True(diff.PerformanceData.OidCalculations < hashed);
     }
 

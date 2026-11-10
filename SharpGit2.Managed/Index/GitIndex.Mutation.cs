@@ -1,8 +1,7 @@
 ﻿using Mono.Unix.Native;
 
-using SharpGit2.Managed.Filter;
+using SharpGit2.Managed.Diff;
 using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed.Index;
 
@@ -689,14 +688,11 @@ public sealed partial class GitIndex
     /// Sets the file size of racy entries that changed in the working directory to 0, so the next diff looks at their
     /// contents (the timestamp alone can't tell).
     /// </summary>
-    /// <remarks>
-    /// This doesn't run a diff of the racy paths against the working directory. Each entry is compared the way that diff
-    /// would compare it: the type and mode, the size, and then the (filtered) contents.
-    /// </remarks>
     private void TruncateRacilyClean()
     {
         var repo = this.Owner;
 
+        // Without a working directory, there's nowhere to check
         if (repo?.WorkingDirectory == null)
         {
             return;
@@ -704,76 +700,41 @@ public sealed partial class GitIndex
 
         this.EnsureSorted();
 
+        var paths = new List<string>();
+
         for (int position = 0; position < this.count; position++)
         {
             ref readonly var entry = ref this.slots[this.order[position]];
 
-            // Only a stage 0 entry is smudged, there is no point in smudging a conflict.
-            if (entry.Stage != 0
-                || (entry.ExtendedFlags & GitIndexEntryExtendedFlags.UpToDate) != 0
-                || !this.IsRacy(in entry)
-                || !this.IsModifiedInWorkingDirectory(repo, in entry))
+            if ((entry.ExtendedFlags & GitIndexEntryExtendedFlags.UpToDate) == 0 && this.IsRacy(in entry))
             {
-                continue;
+                paths.Add(entry.Path);
             }
-
-            this.GetEntryForUpdate(position).FileSize = 0;
-            this.IsDirty = true;
         }
-    }
 
-    /// <summary>
-    /// Decides whether a racy entry was modified, by comparing it with its file the way a diff would.
-    /// </summary>
-    private bool IsModifiedInWorkingDirectory(GitRepository repo, in GitIndexEntry entry)
-    {
-        string fullPath = GitPath.PosixJoin(repo.WorkingDirectory, entry.Path);
-
-        if (!FileSystemHelpers.p_lstat(fullPath, out var stat) || stat.st_mode.IsDirectory)
+        if (paths.Count == 0)
         {
-            // Deleted, or replaced by a directory
-            return true;
+            return;
         }
 
-        uint oldMode = entry.Mode;
-        uint newMode = GitIndexEntry.CreateMode((uint)stat.st_mode);
-
-        // Without trusted mode bits, keep the old ones; without symlinks, a file can stand for a link.
-        if (this.DistrustFileMode && GitIndexEntry.IsRegularMode(newMode) && GitIndexEntry.IsRegularMode(oldMode))
+        var options = new GitDiffOptions
         {
-            newMode = oldMode;
-        }
-        else if (this.NoSymlinks && GitIndexEntry.IsRegularMode(newMode) && GitIndexEntry.IsLinkMode(oldMode))
+            Flags = GitDiffOptionFlags.IncludeTypeChange
+                | GitDiffOptionFlags.IgnoreSubmodules
+                | GitDiffOptionFlags.DisablePathSpecMatch,
+            Pathspec = paths
+        };
+
+        var diff = GitDiff.IndexToWorkDir(repo, this, options);
+
+        foreach (var delta in diff)
         {
-            newMode = oldMode;
+            // Only a stage 0 entry is smudged: there's no point in smudging a conflict
+            if (this.TryFindPosition(delta.OldFile.Path, 0, out int position))
+            {
+                this.GetEntryForUpdate(position).FileSize = 0;
+                this.IsDirty = true;
+            }
         }
-
-        if (newMode != oldMode)
-        {
-            return true;
-        }
-
-        // A different size is a change, unless the entry was already smudged (then only the contents can tell).
-        if (entry.FileSize != 0 && entry.FileSize != (uint)stat.st_size)
-        {
-            return true;
-        }
-
-        GitObjectID id;
-
-        if (GitIndexEntry.IsLinkMode(newMode))
-        {
-            id = GitObjectDatabase.HashLink(fullPath, this.ObjectIdType);
-        }
-        else
-        {
-            var filters = GitFilterList.Load(repo, null, entry.Path, GitFilterMode.ToODB, GitFilterFlags.AllowUnsafe);
-
-            using var file = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-
-            id = GitObjectDatabase.HashFileStream(file, GitObjectType.Blob, this.ObjectIdType, filters);
-        }
-
-        return !GitObjectID.Equals(in id, in entry.Id);
     }
 }

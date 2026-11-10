@@ -1,3 +1,5 @@
+using SharpGit2.Managed.Diff;
+
 using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
 
 namespace SharpGit2.Managed.Tests.Diff;

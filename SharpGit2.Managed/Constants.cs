@@ -59,6 +59,9 @@ internal static class Constants
 
     public const int GitAbbrevDefault = 7;
 
+    /// <summary>The shortest object id prefix.</summary>
+    public const int GitOidMinPrefixLength = 4;
+
     public const string GitRemoteOrigin = "origin";
 
     public const int MaxReferenceNestingLevel = 10;

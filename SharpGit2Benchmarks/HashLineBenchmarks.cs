@@ -1,6 +1,8 @@
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Diagnostics.dotTrace;
 
+using SharpGit2.Managed.Diff;
+
 using SharpGit2Benchmarks;
 
 namespace SharpGit2.Managed.Benchmarks;

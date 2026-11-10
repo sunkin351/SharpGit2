@@ -29,8 +29,125 @@ public sealed class GitCommit : GitObject
     /// </remarks>
     public string? MessageEncoding { get; private set; }
 
+    /// <summary>
+    /// The first paragraph of the message, on one line: the newlines (with the whitespace around them) become a space,
+    /// and the trailing whitespace is removed.
+    /// </summary>
+    public string Summary => field ??= GetSummary(this.Message);
+
+    /// <summary>
+    /// The message after its first paragraph, without its leading and trailing whitespace,
+    /// or <see langword="null"/> if there's none.
+    /// </summary>
+    public string? Body => GetBody(this.Message);
+
     public GitSignature Author { get; private set; }
     public GitSignature Committer { get; private set; }
+
+    // Whitespace, and whitespace other than a line feed
+    private static bool IsSpace(char c) => c is ' ' or '\t' or '\n' or '\v' or '\f' or '\r';
+
+    private static bool IsSpaceNotNewline(char c) => c is ' ' or '\t' or '\v' or '\f' or '\r';
+
+    // The summary of the message, without the leading newlines
+    internal static string GetSummary(string message)
+    {
+        message = message.TrimStart('\n');
+
+        var summary = new StringBuilder();
+
+        int space = -1;
+        bool spaceContainsNewline = false;
+
+        for (int i = 0; i < message.Length; i++)
+        {
+            char c = message[i];
+
+            // Stop at the end of the first paragraph
+            if (c == '\n')
+            {
+                if (i + 1 == message.Length || message[i + 1] == '\n')
+                {
+                    break;
+                }
+
+                // Stop if the next line has only whitespace
+                int next = i + 1;
+
+                while (next < message.Length && IsSpaceNotNewline(message[next]))
+                {
+                    next++;
+                }
+
+                if (next == message.Length || message[next] == '\n')
+                {
+                    break;
+                }
+            }
+
+            if (IsSpace(c))
+            {
+                // Record the start of the run of whitespace
+                if (space < 0)
+                {
+                    space = i;
+                    spaceContainsNewline = false;
+                }
+
+                spaceContainsNewline |= c == '\n';
+            }
+            else
+            {
+                // The whitespace before a character: a space if it has a newline, otherwise as is
+                if (space >= 0)
+                {
+                    if (spaceContainsNewline)
+                    {
+                        summary.Append(' ');
+                    }
+                    else
+                    {
+                        summary.Append(message, space, i - space);
+                    }
+
+                    space = -1;
+                }
+
+                summary.Append(c);
+            }
+        }
+
+        return summary.ToString();
+    }
+
+    // The body of the message, without the leading newlines
+    internal static string? GetBody(string message)
+    {
+        message = message.TrimStart('\n');
+
+        // The end of the summary
+        int start = 0;
+
+        while (start < message.Length && !(message[start] == '\n' && (start + 1 == message.Length || message[start + 1] == '\n')))
+        {
+            start++;
+        }
+
+        // Trim the leading and trailing whitespace
+        while (start < message.Length && IsSpace(message[start]))
+        {
+            start++;
+        }
+
+        int end = message.Length;
+
+        while (end > start && IsSpace(message[end - 1]))
+        {
+            end--;
+        }
+
+        return start < end ? message[start..end] : null;
+    }
 
     private GitObjectID tree;
 

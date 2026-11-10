@@ -3,6 +3,7 @@
 using JetBrains.Annotations;
 
 using SharpGit2.Managed.Attributes;
+using SharpGit2.Managed.Diff;
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.Tree;

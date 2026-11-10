@@ -11,8 +11,8 @@ using static SharpGit2Benchmarks.LibGit2.GitNativeApi;
 
 // SharpGit2.Managed has types with the same names as the native bindings
 // (GitDiffDelta, GitDiffOptionFlags, ...), so only import what is needed.
-using XDiff = SharpGit2.Managed.XDiff;
-using XDiffFlags = SharpGit2.Managed.XDiffFlags;
+using XDiff = SharpGit2.Managed.Diff.XDiff;
+using XDiffFlags = SharpGit2.Managed.Diff.XDiffFlags;
 
 namespace SharpGit2Benchmarks;
 

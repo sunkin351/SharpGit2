@@ -10,7 +10,7 @@ using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Submodule;
 using SharpGit2.Managed.Tree;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2.Managed.Diff;
 
 // Generating diffs from iterators.
 public sealed partial class GitDiff

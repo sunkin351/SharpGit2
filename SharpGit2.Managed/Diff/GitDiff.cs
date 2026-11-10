@@ -5,7 +5,7 @@ using JetBrains.Annotations;
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2.Managed.Diff;
 
 internal enum GitDiffOrigin
 {
