@@ -1,171 +1,210 @@
-using System;
-using System.IO;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
-using BenchmarkDotNet.Diagnostics.dotTrace;
 
-using SharpGit2.Managed;
+using SharpGit2Benchmarks.LibGit2;
+using SharpGit2Benchmarks.LibGit2.Native;
+
+using static SharpGit2Benchmarks.LibGit2.GitNativeApi;
+
+// SharpGit2.Managed has types with the same names as the native bindings
+// (GitDiffDelta, GitDiffOptionFlags, ...), so only import what is needed.
+using XDiff = SharpGit2.Managed.XDiff;
+using XDiffFlags = SharpGit2.Managed.XDiffFlags;
 
 namespace SharpGit2Benchmarks;
 
+/// <summary>
+/// Compares the managed diff algorithms with libgit2's on the same inputs.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The native side goes through <c>git_diff_buffers</c>; the managed side calls
+/// <see cref="XDiff"/> directly, because SharpGit2 has no public buffer-diff API yet.
+/// <c>git_diff_buffers</c> does a little extra work around xdiff (binary detection,
+/// building the delta and line structs), so for now the native numbers include some
+/// overhead the managed ones don't. Once the public API exists, only
+/// <see cref="RunManaged"/> needs to change.
+/// </para>
+/// <para>
+/// Both sides use libgit2's defaults: 3 context lines, no inter-hunk context, and
+/// function names in hunk headers. Both only count lines, so the result measures the
+/// diff itself rather than output handling. Setup checks that both sides produce
+/// the same counts.
+/// </para>
+/// <para>
+/// libgit2 has no histogram option, so histogram is measured on the managed side only.
+/// </para>
+/// </remarks>
 [SimpleJob]
-[MemoryDiagnoser, DotTraceDiagnoser]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
-public class DiffAlgorithmBenchmarks
+[MemoryDiagnoser]
+[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory, BenchmarkLogicalGroupRule.ByParams)]
+[CategoriesColumn]
+public unsafe class DiffAlgorithmBenchmarks
 {
-    internal static readonly XDiff.EmitConfiguration<char> _config = new()
+    private static readonly XDiff.EmitConfiguration<byte> ManagedConfig = new()
     {
-        ContextLength = 11,
-        Flags = default,
-        InterHunkContextLength = 2
+        ContextLength = 3,
+        InterHunkContextLength = 0,
+        Flags = XDiff.EmitConfigFlags.EmitFuncNames,
     };
 
-    private Emitter _emitter = new(TextWriter.Null);
+    private readonly CountingEmitter _emitter = new();
+    private byte[] _old = null!, _new = null!;
+
+    [ParamsAllValues]
+    public DiffScenario Scenario { get; set; }
+
+    [GlobalSetup]
+    public void Setup()
+    {
+        (this._old, this._new) = DiffBenchmarkInputs.Create(this.Scenario);
+
+        // A speed comparison only means something if both sides did the same work
+        this.VerifySameResult(XDiffFlags.None, GitDiffOptionFlags.Normal);
+        this.VerifySameResult(XDiffFlags.NeedMinimal, GitDiffOptionFlags.Minimal);
+        this.VerifySameResult(XDiffFlags.PatienceDiff, GitDiffOptionFlags.Patience);
+    }
+
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("myers")]
+    public DiffCounts Myers_Native() => this.RunNative(GitDiffOptionFlags.Normal);
 
     [Benchmark]
-    [BenchmarkCategory("meyers")]
-    public void MeyersAlgorithm()
-    {
-        XDiff.RunDiff(file1, file2, XDiffFlags.None, _config, this._emitter);
-    }
+    [BenchmarkCategory("myers")]
+    public DiffCounts Myers_Managed() => this.RunManaged(XDiffFlags.None);
+
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("minimal")]
+    public DiffCounts Minimal_Native() => this.RunNative(GitDiffOptionFlags.Minimal);
+
+    [Benchmark]
+    [BenchmarkCategory("minimal")]
+    public DiffCounts Minimal_Managed() => this.RunManaged(XDiffFlags.NeedMinimal);
+
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("patience")]
+    public DiffCounts Patience_Native() => this.RunNative(GitDiffOptionFlags.Patience);
 
     [Benchmark]
     [BenchmarkCategory("patience")]
-    public void PatienceAlgorithm()
-    {
-        XDiff.RunDiff(file1, file2, XDiffFlags.PatienceDiff, _config, this._emitter);
-    }
+    public DiffCounts Patience_Managed() => this.RunManaged(XDiffFlags.PatienceDiff);
 
     [Benchmark]
     [BenchmarkCategory("histogram")]
-    public void HistogramAlgorithm()
+    public DiffCounts Histogram_Managed() => this.RunManaged(XDiffFlags.HistogramDiff);
+
+    private DiffCounts RunManaged(XDiffFlags flags)
     {
-        XDiff.RunDiff(file1, file2, XDiffFlags.HistogramDiff, _config, this._emitter);
+        this._emitter.Counts = default;
+
+        XDiff.RunDiff(this._old, this._new, flags, ManagedConfig, this._emitter);
+
+        return this._emitter.Counts;
     }
 
-    internal sealed class Emitter : XDiff.IEmitCallbacks<char>
+    private DiffCounts RunNative(GitDiffOptionFlags flags)
     {
-        private readonly TextWriter _writer;
-
-        public Emitter(TextWriter writer)
+        var options = new GitDiffOptions
         {
-            this._writer = writer;
+            Flags = flags,
+            ContextLines = 3,
+            InterhunkLines = 0,
+        };
+
+        DiffCounts counts = default;
+
+        fixed (byte* oldBuffer = this._old, newBuffer = this._new)
+        {
+            Git2.ThrowIfError(git_diff_buffers(
+                oldBuffer,
+                (nuint)this._old.Length,
+                null,
+                newBuffer,
+                (nuint)this._new.Length,
+                null,
+                &options,
+                null,
+                null,
+                &CountNativeHunk,
+                &CountNativeLine,
+                (nint)(&counts)));
         }
 
-        public void EmitLine(XDiff.EmitLineType lineType, ReadOnlySpan<char> line)
+        return counts;
+    }
+
+    private void VerifySameResult(XDiffFlags managedFlags, GitDiffOptionFlags nativeFlags)
+    {
+        DiffCounts managed = this.RunManaged(managedFlags);
+        DiffCounts native = this.RunNative(nativeFlags);
+
+        if (managed != native)
+        {
+            throw new InvalidOperationException(
+                $"{this.Scenario} with {nativeFlags}: managed produced {managed}, libgit2 produced {native}.");
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int CountNativeHunk(GitDiffDelta* delta, GitDiffHunk* hunk, nint payload)
+    {
+        ((DiffCounts*)payload)->Hunks += 1;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int CountNativeLine(GitDiffDelta* delta, GitDiffHunk* hunk, GitDiffLine* line, nint payload)
+    {
+        var counts = (DiffCounts*)payload;
+
+        switch (line->Origin)
+        {
+            case GitDiffLineType.Addition:
+                counts->Added += 1;
+                break;
+            case GitDiffLineType.Deletion:
+                counts->Removed += 1;
+                break;
+            case GitDiffLineType.Context:
+                counts->Context += 1;
+                break;
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// Counts what a diff produced. Returned from each benchmark so the work can't be
+    /// optimized away, and used to check that both sides agree.
+    /// </summary>
+    public record struct DiffCounts(int Hunks, int Added, int Removed, int Context);
+
+    private sealed class CountingEmitter : XDiff.IEmitCallbacks<byte>
+    {
+        public DiffCounts Counts;
+
+        // EmitHunk is left as the default, which formats the header like libgit2 does.
+
+        public void EmitLine(XDiff.EmitLineType lineType, ReadOnlySpan<byte> line)
         {
             switch (lineType)
             {
                 case XDiff.EmitLineType.Added:
-                    this._writer.Write("+ ");
-                    this._writer.Write(line);
+                    this.Counts.Added += 1;
                     break;
                 case XDiff.EmitLineType.Removed:
-                    this._writer.Write("- ");
-                    this._writer.Write(line);
+                    this.Counts.Removed += 1;
                     break;
                 case XDiff.EmitLineType.Context:
-                    this._writer.Write("  ");
-                    this._writer.Write(line);
+                    this.Counts.Context += 1;
                     break;
                 case XDiff.EmitLineType.HunkDescription:
-                    this._writer.Write(line);
+                    this.Counts.Hunks += 1;
                     break;
             }
         }
     }
-
-
-    internal const string file1 = """
-                                  <Project Sdk="Microsoft.NET.Sdk">
-
-                                      <PropertyGroup>
-                                          <OutputType>Exe</OutputType>
-                                          <TargetFramework>net8.0</TargetFramework>
-                                          <RootNamespace>Server</RootNamespace>
-                                          <AssemblyName>Server</AssemblyName>
-
-                                      </PropertyGroup>
-
-                                      <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
-                                          <DefineConstants>DEBUG;TRACE</DefineConstants>
-                                          <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-                                      </PropertyGroup>
-
-                                      <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
-                                          <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-                                      </PropertyGroup>
-
-                                      <ItemGroup>
-                                          <PackageReference Include="CommunityToolkit.HighPerformance" Version="8.2.2" />
-                                          <PackageReference Include="Dapper" Version="2.1.35" />
-                                          <PackageReference Include="EmailValidation" Version="1.2.0" />
-                                          <PackageReference Include="FluentMigrator" Version="5.2.0" />
-                                          <PackageReference Include="FluentMigrator.Runner.MySql" Version="5.2.0" />
-                                          <PackageReference Include="log4net" Version="2.0.17" />
-                                          <PackageReference Include="MailKit" Version="4.7.1" />
-                                          <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.9.2" />
-                                          <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" Version="3.0.1" />
-                                          <PackageReference Include="MimeKit" Version="4.7.1" />
-                                          <PackageReference Include="MySqlConnector" Version="2.3.7" />
-                                          <PackageReference Include="System.IO.Pipelines" Version="8.0.0" />
-                                          <PackageReference Include="System.Reactive" Version="6.0.1" />
-                                          <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.5.4" />
-                                      </ItemGroup>
-
-                                      <ItemGroup>
-                                          <ProjectReference Include="..\Framework\Core\Core\PMU.Core.csproj" />
-                                          <ProjectReference Include="..\Framework\Sockets\Sockets\Sockets.csproj" />
-                                      </ItemGroup>
-
-                                  </Project>
-                                  """;
-
-    internal const string file2 = """
-                                  <Project Sdk="Microsoft.NET.Sdk">
-
-                                      <PropertyGroup>
-                                          <OutputType>Exe</OutputType>
-                                          <TargetFramework>net9.0</TargetFramework>
-                                          <RootNamespace>Server</RootNamespace>
-                                          <AssemblyName>Server</AssemblyName>
-
-                                      </PropertyGroup>
-
-                                      <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
-                                          <DefineConstants>DEBUG;TRACE</DefineConstants>
-                                          <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-                                      </PropertyGroup>
-
-                                      <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
-                                          <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-                                      </PropertyGroup>
-
-                                      <ItemGroup>
-                                          <PackageReference Include="CommunityToolkit.HighPerformance" Version="8.3.2" />
-                                          <PackageReference Include="Dapper" Version="2.1.35" />
-                                          <PackageReference Include="EmailValidation" Version="1.2.0" />
-                                          <PackageReference Include="FluentMigrator" Version="5.2.0" />
-                                          <PackageReference Include="FluentMigrator.Runner.MySql" Version="5.2.0" />
-                                          <PackageReference Include="LibGit2Sharp.NativeBinaries" Version="2.0.322" />
-                                          <PackageReference Include="log4net" Version="3.0.3" />
-                                          <PackageReference Include="MailKit" Version="4.8.0" />
-                                          <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.11.0" />
-                                          <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" Version="3.0.1" />
-                                          <PackageReference Include="MimeKit" Version="4.8.0" />
-                                          <PackageReference Include="MySqlConnector" Version="2.4.0" />
-                                          <PackageReference Include="System.IO.Pipelines" Version="9.0.0" />
-                                          <PackageReference Include="System.Reactive" Version="6.0.1" />
-                                          <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.6.0" />
-                                  		<PackageReference Include="SharpGit2" Version="0.5.1" />
-                                      </ItemGroup>
-
-                                      <ItemGroup>
-                                          <ProjectReference Include="..\Framework\Core\Core\PMU.Core.csproj" />
-                                          <ProjectReference Include="..\Framework\Sockets\Sockets\Sockets.csproj" />
-                                      </ItemGroup>
-
-                                  </Project>
-                                  """;
 }

@@ -11,18 +11,22 @@ public static class GitOptions
 
     /// <summary>
     /// Allows individual tests (in the SharpGit2.Managed.Tests project)
-    /// to override options for their specific thread of execution
+    /// to override options for their specific flow of execution
     /// </summary>
-    [ThreadStatic]
-    private static IOverride? _testOverrides;
+    /// <remarks>
+    /// An <see cref="AsyncLocal{T}"/> rather than a thread static, so the override follows an async test across
+    /// awaits and is never left behind on a thread pool thread that later runs another test.
+    /// </remarks>
+    private static readonly AsyncLocal<IOverride?> TestOverrides = new();
 
     /// <summary>
-    /// Issue a thread local override of the global options, or remove in the case of null.
+    /// Override the global options for the current flow of execution (including code it awaits or starts), or
+    /// remove the override in the case of null.
     /// </summary>
     /// <param name="options"></param>
     internal static void OverrideForThread(IOverride? options)
     {
-        _testOverrides = options;
+        TestOverrides.Value = options;
     }
 
     internal interface IOverride
@@ -51,73 +55,73 @@ public static class GitOptions
 
     /*public static int MemoryWindowSize
     {
-        get => _testOverrides?.MemoryWindowSize ?? field;
+        get => TestOverrides.Value?.MemoryWindowSize ?? field;
         set;
     } = nint.Size >= 8 ? 1 * 1024 * 1024 * 1024 : 32 * 1024 * 1024;
 
     public static long MemoryMappedLimit
     {
-        get => _testOverrides?.MemoryMappedLimit ?? field;
+        get => TestOverrides.Value?.MemoryMappedLimit ?? field;
         set;
     } = 1024 * 1024 * (nint.Size >= 8 ? 8192 : 256);
 
     public static long MemoryWindowFileLimit
     {
-        get => _testOverrides?.MemoryWindowFileLimit ?? field;
+        get => TestOverrides.Value?.MemoryWindowFileLimit ?? field;
         set;
     } = 0;*/
 
     public static string? UserAgent
     {
-        get => _testOverrides?.UserAgent ?? field;
+        get => TestOverrides.Value?.UserAgent ?? field;
         set;
     }
 
     public static string? UserAgentProduct
     {
-        get => _testOverrides?.UserAgentProduct ?? field;
+        get => TestOverrides.Value?.UserAgentProduct ?? field;
         set;
     }
 
     public static bool StrictInputValidation
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.StrictInputValidation ?? field;
+        get => TestOverrides.Value?.StrictInputValidation ?? field;
         set;
     } = true;
 
     public static bool StrictSymbolicReferenceCreation
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.StrictSymbolicReferenceCreation ?? field;
+        get => TestOverrides.Value?.StrictSymbolicReferenceCreation ?? field;
         set;
     } = true;
 
     public static bool SmartOffsetDelta
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.SmartOffsetDelta ?? field;
+        get => TestOverrides.Value?.SmartOffsetDelta ?? field;
         set;
     } = true;
 
     public static bool FSyncGitDir
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.FSyncGitDir ?? field;
+        get => TestOverrides.Value?.FSyncGitDir ?? field;
         set;
     } = false;
 
     public static bool StrictHashVerification
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.StrictHashVerification ?? field;
+        get => TestOverrides.Value?.StrictHashVerification ?? field;
         set;
     } = true;
 
     public static bool UnsavedIndexSafety
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.UnsavedIndexSafety ?? field;
+        get => TestOverrides.Value?.UnsavedIndexSafety ?? field;
         set;
     } = false;
 
@@ -128,7 +132,7 @@ public static class GitOptions
     public static uint MaxPackObjects
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.MaxPackObjects ?? field;
+        get => TestOverrides.Value?.MaxPackObjects ?? field;
         set
         {
             if (value > int.MaxValue)
@@ -154,7 +158,7 @@ public static class GitOptions
     public static int MaxPackObjectSize
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.MaxPackObjectSize ?? field;
+        get => TestOverrides.Value?.MaxPackObjectSize ?? field;
         set
         {
             ArgumentOutOfRangeException.ThrowIfNegative(value);
@@ -166,34 +170,34 @@ public static class GitOptions
     public static bool DisablePackKeepFileChecks
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.DisablePackKeepFileChecks ?? field;
+        get => TestOverrides.Value?.DisablePackKeepFileChecks ?? field;
         set;
     } = false;
 
     public static int PackedDatabasePriority
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.PackedDatabasePriority ?? field;
+        get => TestOverrides.Value?.PackedDatabasePriority ?? field;
         set;
     } = 2;
 
     public static int LooseDatabasePriority
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.LooseDatabasePriority ?? field;
+        get => TestOverrides.Value?.LooseDatabasePriority ?? field;
         set;
     } = 1;
 
     public static bool ValidateOwnership
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        get => _testOverrides?.ValidateOwnership ?? field;
+        get => TestOverrides.Value?.ValidateOwnership ?? field;
         set;
     } = true;
 
     public static bool StrictGitDirectoryValidation
     {
-        get => _testOverrides?.StrictGitDirectoryValidation ?? field;
+        get => TestOverrides.Value?.StrictGitDirectoryValidation ?? field;
         set;
     } = true;
 

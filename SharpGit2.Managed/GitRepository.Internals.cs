@@ -269,28 +269,52 @@ public sealed partial class GitRepository
 
     private volatile GitIndex? _indexField;
 
-    public GitIndex Index
-    {
-        get => this._indexField ?? this.IndexLazyInit();
-        private set
-        {
-            Debug.Assert(value != null);
+    /// <summary>
+    /// The index of the repository, loaded on first use.
+    /// </summary>
+    /// <remarks>
+    /// <c>GIT_INDEX_FILE</c> overrides its location when the repository was opened with
+    /// <see cref="GitRepositoryOpenFlags.FromEnvironment"/>.
+    /// </remarks>
+    public GitIndex Index => this._indexField ?? this.IndexLazyInit();
 
-            this._indexField = value;
-        }
-    }
+    /// <summary>
+    /// The index, or <see langword="null"/> for a repository without one (an in-memory repository).
+    /// </summary>
+    internal GitIndex? GetIndexIfAvailable() => this._indexField ?? (this.GitDirectory is null ? null : this.Index);
 
     [MethodImpl(MethodImplOptions.NoInlining)] // This is the code path that shouldn't be executed often, don't inline it.
     private GitIndex IndexLazyInit()
     {
         string? indexPath = this.UseEnv ? Environment.GetEnvironmentVariable("GIT_INDEX_FILE") : null;
-        indexPath ??= this.GetItemPath(GitRepositoryItemType.Index);
 
-        var index = new GitIndex(indexPath, this.ObjectIdType);
+        if (string.IsNullOrEmpty(indexPath))
+        {
+            indexPath = this.GetItemPath(GitRepositoryItemType.Index);
+        }
 
-        index.SetCapabilities(GitIndexCapabilities.FromOwner);
+        var index = new GitIndex(indexPath, this.ObjectIdType, this);
+
+        index.Capabilities = GitIndexCapabilities.FromOwner;
 
         return Interlocked.CompareExchange(ref this._indexField, index, null) ?? index;
+    }
+
+    /// <summary>
+    /// Replaces the index of the repository.
+    /// </summary>
+    public void SetIndex(GitIndex index)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+
+        index.Owner = this;
+
+        var previous = Interlocked.Exchange(ref this._indexField, index);
+
+        if (previous != null && !ReferenceEquals(previous, index))
+        {
+            previous.Owner = null;
+        }
     }
 
     private bool UseEnv;
@@ -319,19 +343,15 @@ public sealed partial class GitRepository
         this.ObjectIdType = type == default ? GitObjectIDType.SHA1 : type;
     }
 
+    /// <summary>
+    /// The tree of the commit HEAD points to.
+    /// </summary>
+    /// <exception cref="GitReferenceException">HEAD is unborn.</exception>
     internal GitTree GetHeadTree()
     {
-        throw new NotImplementedException();
-    }
+        var head = this.GetHead() ?? throw new GitReferenceException("reference 'HEAD' not found");
 
-    internal GitIndex? TryGetIndex()
-    {
-        throw new NotImplementedException();
-    }
-
-    internal GitIndex? GetIndexInternal(bool throwIfNonexistant)
-    {
-        throw new NotImplementedException();
+        return (GitTree)head.Peel(GitObjectType.Tree);
     }
 
     internal void ValidatePathStringLength(ReadOnlySpan<char> path)
@@ -438,7 +458,11 @@ public sealed partial class GitRepository
         return this.Config.ConfigMapLookup(item);
     }
 
-    internal void FlushAttributeCache()
+    /// <summary>
+    /// Drops the cached attribute and ignore files, macros and settings, so they're read again. Needed after changing
+    /// <c>core.attributesfile</c> or <c>core.excludesfile</c>.
+    /// </summary>
+    public void FlushAttributeCache()
     {
         // Potential for doing this in a less expensive mannor. (Complete Reinitialization is expensive)
         this._attributeCache = null;
@@ -449,7 +473,7 @@ public sealed partial class GitRepository
         this.IsBare = config.GetBoolean("core.bare") is bool isBare && isBare && !this.IsWorktree;
     }
 
-    private void LoadWorkDirectory(GitConfig config, string parentPath)
+    private void LoadWorkDirectory(GitConfig config, string? parentPath)
     {
         if (this.IsBare)
         {
@@ -513,9 +537,10 @@ public sealed partial class GitRepository
 
         writer.Write("ref: ");
 
-        if (!refname.StartsWith("refs/"))
+        // A short name is a branch.
+        if (!refname.StartsWith(Constants.RefsDir, StringComparison.Ordinal))
         {
-            writer.Write("heads/");
+            writer.Write(Constants.RefsHeadsDir);
         }
 
         writer.Write(refname);
@@ -874,7 +899,7 @@ public sealed partial class GitRepository
 
         if ((flags & GitRepositoryOpenFlags.Bare) == 0)
         {
-            if (!string.IsNullOrEmpty(@out.GitDirectory))
+            if (string.IsNullOrEmpty(@out.GitDirectory))
             {
                 @out.WorkDirectory = null;
             }

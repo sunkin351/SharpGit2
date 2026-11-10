@@ -1,5 +1,8 @@
+using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.RefSpec;
 using SharpGit2.Managed.Remote;
+using SharpGit2.Managed.Remote.Push;
+using SharpGit2.Managed.Remote.Transport;
 
 namespace SharpGit2.Managed.Tests.Network.Remote;
 
@@ -137,9 +140,50 @@ public class RemoteTests : SharpGit2RepositoryTestBase
         Assert.Throws<GitRemoteNotFoundException>(() => remotes.Lookup("does-not-exist"));
     }
 
-    [Fact(Skip = "Needs GitRemote upload (push), work item 6")]
-    public void ErrorWhenNoPushAvailable()
+    [Fact]
+    public async Task ErrorWhenNoPushAvailable()
     {
+        using var r = GitRemote.CreateAnonymous(this.Repository!, Fixture("testrepo.git"));
+
+        var callbacks = new RemoteCallbacks { transport = (owner, _) => new NoPushTransport(GitTransport.CreateLocal(owner)) };
+        await r.ConnectAsync(GitDirection.Push, new GitRemoteConnectOptions { Callbacks = callbacks });
+
+        // Connecting for push with a transport that can't push throws
+        await Assert.ThrowsAsync<NotSupportedException>(() => r.UploadAsync(["refs/heads/master"]));
+    }
+
+    /// <summary>
+    /// The local transport, without push.
+    /// </summary>
+    private sealed class NoPushTransport(GitTransport inner) : GitTransport
+    {
+        public override GitRemoteCapabilities Capabilities => inner.Capabilities;
+
+        public override GitObjectIDType OidType => inner.OidType;
+
+        public override bool IsConnected => inner.IsConnected;
+
+        public override ValueTask ConnectAsync(string url, GitDirection direction, GitRemoteConnectOptions? options, CancellationToken cancelToken = default)
+            => inner.ConnectAsync(url, direction, options, cancelToken);
+
+        public override void Close() => inner.Close();
+
+        public override void Dispose() => inner.Dispose();
+
+        public override void SetConnectOptions(GitRemoteConnectOptions options) => inner.SetConnectOptions(options);
+
+        public override IEnumerable<GitRemoteHead> EnumerateRemoteReferences() => inner.EnumerateRemoteReferences();
+
+        public override ValueTask PushAsync(GitPush push, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("remote transport doesn't support push");
+
+        public override ValueTask NegotiateFetchAsync(GitRepository repository, GitFetchNegotiation fetchData, CancellationToken cancelToken)
+            => inner.NegotiateFetchAsync(repository, fetchData, cancelToken);
+
+        public override IEnumerable<GitObjectID> GetShallowRoots() => inner.GetShallowRoots();
+
+        public override ValueTask DownloadPackAsync(GitRepository repository, GitIndexerProgress stats, CancellationToken cancelToken)
+            => inner.DownloadPackAsync(repository, stats, cancelToken);
     }
 
     [Fact]

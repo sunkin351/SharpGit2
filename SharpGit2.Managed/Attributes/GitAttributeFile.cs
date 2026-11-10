@@ -1,7 +1,8 @@
-﻿using System.Buffers;
-using System.Diagnostics;
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
+using System.Text;
 
+using SharpGit2.Managed.Config;
+using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed.Attributes;
@@ -56,7 +57,7 @@ internal sealed class GitAttributeFile
 
     // These two fields are the cache breakers: the id for index, HEAD and commit sources, and the stamp for files.
     public GitObjectID cache_data_oid;
-    public DateTime cache_data_stamp;
+    public GitFileStamp cache_data_stamp;
 
     public GitAttributeFile(Entry? entry, in Source source)
     {
@@ -85,7 +86,8 @@ internal sealed class GitAttributeFile
     {
         // Whether the file has changed since it was loaded
 
-        if (attributeSession?.Key == this.SessionKey)
+        // Never out of date if just created in the same session; otherwise nonexistent files must be invalidated
+        if (attributeSession != null && attributeSession.Key == this.SessionKey)
         {
             return false;
         }
@@ -100,14 +102,21 @@ internal sealed class GitAttributeFile
                 return false;
 
             case SourceType.File:
-                Debug.Assert(this.cache_data_stamp.Kind == DateTimeKind.Utc);
-                return this.cache_data_stamp != File.GetLastWriteTimeUtc(this.EntryInstance!.FullPath);
+                try
+                {
+                    return this.cache_data_stamp.Check(this.EntryInstance!.FullPath);
+                }
+                catch (FileNotFoundException)
+                {
+                    // A failure here drops the file from the cache; loading it again does the same.
+                    return true;
+                }
 
             case SourceType.Index:
             {
-                var id = AttributeFileOidFromIndex(repo, this.EntryInstance!.Path);
-
-                return !GitObjectID.Equals(in this.cache_data_oid, in id);
+                // A file that left the index can't be loaded anymore, which removes it from the cache.
+                return !TryGetAttributeFileOidFromIndex(repo, this.EntryInstance!.Path, out var id)
+                    || !GitObjectID.Equals(in this.cache_data_oid, in id);
             }
 
             case SourceType.Head:
@@ -116,22 +125,28 @@ internal sealed class GitAttributeFile
             case SourceType.Commit:
                 return !GitObjectID.Equals(
                     in this.cache_data_oid,
-                    in repo.Objects.LookupCommit(in source.CommitId)!.GetTree().ObjectID);
+                    in repo.Objects.LookupCommit(in source.CommitId).GetTree().ObjectID);
 
             default:
                 throw new InvalidOperationException($"Invalid file source {this.SourceInstance.Type}");
         }
     }
 
+    /// <summary>
+    /// Looks up one attribute's value in the rules of the file.
+    /// </summary>
     public bool TryLookupOne(in GitAttributePath path, string attribute, out GitAttributeValue value)
     {
+        uint hash = GitAttributeAssignment.HashName(attribute);
+
+        // Visits the matching rules in reverse order
         for (int i = this.Rules.Count - 1; i >= 0; --i)
         {
             ref var rule = ref this.Rules[i];
 
-            if (rule.IsMatch(in path) && rule.Assigns.TryGetValue(attribute, out string? strValue))
+            if (rule.IsMatch(in path) && GitAttributeRule.FindAssignment(rule.Assigns!, hash, attribute, out int position))
             {
-                value = CreateValueFromString(strValue);
+                value = rule.Assigns![position].ToValue();
                 return true;
             }
         }
@@ -140,72 +155,22 @@ internal sealed class GitAttributeFile
         return false;
     }
 
-    public void LookupMany(
-        in GitAttributePath path,
-        ReadOnlySpan<string> attributes,
-        Span<GitAttributeValue> values,
-        Span<bool> found)
+    private static bool TryGetAttributeFileOidFromIndex(GitRepository repo, string path, out GitObjectID id)
     {
-        Debug.Assert(attributes.Length == values.Length && attributes.Length == found.Length);
-        Debug.Assert(found.Count(false) > 0);
+        // The object id of the attribute file in the index
+        var index = repo.GetIndexIfAvailable();
 
-        for (int ruleIdx = this.Rules.Count - 1; ruleIdx >= 0; --ruleIdx)
+        if (index == null || !index.TryFindPosition(path, 0, out int pos))
         {
-            ref var rule = ref this.Rules[ruleIdx];
-
-            if (!rule.IsMatch(in path))
-            {
-                continue;
-            }
-
-            var assigns = rule.Assigns;
-
-            for (var attrIdx = 0; attrIdx < attributes.Length; ++attrIdx)
-            {
-                if (found[attrIdx])
-                {
-                    continue;
-                }
-
-                if (assigns.TryGetValue(attributes[attrIdx], out string? value))
-                {
-                    values[attrIdx] = CreateValueFromString(value);
-                    found[attrIdx] = true;
-                }
-            }
+            id = default;
+            return false;
         }
+
+        id = index[pos].Id;
+        return true;
     }
 
-    private static GitAttributeValue CreateValueFromString(string value)
-    {
-        if (ReferenceEquals(value, Constants.attribute_internal_unset))
-        {
-            return new GitAttributeValue(GitAttributeValue.ValueType.Unspecified, null);
-        }
-
-        if (ReferenceEquals(value, Constants.attribute_internal_true))
-        {
-            return new GitAttributeValue(GitAttributeValue.ValueType.True, null);
-        }
-
-        if (ReferenceEquals(value, Constants.attribute_internal_false))
-        {
-            return new GitAttributeValue(GitAttributeValue.ValueType.False, null);
-        }
-
-        return new GitAttributeValue(GitAttributeValue.ValueType.String, value);
-    }
-
-    private static GitObjectID AttributeFileOidFromIndex(GitRepository repo, string path)
-    {
-        var index = repo.GetIndex();
-
-        int pos = index.FindPosition(path, 0);
-
-        return index[pos].Id;
-    }
-
-    internal static unsafe GitAttributeFile? Load(
+    internal static GitAttributeFile? Load(
         GitRepository repo,
         GitAttributeSession? attributeSession,
         Entry entry,
@@ -216,63 +181,50 @@ internal sealed class GitAttributeFile
         // Loads the file from its source
 
         GitObjectID id = default;
-        DateTime fileWriteTime = default;
+        GitFileStamp stamp = default;
         bool nonexistent = false;
-
-        ReadOnlySpan<char> content = default;
-
-        char[]? pooledArray = null;
-
-        GitBlob? blob = null;
-        GitTree? tree = null;
+        byte[]? content = null;
 
         switch (source.Type)
         {
             case SourceType.Memory:
-                // in memory attribute file does not need data
+                // An in-memory attribute file has no data to read
                 break;
 
             case SourceType.Index:
-                id = AttributeFileOidFromIndex(repo, entry.Path);
-                blob = repo.Objects.LookupBlob(in id);
+            {
+                if (!TryGetAttributeFileOidFromIndex(repo, entry.Path, out id))
+                {
+                    return null;
+                }
 
-                goto from_blob;
+                var blob = repo.Objects.LookupBlob(in id);
+
+                if (blob.RawSize > Constants.MaxAttributeFileSize)
+                {
+                    return null;
+                }
+
+                content = ReadBlob(blob);
+                break;
+            }
 
             case SourceType.File:
             {
+                // For open or read errors (and a directory), pretend that the file doesn't exist.
                 try
                 {
-                    using var fileHandle = File.OpenHandle(
-                        entry.FullPath,
-                        FileMode.Open,
-                        FileAccess.Read,
-                        FileShare.Read,
-                        FileOptions.SequentialScan);
-                    long length = RandomAccess.GetLength(fileHandle);
-
-                    if (length > Constants.MaxAttributeFileSize)
+                    if (Directory.Exists(entry.FullPath)
+                        || new FileInfo(entry.FullPath).Length > Constants.MaxAttributeFileSize)
                     {
                         nonexistent = true;
                         break;
                     }
 
-                    fileWriteTime = File.GetLastWriteTimeUtc(fileHandle);
-
-                    using var stream = new FileStream(fileHandle, FileAccess.Read);
-                    using var reader = new StreamReader(stream); // automatically handles all unicode formats, assuming the bom is present (defaults to UTF8)
-
-                    // Assume utf8, which can be one character per byte. (Ascii)
-                    // reader.CurrentEncoding is only set properly on first read from the stream,
-                    // so we can't know ahead of time what the encoding of the stream is.
-                    pooledArray = ArrayPool<char>.Shared.Rent((int)length);
-
-                    int read = reader.Read(pooledArray);
-
-                    content = pooledArray.AsSpan(0, read);
-
-                    Debug.Assert(reader.EndOfStream);
+                    stamp.Check(entry.FullPath);
+                    content = File.ReadAllBytes(entry.FullPath);
                 }
-                catch (IOException)
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     nonexistent = true;
                 }
@@ -280,38 +232,30 @@ internal sealed class GitAttributeFile
                 break;
             }
 
-            case SourceType.Commit:
-                tree = repo.Objects.LookupCommit(in source.CommitId).GetTree();
-                goto from_tree;
-
             case SourceType.Head:
-                tree = repo.GetHeadTree();
+            case SourceType.Commit:
+            {
+                var tree = source.Type == SourceType.Commit
+                    ? repo.Objects.LookupCommit(in source.CommitId).GetTree()
+                    : repo.GetHeadTree();
 
-            from_tree:
-                id = tree.Oid;
-                blob = repo.Objects.LookupBlob(tree.GetEntryByPath(entry.Path).Oid);
+                id = tree.ObjectID;
 
-            from_blob:
-                if (blob.RawSize > Constants.MaxAttributeFileSize)
+                // A missing attributes file is cached as an empty file for the tree, to save looking again.
+                if (TryGetTreeEntry(tree, entry.Path) is { } treeEntry)
                 {
-                    return null;
-                }
+                    var blob = repo.Objects.LookupBlob(in treeEntry.ObjectId);
 
-                using (var reader = new StreamReader(blob.GetContentStream()))
-                {
-                    // Assume utf8, which can be one character per byte. (Ascii)
-                    // reader.CurrentEncoding is only set properly on first read from the stream,
-                    // so we can't know ahead of time what the encoding of the stream is.
-                    pooledArray = ArrayPool<char>.Shared.Rent((int)blob.RawSize);
+                    if (blob.RawSize > Constants.MaxAttributeFileSize)
+                    {
+                        return null;
+                    }
 
-                    int read = reader.Read(pooledArray);
-
-                    content = pooledArray.AsSpan(0, read);
-
-                    Debug.Assert(reader.EndOfStream);
+                    content = ReadBlob(blob);
                 }
 
                 break;
+            }
 
             default:
                 throw new ArgumentException($"Unknown file source '{source.Type}'!");
@@ -319,13 +263,15 @@ internal sealed class GitAttributeFile
 
         var file = new GitAttributeFile(entry, in source);
 
+        // Within one attribute session the cache isn't invalidated again
         if (attributeSession is not null)
         {
             file.SessionKey = attributeSession.Key;
         }
 
-        parser?.Invoke(repo, file, content, allow_macros);
+        parser?.Invoke(repo, file, Decode(content), allow_macros);
 
+        // The cache breakers
         if (nonexistent)
         {
             file.NonExistant = true;
@@ -336,32 +282,84 @@ internal sealed class GitAttributeFile
         }
         else if (source.Type == SourceType.File)
         {
-            file.cache_data_stamp = fileWriteTime;
-        }
-
-        if (pooledArray is not null)
-        {
-            ArrayPool<char>.Shared.Return(pooledArray);
+            file.cache_data_stamp = stamp;
         }
 
         return file;
     }
 
+    private static GitTreeEntry? TryGetTreeEntry(GitTree tree, string path)
+    {
+        try
+        {
+            return tree.GetEntryByPath(path);
+        }
+        catch (GitTreeException)
+        {
+            return null;
+        }
+    }
+
+    private static byte[] ReadBlob(GitBlob blob)
+    {
+        if (blob.TryGetSpan(out var span))
+        {
+            return span.ToArray();
+        }
+
+        using var stream = blob.GetContentStream();
+        using var buffer = new MemoryStream();
+
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    /// <summary>
+    /// The content as text: UTF-8, skipping a UTF-8 BOM (no other BOMs are looked for).
+    /// </summary>
+    private static string Decode(byte[]? content)
+    {
+        if (content is null)
+        {
+            return "";
+        }
+
+        var span = content.AsSpan();
+
+        if (span.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
+        {
+            span = span[3..];
+        }
+
+        int nul = span.IndexOf((byte)0);
+
+        if (nul >= 0)
+        {
+            span = span[..nul];
+        }
+
+        return Encoding.UTF8.GetString(span);
+    }
+
+    /// <summary>
+    /// Parses a file outside of any repository.
+    /// </summary>
     public static GitAttributeFile LoadStandalone(string path)
     {
         path = Path.GetFullPath(path);
 
-        string text = File.ReadAllText(path);
-
         var file = new GitAttributeFile(null, new Source(SourceType.File, path));
 
-        ParseBuffer(null, file, text, true);
+        ParseBuffer(null, file, Decode(File.ReadAllBytes(path)), true);
 
         file.EntryInstance = GitAttributeCache.CreateFileEntry(null, null, path);
 
         return file;
     }
 
+    /// <summary>
+    /// Parses the contents of an attribute file.
+    /// </summary>
     public static void ParseBuffer(
         GitRepository? repo,
         GitAttributeFile attributes,
@@ -370,52 +368,56 @@ internal sealed class GitAttributeFile
     {
         string? context = null;
 
+        // A file in a subdirectory: its rules only apply there
         if (attributes.EntryInstance is not null
             && !Path.IsPathRooted(attributes.EntryInstance.Path)
-            && attributes.EntryInstance.Path.EndsWith("/" + FileName))
+            && attributes.EntryInstance.Path.EndsWith("/" + FileName, StringComparison.Ordinal))
         {
             context = attributes.EntryInstance.Path;
         }
 
         lock (attributes.Lock)
         {
-            while (data.Length > 0)
+            while (!data.IsEmpty)
             {
-                if (GitAttributeRule.TryParse(
-                    data,
-                    GitAttributeFNMatchFlags.AllowNegation | GitAttributeFNMatchFlags.AllowMacro,
-                    context,
-                    repo,
-                    out int consumed,
-                    out GitAttributeRule rule))
+                // Parse the next line: a pattern followed by its attributes
+                if (!GitAttributeFNMatch.TryParse(
+                        ref data,
+                        GitAttributeFNMatchFlags.AllowNegation | GitAttributeFNMatchFlags.AllowMacro,
+                        context,
+                        out var match))
                 {
-                    // TODO: Lookup repository configuration for ignoring case
-                    bool ignoreCase = false;
-
-                    if (ignoreCase)
-                    {
-                        rule.Match.Flags |= GitAttributeFNMatchFlags.IgnoreCase;
-                    }
-
-                    if ((rule.Match.Flags & GitAttributeFNMatchFlags.Macro) != 0)
-                    {
-                        // TODO: warn if a macro is found in a file below the repository root
-                        if (!allow_macros)
-                        {
-                            continue;
-                        }
-
-                        // TODO: Add Macro to repository cache
-                    }
-                    else
-                    {
-                        attributes.Rules.Add(rule);
-                    }
+                    continue;
                 }
 
-                Debug.Assert(consumed > 0);
+                var assigns = new List<GitAttributeAssignment>();
 
-                data = data.Slice(consumed);
+                if (!GitAttributeRule.TryParseAssignments(ref data, repo, assigns))
+                {
+                    continue;
+                }
+
+                if (repo != null && repo.ConfigMapLookup(GitConfigMapItem.IgnoreCase) != 0)
+                {
+                    match.Flags |= GitAttributeFNMatchFlags.IgnoreCase;
+                }
+
+                var rule = new GitAttributeRule { Match = match, Assigns = assigns };
+
+                if ((match.Flags & GitAttributeFNMatchFlags.Macro) != 0)
+                {
+                    // [Inherited] TODO: warning if a macro is found in a file below the repository root
+                    if (!allow_macros)
+                    {
+                        continue;
+                    }
+
+                    repo?.AttributeCache.InsertMacro(in rule);
+                }
+                else
+                {
+                    attributes.Rules.Add(rule);
+                }
             }
         }
     }

@@ -2,20 +2,28 @@ using SharpGit2.Managed.RefSpec;
 
 namespace SharpGit2.Managed.Remote.Push;
 
+/// <summary>
+/// One reference to push: the refspec, plus the local and remote object IDs once they are known.
+/// </summary>
 public struct GitPushSpec : IComparable<GitPushSpec>
 {
     public GitRefSpec RefSpec;
+
     /// <summary>
-    /// Formerly "loid" or "LeftOid"
+    /// What the remote reference will point to; zero to delete it. Formerly "loid" or "LeftOid".
     /// </summary>
     public GitObjectID NewOid;
+
     /// <summary>
-    /// Formerly "roid" or "RightOid"
+    /// What the remote reference points to now; zero when it does not exist. Formerly "roid" or "RightOid".
     /// </summary>
     public GitObjectID OldOid;
 
-    public int CompareTo(GitPushSpec other)
+    /// <summary>
+    /// Orders by destination reference name, ordinally.
+    /// </summary>
+    public readonly int CompareTo(GitPushSpec other)
     {
-        return string.Compare(this.RefSpec.Destination, other.RefSpec.Destination, StringComparison.InvariantCulture);
+        return string.CompareOrdinal(this.RefSpec.Destination, other.RefSpec.Destination);
     }
 }

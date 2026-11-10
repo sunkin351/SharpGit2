@@ -1,404 +1,179 @@
-﻿using System.Buffers;
-using System.Diagnostics;
-using System.Runtime.CompilerServices;
-
-using CommunityToolkit.HighPerformance.Buffers;
-
 namespace SharpGit2.Managed.Attributes;
 
+/// <summary>
+/// A pattern and the attributes it sets. Ignore rules only use the pattern.
+/// </summary>
 internal struct GitAttributeRule
 {
     public GitAttributeFNMatch Match;
-    public Dictionary<string, string> Assigns;
 
-    public GitAttributeValue GetValueForAssign(string assignName)
+    /// <summary>
+    /// The assignments, sorted by name hash, at most one per name.
+    /// <see langword="null"/> for ignore rules.
+    /// </summary>
+    public List<GitAttributeAssignment>? Assigns;
+
+    /// <summary>
+    /// A negative pattern matches the paths its pattern doesn't.
+    /// </summary>
+    internal readonly bool IsMatch(in GitAttributePath path)
     {
-        if (this.Assigns.TryGetValue(assignName, out string? value))
-        {
-            Debug.Assert(value != null);
-
-            if (ReferenceEquals(value, Constants.attribute_internal_true))
-            {
-                return GitAttributeValue.True;
-            }
-
-            if (ReferenceEquals(value, Constants.attribute_internal_false))
-            {
-                return GitAttributeValue.False;
-            }
-
-            if (ReferenceEquals(value, Constants.attribute_internal_unset))
-            {
-                return GitAttributeValue.Unspecified;
-            }
-
-            return (GitAttributeValue)value;
-        }
-
-        return GitAttributeValue.Unspecified;
+        return this.Match.IsMatch(in path) ^ ((this.Match.Flags & GitAttributeFNMatchFlags.Negate) != 0);
     }
 
-    private static readonly StringPool _attributeNamePool = new(256);
-
-    internal static bool TryParse(
-        ReadOnlySpan<char> input,
-        GitAttributeFNMatchFlags flags,
-        string? context,
-        GitRepository? repo,
-        out int consumed,
-        out GitAttributeRule rule)
+    /// <summary>
+    /// Finds the assignment of one attribute name in the rule.
+    /// </summary>
+    public readonly GitAttributeAssignment? LookupAssignment(string name)
     {
-        rule = default;
+        return this.Assigns is { } assigns && FindAssignment(assigns, GitAttributeAssignment.HashName(name), name, out int position)
+            ? assigns[position]
+            : null;
+    }
 
-        flags &= GitAttributeFNMatchFlags._IncomingMask;
+    internal static bool FindAssignment(List<GitAttributeAssignment> assigns, uint hash, string name, out int position)
+    {
+        int low = 0, high = assigns.Count;
 
-        bool allow_space = (flags & GitAttributeFNMatchFlags.AllowSpace) != 0;
-        int currentPos = 0;
-
-        // Parse FNMatch pattern
-        if (!allow_space)
+        while (low < high)
         {
-            while (currentPos < input.Length)
-            {
-                if (!char.IsWhiteSpace(input[currentPos]))
-                {
-                    break;
-                }
+            int mid = (int)((uint)(low + high) >> 1);
+            int comparison = GitAttributeAssignment.Compare(hash, name, assigns[mid]);
 
-                currentPos += 1;
+            if (comparison > 0)
+            {
+                low = mid + 1;
+            }
+            else if (comparison < 0)
+            {
+                high = mid;
+            }
+            else
+            {
+                position = mid;
+                return true;
             }
         }
 
-        if (currentPos == input.Length)
+        position = low;
+        return false;
+    }
+
+    /// <summary>
+    /// Inserts an assignment in sorted order. A later assignment of a name replaces the earlier one.
+    /// </summary>
+    private static void InsertSorted(List<GitAttributeAssignment> assigns, GitAttributeAssignment assign)
+    {
+        if (FindAssignment(assigns, assign.NameHash, assign.Name, out int position))
         {
-            consumed = currentPos;
-            return false;
+            assigns[position] = assign;
         }
-
-        if (input[currentPos] == '#')
+        else
         {
-            int idx = input.Slice(currentPos).IndexOf('\n');
-
-            consumed = idx < 0 ? input.Length : idx + currentPos + 1;
-            return false;
+            assigns.Insert(position, assign);
         }
+    }
 
-        if (input[currentPos] == '\n')
+    /// <summary>
+    /// Parses the assignments to the end of the line, and moves <paramref name="input"/> to the next line.
+    /// </summary>
+    /// <param name="repo">When given, its macros are expanded.</param>
+    /// <returns><see langword="false"/> if there are no assignments.</returns>
+    public static bool TryParseAssignments(ref ReadOnlySpan<char> input, GitRepository? repo, List<GitAttributeAssignment> assigns)
+    {
+        var scan = input;
+
+        while (!scan.IsEmpty && scan[0] != '\n')
         {
-            consumed = currentPos + 1;
-            return false;
-        }
-
-        if (input.Slice(currentPos).StartsWith("\r\n"))
-        {
-            consumed = currentPos + 2;
-            return false;
-        }
-
-        if ((flags & GitAttributeFNMatchFlags.AllowMacro) != 0 && input.StartsWith("[attr]"))
-        {
-            currentPos += 6;
-            rule.Match.Flags |= GitAttributeFNMatchFlags.Macro;
-        }
-
-        if ((flags & GitAttributeFNMatchFlags.AllowNegation) != 0
-            && (uint)currentPos < (uint)input.Length
-            && input[currentPos] == '!')
-        {
-            currentPos += 1;
-            rule.Match.Flags |= GitAttributeFNMatchFlags.Negate;
-        }
-
-        int slash_count = 0, pattern_start = currentPos;
-        bool escaped = false;
-
-        for (; (uint)currentPos < (uint)input.Length; ++currentPos)
-        {
-            char c = input[currentPos];
-
-            if (c == '\\' && !escaped)
+            // Skip leading blanks
+            while (!scan.IsEmpty && Utilities.IsSpace(scan[0]) && scan[0] != '\n')
             {
-                escaped = true;
+                scan = scan[1..];
+            }
+
+            // Comments might come after blanks; and a line can end in blanks
+            if (scan.IsEmpty || scan[0] == '\n')
+            {
+                break;
+            }
+
+            string value = Constants.attribute_internal_true;
+
+            // Look for magic name prefixes
+            if (scan[0] == '-')
+            {
+                value = Constants.attribute_internal_false;
+                scan = scan[1..];
+            }
+            else if (scan[0] == '!')
+            {
+                // The explicit unspecified state
+                value = Constants.attribute_internal_unset;
+                scan = scan[1..];
+            }
+            else if (scan[0] == '#')
+            {
+                // A comment to the end of the line
+                break;
+            }
+
+            // Find the name
+            int nameLength = 0;
+
+            while (nameLength < scan.Length && !Utilities.IsSpace(scan[nameLength]) && scan[nameLength] != '=')
+            {
+                nameLength++;
+            }
+
+            if (nameLength == 0)
+            {
+                // A lone prefix (" - "), a leading '=' ("=foo") or the end of the buffer: skip to whitespace
+                while (!scan.IsEmpty && !Utilities.IsSpace(scan[0]))
+                {
+                    scan = scan[1..];
+                }
+
                 continue;
             }
 
-            if (!escaped && char.IsWhiteSpace(c))
+            string name = scan[..nameLength].ToString();
+            scan = scan[nameLength..];
+
+            // An equals sign introduces the value
+            if (!scan.IsEmpty && scan[0] == '=')
             {
-                if (!allow_space || c is not ' ' and not '\t' and not '\r')
+                scan = scan[1..];
+
+                int valueLength = 0;
+
+                while (valueLength < scan.Length && !Utilities.IsSpace(scan[valueLength]))
                 {
-                    break;
-                }
-            }
-            else if (c == '/')
-            {
-                rule.Match.Flags |= GitAttributeFNMatchFlags.FullPath;
-                slash_count += 1;
-
-                if (slash_count == 1 && currentPos == pattern_start)
-                {
-                    pattern_start = currentPos + 1;
-                }
-            }
-            else if (!escaped && c is '*' or '?' or '[')
-            {
-                rule.Match.Flags |= GitAttributeFNMatchFlags.HasWild;
-            }
-
-            escaped = false;
-        }
-
-        if (currentPos == input.Length)
-        {
-            consumed = currentPos;
-            return false;
-        }
-
-        Debug.Assert((uint)currentPos < (uint)input.Length);
-
-        int pattern_end = currentPos - 1;
-
-        while (pattern_end >= 0 && char.IsWhiteSpace(input[pattern_end]))
-        {
-            pattern_end -= 1;
-        }
-
-        if (pattern_end >= 0 && input[pattern_end] == '\\' && (uint)pattern_end + 1 < (uint)input.Length)
-        {
-            pattern_end += 1;
-        }
-
-        var pattern = input[pattern_start..(pattern_end + 1)];
-
-        if (pattern.EndsWith('/'))
-        {
-            pattern = pattern[..^1];
-            rule.Match.Flags |= GitAttributeFNMatchFlags.Directory;
-
-            if (--slash_count <= 0)
-            {
-                rule.Match.Flags &= ~GitAttributeFNMatchFlags.FullPath;
-            }
-        }
-
-        if (pattern.IsEmpty)
-        {
-            consumed = currentPos;
-            return false;
-        }
-
-        if (context is not null)
-        {
-            int idx = context.LastIndexOf('/');
-
-            if (idx >= 0)
-            {
-                rule.Match.ContainingDir = StringPool.Shared.GetOrAdd(context.AsSpan(0, idx + 1)); // include the slash for easier matching
-            }
-        }
-
-        rule.Match.Pattern = UnescapeSpaceAndMakeString(pattern);
-
-        static string UnescapeSpaceAndMakeString(ReadOnlySpan<char> pattern)
-        {
-            if (!pattern.Contains('\\'))
-            {
-                return pattern.ToString();
-            }
-
-            char[] buffer = ArrayPool<char>.Shared.Rent(pattern.Length);
-            int pos = 0;
-
-            for (int index = 0; index < pattern.Length; ++index)
-            {
-                char c = pattern[index];
-
-                if (c == '\\' && index + 1 < pattern.Length && char.IsWhiteSpace(pattern[index + 1]))
-                {
-                    continue;
+                    valueLength++;
                 }
 
-                buffer[pos++] = c;
-            }
-
-            var result = new string(buffer, 0, pos);
-
-            ArrayPool<char>.Shared.Return(buffer);
-
-            return result;
-        }
-
-        // Parse attributes associated with pattern
-        Dictionary<string, string> assignments = new();
-
-        while ((uint)currentPos < (uint)input.Length && input[currentPos] != '\n')
-        {
-            bool shouldBreak = false;
-            while ((uint)currentPos < (uint)input.Length && char.IsWhiteSpace(input[currentPos]))
-            {
-                if (input[currentPos] == '\n')
+                if (valueLength > 0)
                 {
-                    shouldBreak = true;
-                    break;
+                    value = scan[..valueLength].ToString();
                 }
 
-                currentPos += 1;
+                scan = scan[valueLength..];
             }
 
-            if (shouldBreak || (uint)currentPos >= (uint)input.Length)
+            // Expand macros (given a repository with a macro cache)
+            if (repo != null && ReferenceEquals(value, Constants.attribute_internal_true)
+                && repo.AttributeCache.LookupMacro(name) is { Assigns: { } macroAssigns })
             {
-                break;
-            }
-
-            string value = Constants.attribute_internal_true;
-
-            if (input[currentPos] == '-')
-            {
-                value = Constants.attribute_internal_false;
-                currentPos += 1;
-            }
-            else if (input[currentPos] == '!')
-            {
-                value = Constants.attribute_internal_unset;
-                currentPos += 1;
-            }
-            else if (input[currentPos] == '#')
-            {
-                int nlPos = input.Slice(currentPos).IndexOf('\n');
-
-                currentPos = nlPos < 0 ? input.Length : currentPos + nlPos + 1;
-
-                break;
-            }
-
-            int begin = currentPos;
-
-            while ((uint)currentPos < (uint)input.Length
-                && !char.IsWhiteSpace(input[currentPos])
-                && input[currentPos] != '=')
-            {
-                currentPos += 1;
-            }
-
-            string name = _attributeNamePool.GetOrAdd(input[begin..currentPos]);
-
-            if ((uint)currentPos < (uint)input.Length && input[currentPos] == '=')
-            {
-                begin = ++currentPos;
-
-                for (; (uint)currentPos < (uint)input.Length && !char.IsWhiteSpace(input[currentPos]); ++currentPos)
+                foreach (var macroAssign in macroAssigns)
                 {
-                }
-
-                if (currentPos != begin)
-                {
-                    value = input[begin..currentPos].ToString();
+                    InsertSorted(assigns, macroAssign);
                 }
             }
 
-            if (repo != null && value == Constants.attribute_internal_true)
-            {
-                throw new NotImplementedException();
-            }
-
-            assignments[name] = value;
+            InsertSorted(assigns, new GitAttributeAssignment(name, value));
         }
 
-        consumed = currentPos + ((uint)currentPos < (uint)input.Length && input[currentPos] == '\n' ? 1 : 0);
-        rule.Assigns = assignments;
-        return assignments.Count > 0;
-    }
+        input = GitAttributeFNMatch.NextLine(scan);
 
-    internal static bool TryParseAssignments(ReadOnlySpan<char> input, GitRepository repo, ref GitAttributeRule rule)
-    {
-        Dictionary<string, string> assignments = new();
-        int currentPos = 0;
-
-        while ((uint)currentPos < (uint)input.Length && input[currentPos] != '\n')
-        {
-            bool shouldBreak = false;
-            while ((uint)currentPos < (uint)input.Length && char.IsWhiteSpace(input[currentPos]))
-            {
-                if (input[currentPos] == '\n')
-                {
-                    shouldBreak = true;
-                    break;
-                }
-
-                currentPos += 1;
-            }
-
-            if (shouldBreak || (uint)currentPos >= (uint)input.Length)
-            {
-                break;
-            }
-
-            string value = Constants.attribute_internal_true;
-
-            if (input[currentPos] == '-')
-            {
-                value = Constants.attribute_internal_false;
-                currentPos += 1;
-            }
-            else if (input[currentPos] == '!')
-            {
-                value = Constants.attribute_internal_unset;
-                currentPos += 1;
-            }
-            else if (input[currentPos] == '#')
-            {
-                int nlPos = input.Slice(currentPos).IndexOf('\n');
-
-                currentPos = nlPos < 0 ? input.Length : currentPos + nlPos + 1;
-
-                break;
-            }
-
-            int begin = currentPos;
-
-            while ((uint)currentPos < (uint)input.Length
-                && !char.IsWhiteSpace(input[currentPos])
-                && input[currentPos] != '=')
-            {
-                currentPos += 1;
-            }
-
-            string name = _attributeNamePool.GetOrAdd(input[begin..currentPos]);
-
-            if ((uint)currentPos < (uint)input.Length && input[currentPos] == '=')
-            {
-                begin = ++currentPos;
-
-                for (; (uint)currentPos < (uint)input.Length && !char.IsWhiteSpace(input[currentPos]); ++currentPos)
-                {
-                }
-
-                if (currentPos != begin)
-                {
-                    value = input[begin..currentPos].ToString();
-                }
-            }
-
-            if (repo != null && value == Constants.attribute_internal_true)
-            {
-                throw new NotImplementedException();
-            }
-
-            assignments[name] = value;
-        }
-
-        rule.Assigns = assignments;
-        return assignments.Count > 0;
-    }
-
-    internal bool IsMatch(in GitAttributePath path)
-    {
-        bool result = this.Match.IsMatch(in path);
-
-        Debug.Assert(
-            Unsafe.BitCast<bool, byte>(result) is 0 or 1,
-            "Non-standard boolean value returned from GitAttributeFNMatch.IsMatch()!");
-
-        // negate if the negate flag is set, branchless
-        return result ^ ((this.Match.Flags & GitAttributeFNMatchFlags.Negate) != 0);
+        return assigns.Count > 0;
     }
 }

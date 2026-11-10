@@ -301,6 +301,49 @@ internal static partial class FileSystemHelpers
         static extern int chmod([MarshalAs(UnmanagedType.LPUTF8Str)] string path, UnixFileMode mode);
     }
 
+    /// <summary>
+    /// Creates a hard link to <paramref name="existingFile"/>. Returns false where that is not possible (e.g. across
+    /// file systems, or on Windows, where it is not attempted).
+    /// </summary>
+    internal static bool TryCreateHardLink(string existingFile, string newFile)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        return link(existingFile, newFile) == 0;
+
+        [DllImport("libc", EntryPoint = "link", SetLastError = true, ExactSpelling = true)]
+        static extern int link([MarshalAs(UnmanagedType.LPUTF8Str)] string oldPath, [MarshalAs(UnmanagedType.LPUTF8Str)] string newPath);
+    }
+
+    /// <summary>
+    /// Copies a directory tree, hard linking the files when <paramref name="linkFiles"/> is set and possible.
+    /// Existing directories are merged; existing files are an error.
+    /// </summary>
+    /// <remarks>
+    /// When linking fails, this falls back to copying each file instead.
+    /// </remarks>
+    internal static void CopyDirectoryRecursive(string from, string to, bool linkFiles)
+    {
+        Directory.CreateDirectory(to);
+
+        foreach (string entry in Directory.EnumerateFileSystemEntries(from))
+        {
+            string target = Path.Combine(to, Path.GetFileName(entry));
+
+            if (Directory.Exists(entry))
+            {
+                CopyDirectoryRecursive(entry, target, linkFiles);
+            }
+            else if (!linkFiles || !TryCreateHardLink(entry, target))
+            {
+                File.Copy(entry, target, false);
+            }
+        }
+    }
+
     private static string CreateDirectoryCanonicalize(string path, DirectoryCreateOptions options)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);

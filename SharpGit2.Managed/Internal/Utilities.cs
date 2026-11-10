@@ -1478,10 +1478,50 @@ internal static partial class Utilities
         return resultArray;
     }
 
+    /// <summary>
+    /// Whether the character is ASCII whitespace only.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsSpace<TChar>(TChar c) where TChar : struct, INumberBase<TChar>
     {
         return uint.CreateChecked(c) is ' ' or '\r' or '\n' or '\v' or '\t' or '\f';
+    }
+
+    /// <summary>
+    /// Whether the character is a glob wildcard (<c>*</c>, <c>?</c> or <c>[</c>).
+    /// </summary>
+    public static bool IsWildcard(char c) => c is '*' or '?' or '[';
+
+    /// <summary>
+    /// Lowercases ASCII letters only, like git's case-insensitive comparisons (never culture or Unicode case folding).
+    /// </summary>
+    public static int ToLowerAscii(int c) => (uint)(c - 'A') <= 'Z' - 'A' ? c + 32 : c;
+
+    /// <summary>
+    /// Whether <paramref name="text"/> starts with <paramref name="prefix"/>, folding ASCII case when
+    /// <paramref name="ignoreCase"/> is set.
+    /// </summary>
+    public static bool StartsWithGit(ReadOnlySpan<char> text, ReadOnlySpan<char> prefix, bool ignoreCase)
+    {
+        if (!ignoreCase)
+        {
+            return text.StartsWith(prefix, StringComparison.Ordinal);
+        }
+
+        if (text.Length < prefix.Length)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < prefix.Length; i++)
+        {
+            if (ToLowerAscii(text[i]) != ToLowerAscii(prefix[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "array")]

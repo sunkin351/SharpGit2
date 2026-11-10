@@ -661,7 +661,8 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
 
         ArgumentNullException.ThrowIfNull(objectDatabase);
 
-        var indexer = new GitIndexer(this.packFolder, 0, objectDatabase, progressCallback);
+        // The pack is indexed with the backend's object format
+        var indexer = new GitIndexer(this.packFolder, 0, objectDatabase, progressCallback, oidType: this.options.ObjectIdType);
 
         return new WritePackObject(this, indexer);
     }

@@ -115,6 +115,35 @@ public class GitExistsException : GitReferenceException
 }
 
 /// <summary>
+/// A push would rewrite history on the remote: the reference there is not an ancestor of what is pushed, or holds
+/// commits that are not present locally. Push with a forced refspec ("+src:dst") to overwrite it.
+/// </summary>
+public class GitNonFastForwardException : GitReferenceException
+{
+    public GitNonFastForwardException(string message) : base(message)
+    {
+    }
+
+    public GitNonFastForwardException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// The operation needs a bare repository, or one with a working directory.
+/// </summary>
+public class GitBareRepositoryException : GitException
+{
+    public GitBareRepositoryException(string message) : base(message)
+    {
+    }
+
+    public GitBareRepositoryException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
 /// An error related to the object database was detected
 /// </summary>
 public class GitObjectDatabaseException : GitException
@@ -152,6 +181,49 @@ public class GitIndexException : GitException
     }
 
     public GitIndexException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// The index file is locked by another writer.
+/// </summary>
+public class GitIndexLockedException : GitIndexException
+{
+    public GitIndexLockedException(string message) : base(message)
+    {
+    }
+
+    public GitIndexLockedException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// The index has unsaved changes that an operation would overwrite, and
+/// <see cref="GitOptions.UnsavedIndexSafety"/> is enabled.
+/// </summary>
+public class GitIndexDirtyException : GitIndexException
+{
+    public GitIndexDirtyException(string message) : base(message)
+    {
+    }
+
+    public GitIndexDirtyException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// A path is a directory where a file was expected.
+/// </summary>
+public class GitDirectoryException : GitException
+{
+    public GitDirectoryException(string message) : base(message)
+    {
+    }
+
+    public GitDirectoryException(string message, Exception? innerException) : base(message, innerException)
     {
     }
 }
@@ -227,6 +299,21 @@ public class GitNetAuthException : GitNetException
 }
 
 /// <summary>
+/// The server's TLS certificate was not accepted, either because it is invalid or because the certificate check
+/// callback rejected it.
+/// </summary>
+public class GitNetCertificateException : GitNetException
+{
+    public GitNetCertificateException(string message) : base(message)
+    {
+    }
+
+    public GitNetCertificateException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
 /// A remote of the given name was not found in this repository's configuration
 /// </summary>
 public class GitRemoteNotFoundException : GitException
@@ -284,6 +371,20 @@ public class GitObjectNotFoundException : GitException
     }
 
     public GitObjectNotFoundException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// A pathspec can't be used as given, for example because it names an ignored file.
+/// </summary>
+public class GitInvalidPathspecException : GitException
+{
+    public GitInvalidPathspecException(string message) : base(message)
+    {
+    }
+
+    public GitInvalidPathspecException(string message, Exception? innerException) : base(message, innerException)
     {
     }
 }

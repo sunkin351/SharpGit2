@@ -25,6 +25,12 @@ public sealed class GitSmartTransport : GitTransport
 
     internal GitRemoteConnectOptionsInternal connectOptions;
 
+    /// <summary>
+    /// Increased whenever <see cref="connectOptions"/> is replaced, so sub-transports can rebuild state derived from
+    /// it (the HTTP handler with its proxy, credentials and certificate callback).
+    /// </summary>
+    internal int connectOptionsVersion;
+
     private GitDirection direction;
 
     private IGitSmartSubTransport wrapped;
@@ -114,6 +120,7 @@ public sealed class GitSmartTransport : GitTransport
 
         Interlocked.Exchange(ref this.cancelled, 0);
         this.connectOptions = GitRemoteConnectOptions.NormalizeInternal(options, this.Owner.Repository);
+        this.connectOptionsVersion++;
         this.Url = url;
         this.direction = direction;
 
@@ -218,6 +225,7 @@ public sealed class GitSmartTransport : GitTransport
         }
 
         this.connectOptions = GitRemoteConnectOptions.NormalizeInternal(options, this.Owner.Repository);
+        this.connectOptionsVersion++;
     }
 
     public override IEnumerable<GitRemoteHead> EnumerateRemoteReferences()
@@ -292,104 +300,7 @@ public sealed class GitSmartTransport : GitTransport
         }
         else
         {
-            // Parse Report
-            packetLine.FastClear();
-            var sideBandRingBuffer = new NetworkRingBuffer();
-            PacketParseData reportParseData = default;
-
-            while (true)
-            {
-                var packet = await this.ReceivePacketAsync(cancellationToken).ConfigureAwait(false);
-
-                bool iterationOver = false;
-
-                switch (packet)
-                {
-                    case GitPacketData dataPacket:
-                    {
-                        SequenceReader<byte> reader;
-                        if (sideBandRingBuffer.Length > 0)
-                        {
-                            sideBandRingBuffer.Write(dataPacket.Data);
-                            reader = new(sideBandRingBuffer.GetData());
-                        }
-                        else
-                        {
-                            reader = new(new ReadOnlySequence<byte>(dataPacket.Data));
-                        }
-
-                        while (reader.Remaining > 0)
-                        {
-                            if (!TryParsePacket(ref reader, ref reportParseData, out var packet2))
-                            {
-                                break;
-                            }
-
-                            switch (packet2)
-                            {
-                                case GitPacketOk okPacket:
-                                    push.Status.Add((okPacket.Reference, null!, false));
-                                    break;
-                                case GitPacketNG ngPacket:
-                                    push.Status.Add((ngPacket.Reference, ngPacket.Message, false));
-                                    break;
-                                case GitPacketUnpack unpackPacket:
-                                    push.UnpackOk = unpackPacket.UnpackOkay;
-                                    break;
-                                case GitPacketFlush:
-                                    break;
-                                default:
-                                    throw new GitNetException("report-status: Protocol Error");
-                            }
-                        }
-
-                        if (sideBandRingBuffer.Length == 0 && reader.Remaining > 0)
-                        {
-                            sideBandRingBuffer.Write(dataPacket.Data.AsSpan((int)reader.Consumed));
-                        }
-                        else
-                        {
-                            sideBandRingBuffer.Advance((int)reader.Consumed);
-                        }
-
-                        break;
-                    }
-                    case GitPacketError errorPacket:
-                        throw new GitNetException("report-status: " + errorPacket.Error);
-                    case GitPacketProgress progressPacket:
-                        if (callbacks != null)
-                        {
-                            string sideBandProgressData = Encoding.UTF8.GetString(progressPacket.Data);
-                            callbacks.SideBandProgress(sideBandProgressData);
-                        }
-
-                        break;
-                    case GitPacketOk okPacket:
-                        push.Status.Add((okPacket.Reference, null!, false));
-                        break;
-                    case GitPacketNG ngPacket:
-                        push.Status.Add((ngPacket.Reference, ngPacket.Message, false));
-                        break;
-                    case GitPacketUnpack unpackPacket:
-                        push.UnpackOk = unpackPacket.UnpackOkay;
-                        break;
-                    case GitPacketFlush:
-                        iterationOver = true;
-                        break;
-                    default:
-                        throw new GitNetException("report-status: Protocol Error");
-                }
-
-                if (iterationOver)
-                {
-                    if (sideBandRingBuffer.Length > 0)
-                    {
-                        throw new GitNetException("Incomplete side-band packet line!");
-                    }
-
-                    break;
-                }
-            }
+            await this.ParseReportAsync(push, callbacks, cancellationToken).ConfigureAwait(false);
         }
 
         // If progress is being reported, send the final progress report
@@ -397,7 +308,7 @@ public sealed class GitSmartTransport : GitTransport
 
         if (push.Status.Count > 0)
         {
-            UpdateRefsFromReport(this.references, ref push.Specs, push.Status);
+            UpdateRefsFromReport(this.references, push.specs, push.status);
             this.UpdateHeads(null);
         }
 
@@ -474,18 +385,115 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
+    /// <summary>
+    /// Reads the server's report-status, which may be wrapped in side-band packets.
+    /// </summary>
+    private async ValueTask ParseReportAsync(GitPush push, IGitRemoteCallbacks? callbacks, CancellationToken cancellationToken)
+    {
+        // Holds a report line split across side-band packets
+        var sideBandBuffer = new ArrayBufferWriter<byte>();
+        PacketParseData reportParseData = default;
+
+        while (true)
+        {
+            var packet = await this.ReceivePacketAsync(cancellationToken).ConfigureAwait(false);
+
+            switch (packet)
+            {
+                case GitPacketData dataPacket:
+                    // This side-band packet carries other packets
+                    AddPushReportSideBandPacket(push, dataPacket.Data, sideBandBuffer, ref reportParseData);
+                    break;
+                case GitPacketError errorPacket:
+                    throw new GitNetException("report-status: Error reported: " + errorPacket.Error);
+                case GitPacketProgress progressPacket:
+                    callbacks?.SideBandProgress(Encoding.UTF8.GetString(progressPacket.Data));
+                    break;
+                case GitPacketFlush:
+                    // Data left in the buffer means the server sent a partial pkt-line
+                    if (sideBandBuffer.WrittenCount > 0)
+                    {
+                        throw new GitNetException("incomplete pack data pkt-line");
+                    }
+
+                    return;
+                default:
+                    AddPushReportPacket(push, packet);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds one report packet. Returns false for a flush, which ends the report.
+    /// </summary>
+    private static bool AddPushReportPacket(GitPush push, GitPacket packet)
+    {
+        switch (packet)
+        {
+            case GitPacketOk okPacket:
+                push.AddStatus(okPacket.Reference, null);
+                return true;
+            case GitPacketNG ngPacket:
+                push.AddStatus(ngPacket.Reference, ngPacket.Message);
+                return true;
+            case GitPacketUnpack unpackPacket:
+                push.UnpackOk = unpackPacket.UnpackOkay;
+                return true;
+            case GitPacketFlush:
+                return false;
+            default:
+                throw new GitNetException("report-status: protocol error");
+        }
+    }
+
+    /// <summary>
+    /// Parses the report lines in a side-band packet, buffering a line that continues in the next packet.
+    /// </summary>
+    private static void AddPushReportSideBandPacket(GitPush push, byte[] data, ArrayBufferWriter<byte> buffer, ref PacketParseData parseData)
+    {
+        bool readingFromBuffer = buffer.WrittenCount > 0;
+        ReadOnlyMemory<byte> lines = data;
+
+        if (readingFromBuffer)
+        {
+            // A partial line was buffered earlier: add this packet to the buffer and parse the whole line
+            buffer.Write(data);
+            lines = buffer.WrittenMemory;
+        }
+
+        var reader = new SequenceReader<byte>(new ReadOnlySequence<byte>(lines));
+
+        while (reader.Remaining > 0)
+        {
+            if (!TryParsePacket(ref reader, ref parseData, out var packet))
+            {
+                // The inner packet is split across multiple side-band packets
+                break;
+            }
+
+            AddPushReportPacket(push, packet);
+        }
+
+        byte[] rest = lines.Span[(int)reader.Consumed..].ToArray();
+
+        buffer.Clear();
+        buffer.Write(rest);
+    }
+
     private static void UpdateRefsFromReport(
         List<GitPacket> references,
-        ref GitValueList<GitPushSpec> pushSpecs,
-        List<(string referenceName, string message, bool okay)> pushReport)
+        List<GitPushSpec> pushSpecs,
+        List<GitPushStatus> pushReport)
     {
         if (pushSpecs.Count != pushReport.Count)
         {
             throw new GitNetException("report-status: Protocol Error");
         }
 
-        pushSpecs.GetSpan().Sort();
-        pushReport.Sort((x, y) => string.Compare(x.referenceName, y.referenceName, StringComparison.InvariantCulture));
+        // Both lists are sorted ordinally by reference name, so they can be matched by position
+        pushSpecs.Sort();
+        pushReport.Sort((x, y) => string.CompareOrdinal(x.Reference, y.Reference));
 
         int i = 0;
         for (int count = pushSpecs.Count; i < count; ++i)
@@ -493,16 +501,15 @@ public sealed class GitSmartTransport : GitTransport
             var spec = pushSpecs[i];
             var status = pushReport[i];
 
-            if (spec.RefSpec.Destination != status.referenceName)
+            if (spec.RefSpec.Destination != status.Reference)
             {
                 throw new GitNetException("report-status: Protocol Error");
             }
         }
 
-        Comparison<GitPacket> sortCompare = (x, y) => string.Compare(
+        Comparison<GitPacket> sortCompare = (x, y) => string.CompareOrdinal(
             ((GitPacketRef)x).Head.Name,
-            ((GitPacketRef)y).Head.Name,
-            StringComparison.InvariantCulture);
+            ((GitPacketRef)y).Head.Name);
 
         try
         {
@@ -522,12 +529,12 @@ public sealed class GitSmartTransport : GitTransport
             var status = pushReport[i];
             var reference = (GitPacketRef)references[j];
 
-            int cmp = string.Compare(spec.RefSpec.Destination, reference.Head.Name, StringComparison.InvariantCulture);
+            int cmp = string.CompareOrdinal(spec.RefSpec.Destination, reference.Head.Name);
 
             i += Unsafe.BitCast<bool, byte>(cmp <= 0);
             j += Unsafe.BitCast<bool, byte>(cmp >= 0);
 
-            if (status.message == null)
+            if (status.Message == null)
             {
                 if (cmp == 0)
                 {
@@ -551,7 +558,7 @@ public sealed class GitSmartTransport : GitTransport
             var spec = pushSpecs[i];
             var status = pushReport[i];
 
-            if (status.message == null)
+            if (status.Message == null)
             {
                 var added = new GitPacketRef()
                 {
@@ -1708,30 +1715,27 @@ public sealed class GitSmartTransport : GitTransport
         return true;
     }
 
-    internal GitCredential? GetCredentials(string? user, GitCredentialType methods)
+    /// <summary>
+    /// Asks the user's credential callback, for sub-transports that authenticate themselves.
+    /// </summary>
+    /// <returns>The credential, or null when there is no callback or it gave up.</returns>
+    public ValueTask<GitCredential?> GetCredentialsAsync(GitCredentialRequest request, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
-        if (this.connectOptions.Callbacks is { } callbacks)
-        {
-            Debug.Assert(this.Url != null);
-
-            return callbacks.Credentials(this.Url, user, methods);
-        }
-
-        return null;
+        return this.connectOptions.Callbacks?.GetCredentialsAsync(request, cancellationToken)
+               ?? ValueTask.FromResult<GitCredential?>(null);
     }
 
-    internal bool CertificateCheck(GitCertificate certificate, bool valid, string hostName)
+    /// <summary>
+    /// Asks the user's certificate check callback, for sub-transports that set up their own TLS connections.
+    /// </summary>
+    public GitCertificateCheckResult CertificateCheck(GitCertificate certificate, bool valid, string hostName)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
-        if (this.connectOptions.Callbacks is { } callbacks)
-        {
-            return callbacks.CertificateCheck(certificate, valid, hostName);
-        }
-
-        return false;
+        return this.connectOptions.Callbacks?.CertificateCheck(certificate, valid, hostName)
+               ?? GitCertificateCheckResult.UseDefault;
     }
 
     private void ResetStream(bool closeSubTransport)

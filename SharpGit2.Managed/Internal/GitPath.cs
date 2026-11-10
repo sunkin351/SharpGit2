@@ -425,7 +425,9 @@ internal static class GitPath
             }
         }
 
-        if (NextHFSCharacter(ref name) == null)
+        // Only "<needle>" itself, or followed by a directory separator, is invalid.
+        if (NextHFSCharacter(ref name) is Rune next
+            && !(next.IsBmp && IsDirectorySeparator((char)next.Value)))
         {
             return true;
         }
@@ -562,6 +564,56 @@ internal static class GitPath
         return flags;
     }
 
+    /// <summary>
+    /// The parent of <paramref name="path"/> for '/' paths: <c>"."</c> when it has no directory, <c>"/"</c> for a
+    /// child of the root. Trailing slashes are ignored.
+    /// </summary>
+    internal static string DirectoryName(string path)
+    {
+        var trimmed = path.AsSpan();
+
+        while (trimmed.Length > 1 && trimmed[^1] == '/')
+        {
+            trimmed = trimmed[..^1];
+        }
+
+        int slash = trimmed.LastIndexOf('/');
+
+        return slash switch
+        {
+            < 0 => ".",
+            0 => "/",
+            _ => trimmed[..slash].ToString()
+        };
+    }
+
+    /// <summary>
+    /// Resolves a relative '/' path: drops <c>.</c> components and resolves <c>..</c> ones (a leading <c>..</c> stays).
+    /// </summary>
+    internal static string ResolveRelative(string path)
+    {
+        var parts = new List<string>();
+
+        foreach (string part in path.Split('/'))
+        {
+            if (part is "" or ".")
+            {
+                continue;
+            }
+
+            if (part == ".." && parts.Count > 0 && parts[^1] != "..")
+            {
+                parts.RemoveAt(parts.Count - 1);
+            }
+            else
+            {
+                parts.Add(part);
+            }
+        }
+
+        return string.Join('/', parts);
+    }
+
     internal static bool IsDirectorySeparator(char c)
     {
         return c == '/' || (OperatingSystem.IsWindows() && c == '\\');
@@ -629,58 +681,18 @@ internal static class GitPath
         }
     }
 
+    /// <summary>
+    /// Calls <paramref name="callback"/> for <paramref name="path"/> and each of its parents, up to and including
+    /// <paramref name="ceiling"/>.
+    /// </summary>
     public static void WalkUp(string path, string? ceiling, Action<ReadOnlySpan<char>> callback)
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(callback);
 
-        int stop = 0;
-        if (ceiling != null)
+        foreach (var current in WalkUp(path, ceiling))
         {
-            stop = path.StartsWith(ceiling, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
-                ? ceiling.Length
-                : path.Length;
-        }
-
-        if (path.Length == 0)
-        {
-            callback("");
-            return;
-        }
-
-        var iter = path.AsSpan();
-        int scan = iter.Length;
-
-        char dsc = Path.DirectorySeparatorChar;
-        char adsc = Path.AltDirectorySeparatorChar;
-
-        while (scan >= stop)
-        {
-            callback(iter);
-
-            if (iter.EndsWith(dsc) || (dsc != adsc && iter.EndsWith(adsc)))
-            {
-                iter = iter[..^1];
-            }
-
-            if (dsc == adsc)
-            {
-                scan = iter.LastIndexOf(dsc);
-            }
-            else
-            {
-                scan = iter.LastIndexOfAny(dsc, adsc);
-            }
-
-            if (scan >= 0)
-            {
-                iter = iter.Slice(0, scan + 1);
-            }
-        }
-
-        if (stop == 0 && !Path.IsPathRooted(iter))
-        {
-            callback("");
+            callback(current);
         }
     }
 
@@ -761,7 +773,11 @@ internal static class GitPath
             {
                 this._state = -1;
 
-                return this._stop == 0 && !Path.IsPathRooted(span);
+                // A relative path ends with the empty path (its root).
+                bool yieldRoot = this._stop == 0 && !Path.IsPathRooted(span);
+                this._span = [];
+
+                return yieldRoot;
             }
         }
 

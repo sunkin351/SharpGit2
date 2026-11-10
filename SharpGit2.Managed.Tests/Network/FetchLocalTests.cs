@@ -272,9 +272,24 @@ public class FetchLocalTests : SharpGit2RepositoryTestBase
         Assert.True(callCount() > 0);
     }
 
-    [Fact(Skip = "Needs clone, work item 7")]
-    public void CloneIntoMirror()
+    [Fact]
+    public async Task CloneIntoMirror()
     {
+        this.CreateSandbox(nameof(FetchLocalTests), null);
+
+        var options = new GitCloneOptions
+        {
+            Bare = true,
+            RemoteCreate = (repo, name, url) => repo.Remotes.Create(name, url, "+refs/*:refs/*")
+        };
+
+        using var repo = await GitRepository.CloneAsync(PathUrl(Fixture("testrepo.git")), Path.Combine(this.SandboxPath, "foo.git"), options);
+
+        var head = repo.References.Lookup("HEAD");
+        Assert.Equal(GitReferenceType.Symbolic, head.ReferenceType);
+        Assert.Equal("refs/heads/master", head.SymbolicTarget);
+
+        Assert.True(repo.References.TryLookup("refs/remotes/test/master", out _));
     }
 
     [Fact]

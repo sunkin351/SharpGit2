@@ -23,7 +23,8 @@ public sealed class GitReferenceLog
         get;
         set
         {
-            GitReference.ThrowIfInvalidReferenceName(value, GitReferenceFormat.Normal);
+            // "HEAD" (and other one-level references) have reflogs too
+            GitReference.ThrowIfInvalidReferenceName(value, GitReferenceFormat.AllowOneLevel);
             field = value;
         }
     }

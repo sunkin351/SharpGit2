@@ -248,6 +248,24 @@ public sealed class GitTree : GitObject
             return entry;
         }
 
+        internal GitTreeEntry Append(GitTreeEntryName name, in GitObjectID id, GitFileMode mode, bool validate)
+        {
+            if (name.Bytes.IsDefault)
+            {
+                return this.Append(name.Text, in id, mode, validate);
+            }
+
+            if (validate)
+            {
+                CheckEntry(this.Repository, name.Text, in id, mode);
+            }
+
+            var entry = new GitTreeEntry(name.Bytes, in id, (StatMode)mode);
+            this.Map[entry.FileNameBytes] = entry;
+
+            return entry;
+        }
+
         internal GitTreeEntry? Get(ReadOnlySpan<char> filename)
         {
             return GitTreeEntryNames.TryGet(this.Map, filename, out var value) ? value : null;
@@ -353,95 +371,15 @@ public sealed class GitTree : GitObject
         builder.Append(filename, in oid, filemode, validate);
     }
 
-    internal static int WriteTree(
-        GitRepository repository,
-        GitIndex index,
-        ReadOnlySpan<char> directoryName,
-        int start,
-        IBuffer<byte> sharedBuffer,
-        out GitObjectID oid)
-    {
-        var cache = index.Tree?.Get(directoryName);
-        if (cache is { EntryCount: >= 0 })
-        {
-            oid = cache.Oid;
-            return FindNextDir(directoryName, index, start);
-        }
-
-        var builder = new Builder(repository);
-        int entryCount = index.EntryCount;
-
-        // The index has no directory entries, so directories are found from the entry paths here,
-        // and the loop keeps track of the current position.
-        for (int i = start; i < entryCount; ++i)
-        {
-            var entry = index[i];
-
-            string entryPath = entry.Path;
-            if (!entryPath.StartsWith(directoryName, StringComparison.Ordinal)
-                || (directoryName.Length > 0
-                    && ((uint)directoryName.Length >= (uint)entryPath.Length
-                        || entryPath[directoryName.Length] != '/')))
-            {
-                start = i;
-                break;
-            }
-
-            int fileNameStart = directoryName.Length;
-            if ((uint)fileNameStart < (uint)entryPath.Length && entryPath[fileNameStart] == '/')
-            {
-                fileNameStart += 1;
-            }
-
-            int nextSlash = entryPath.AsSpan(fileNameStart).IndexOf('/');
-            if (nextSlash >= 0)
-            {
-                nextSlash += fileNameStart;
-                var subDir = entryPath.AsSpan(0, nextSlash);
-
-                int result = WriteTree(repository, index, subDir, i, sharedBuffer, out var subOid);
-
-                i = result - 1;
-
-                var fileName = Path.GetFileName(subDir);
-
-                AppendEntry(builder, fileName.ToString(), in subOid, GitFileMode.Tree, true);
-            }
-            else
-            {
-                AppendEntry(builder, Path.GetFileName(entryPath), in entry.Id, (GitFileMode)entry.Mode, true);
-            }
-        }
-
-        oid = builder.WriteWithBuffer(sharedBuffer);
-        return start;
-
-        static int FindNextDir(ReadOnlySpan<char> directoryName, GitIndex index, int start)
-        {
-            int entryCount = index.EntryCount, i = start;
-            for (; i < entryCount; ++i)
-            {
-                var entry = index[i];
-                string entryPath = entry.Path;
-
-                if (!entryPath.StartsWith(directoryName, StringComparison.Ordinal)
-                    || (directoryName.Length > 0
-                        && ((uint)directoryName.Length >= (uint)entryPath.Length
-                            || entryPath[directoryName.Length] != '/')))
-                {
-                    break;
-                }
-            }
-
-            return i;
-        }
-    }
-
+    /// <summary>
+    /// Writes the entries of <paramref name="index"/> as trees to the object
+    /// database of <paramref name="repository"/>, and fills the index's tree cache.
+    /// </summary>
     internal static GitObjectID WriteIndex(GitIndex index, GitRepository repository)
     {
         if (index.HasConflicts())
         {
-            throw new GitIndexException("Cannot create a tree from a not-fully-merged index!");
+            throw new GitIndexException("cannot create a tree from a not fully merged index.");
         }
 
         if (index.Tree is { EntryCount: >= 0 } cache)
@@ -449,33 +387,144 @@ public sealed class GitTree : GitObject
             return cache.Oid;
         }
 
-        bool old_ignore_case = index.IgnoreCase;
-        if (old_ignore_case)
-        {
-            index.SetIgnoreCase(false);
-        }
+        // Trees are sorted case-sensitively, whatever the index does.
+        var entries = index.GetCaseSensitiveView();
 
-        int ret;
         GitObjectID oid;
 
-        using (var buffer = new ArrayPoolBufferWriter<byte>())
+        try
         {
-            ret = WriteTree(repository, index, "", 0, buffer, out oid);
-        }
+            using var buffer = new ArrayPoolBufferWriter<byte>();
 
-        if (old_ignore_case)
+            WriteTree(repository, index.Tree, entries, "", 0, buffer, out oid);
+        }
+        finally
         {
-            index.SetIgnoreCase(true);
+            index.Tree = null;
         }
-
-        index.Tree = null;
 
         var tree = repository.Objects.LookupTree(in oid);
 
-        index.Tree = GitTreeCache.ReadTree(tree, index.OidType);
+        // Read the tree cache into the index
+        index.Tree = GitTreeCache.ReadTree(tree, index.ObjectIdType);
 
         return oid;
     }
+
+    /// <summary>
+    /// Writes the tree of <paramref name="directoryName"/>, whose entries start at
+    /// <paramref name="start"/>.
+    /// </summary>
+    /// <returns>The position after the entries of the directory.</returns>
+    private static int WriteTree(
+        GitRepository repository,
+        GitTreeCache? treeCache,
+        GitIndexSnapshot entries,
+        ReadOnlySpan<char> directoryName,
+        int start,
+        IBuffer<byte> sharedBuffer,
+        out GitObjectID oid)
+    {
+        int entryCount = entries.Count;
+
+        var cache = treeCache?.Get(directoryName);
+        if (cache is { EntryCount: >= 0 })
+        {
+            oid = cache.Oid;
+            return FindNextDirectory(entries, directoryName, start);
+        }
+
+        var builder = new Builder(repository);
+        int i;
+
+        // The index doesn't have directories, so they're found from the paths, keeping track of the position.
+        for (i = start; i < entryCount; ++i)
+        {
+            ref readonly var entry = ref entries[i];
+
+            // Stop when leaving the directory. The separator check keeps a file such as "dirty.txt" from counting as being
+            // inside a directory "dir", since its name only starts with the directory's name.
+            if (!IsInDirectory(entry.Path, directoryName))
+            {
+                break;
+            }
+
+            int fileNameStart = directoryName.Length;
+            if (fileNameStart < entry.Path.Length && entry.Path[fileNameStart] == '/')
+            {
+                fileNameStart++;
+            }
+
+            int nextSlash = entry.Path.IndexOf('/', fileNameStart);
+
+            if (nextSlash >= 0)
+            {
+                // Write out the subtree
+                var subDirectory = entry.Path.AsSpan(0, nextSlash);
+
+                i = WriteTree(repository, treeCache, entries, subDirectory, i, sharedBuffer, out var subOid) - 1;
+
+                builder.Append(GetName(in entry, fileNameStart, nextSlash), in subOid, GitFileMode.Tree, true);
+            }
+            else
+            {
+                builder.Append(GetName(in entry, fileNameStart, entry.Path.Length), in entry.Id, (GitFileMode)entry.Mode, true);
+            }
+        }
+
+        oid = builder.WriteWithBuffer(sharedBuffer);
+        return i;
+
+        static int FindNextDirectory(GitIndexSnapshot entries, ReadOnlySpan<char> directoryName, int start)
+        {
+            int i = start;
+
+            while (i < entries.Count && IsInDirectory(entries[i].Path, directoryName))
+            {
+                i++;
+            }
+
+            return i;
+        }
+
+        static bool IsInDirectory(string path, ReadOnlySpan<char> directoryName)
+        {
+            return path.AsSpan().StartsWith(directoryName, StringComparison.Ordinal)
+                && (directoryName.IsEmpty || (path.Length > directoryName.Length && path[directoryName.Length] == '/'));
+        }
+    }
+
+    /// <summary>
+    /// The name between <paramref name="start"/> and <paramref name="end"/> in the path of an index entry, as the
+    /// exact bytes for a path that isn't valid UTF-8.
+    /// </summary>
+    private static GitTreeEntryName GetName(in GitIndexEntry entry, int start, int end)
+    {
+        string name = entry.Path[start..end];
+
+        if (entry.RawPath is not byte[] raw)
+        {
+            return new GitTreeEntryName(name, default);
+        }
+
+        // The separators are the same in the string and the bytes: find the same component in the bytes.
+        int component = entry.Path.AsSpan(0, start).Count('/');
+        var rest = raw.AsSpan();
+
+        for (int c = 0; c < component; c++)
+        {
+            rest = rest[(rest.IndexOf((byte)'/') + 1)..];
+        }
+
+        int slash = rest.IndexOf((byte)'/');
+
+        return new GitTreeEntryName(name, [.. slash < 0 ? rest : rest[..slash]]);
+    }
+
+    /// <summary>
+    /// A tree entry name from an index path: the text, and the bytes when the text can't represent them.
+    /// </summary>
+    internal readonly record struct GitTreeEntryName(string Text, ImmutableArray<byte> Bytes);
 
     internal override void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType)
     {

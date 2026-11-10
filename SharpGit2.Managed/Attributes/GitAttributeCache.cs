@@ -15,7 +15,7 @@ internal class GitAttributeCache
     public string? ConfigExcludeFile;
 
     public readonly Dictionary<string, GitAttributeFile.Entry> Files = new(GitPath.PathEqualityComparer);
-    public readonly Dictionary<string, GitAttributeRule> Macros = new(GitPath.PathEqualityComparer);
+    public readonly Dictionary<string, GitAttributeRule> Macros = new(StringComparer.Ordinal);
 
     internal readonly Lock _lock = new();
 
@@ -24,9 +24,15 @@ internal class GitAttributeCache
         this.Repository = repo;
     }
 
-    public string AttributesFile => throw new NotImplementedException();
+    /// <summary>
+    /// The attributes file from <c>core.attributesfile</c> (or the XDG default).
+    /// </summary>
+    public string? AttributesFile => this.ConfigAttributeFile;
 
-    public string ExcludesFile => throw new NotImplementedException();
+    /// <summary>
+    /// The excludes file from <c>core.excludesfile</c> (or the XDG default).
+    /// </summary>
+    public string? ExcludesFile => this.ConfigExcludeFile;
 
     public void InsertOrUpdate(GitAttributeFile file)
     {
@@ -198,7 +204,8 @@ internal class GitAttributeCache
     {
         // Caches a macro definition
 
-        if (macro.Assigns.Count == 0)
+        // [Inherited] TODO: warning when a macro has no assignments
+        if (macro.Assigns is not { Count: > 0 })
         {
             return;
         }

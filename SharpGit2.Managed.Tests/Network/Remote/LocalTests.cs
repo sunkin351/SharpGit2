@@ -1,4 +1,5 @@
 using SharpGit2.Managed.Remote;
+using SharpGit2.Managed.Remote.Push;
 
 namespace SharpGit2.Managed.Tests.Network.Remote;
 
@@ -225,19 +226,65 @@ public class LocalTests : SharpGit2RepositoryTestBase
         this.AssertReferenceExists("refs/remotes/tagopt/master");
     }
 
-    [Fact(Skip = "Needs GitRemote push, work item 6")]
-    public void PushToBareRemote()
+    /// <summary>
+    /// Fetches master from testrepo.git, then creates an empty repository to push into.
+    /// </summary>
+    private async Task<string> FetchMasterAndCreateTarget(string name, bool bare)
     {
+        await this.ConnectToLocalRepository(Fixture("testrepo.git"));
+        await this.remote!.FetchAsync(["master:master"]);
+
+        string target = Path.Combine(this.SandboxPath, name);
+        GitRepository.InitRepository(target, bare).Dispose();
+
+        return target;
     }
 
-    [Fact(Skip = "Needs GitRemote push, work item 6")]
-    public void PushToBareRemoteWithFileUrl()
+    [Fact]
+    public async Task PushToBareRemote()
     {
+        // Should be able to push to a bare remote
+        string target = await this.FetchMasterAndCreateTarget("localbare.git", true);
+
+        using var localRemote = GitRemote.CreateAnonymous(this.Repository!, target);
+        await localRemote.ConnectAsync(GitDirection.Push);
+
+        // Indexing the pack locally doesn't count received bytes
+        var options = new GitPushOptions
+        {
+            Callbacks = new RemoteCallbacks { pushTransferProgress = (_, _, bytes) => Assert.Equal(0, bytes) }
+        };
+
+        await localRemote.UploadAsync(["refs/heads/master"], options);
+
+        using var bare = GitRepository.Open(target, GitRepositoryOpenFlags.Bare);
+        Assert.Equal(this.Repository!.References.NameToId("refs/heads/master"), bare.References.NameToId("refs/heads/master"));
     }
 
-    [Fact(Skip = "Needs GitRemote push, work item 6")]
-    public void PushToNonBareRemote()
+    [Fact]
+    public async Task PushToBareRemoteWithFileUrl()
     {
+        string target = await this.FetchMasterAndCreateTarget("localbare.git", true);
+
+        using var localRemote = GitRemote.CreateAnonymous(this.Repository!, PathUrl(target));
+        await localRemote.ConnectAsync(GitDirection.Push);
+
+        await localRemote.UploadAsync(["refs/heads/master"]);
+
+        using var bare = GitRepository.Open(target, GitRepositoryOpenFlags.Bare);
+        Assert.True(bare.References.TryLookup("refs/heads/master", out _));
+    }
+
+    [Fact]
+    public async Task PushToNonBareRemote()
+    {
+        // Pushing to a non-bare remote is refused.
+        string target = await this.FetchMasterAndCreateTarget("localnonbare", false);
+
+        using var localRemote = GitRemote.CreateAnonymous(this.Repository!, target);
+        await localRemote.ConnectAsync(GitDirection.Push);
+
+        await Assert.ThrowsAsync<GitBareRepositoryException>(() => localRemote.UploadAsync(["refs/heads/master"]));
     }
 
     [Fact]
@@ -328,14 +375,52 @@ public class LocalTests : SharpGit2RepositoryTestBase
         Assert.Equal(packs, Directory.GetFiles(packDirectory, "*.pack").Length);
     }
 
-    [Fact(Skip = "Needs GitRemote fetch, work item 4")]
-    public void UpdateTipsForNewRemote()
+    [Fact]
+    public async Task UpdateTipsForNewRemote()
     {
+        // Copy test repo
+        string sourcePath = Path.Combine(this.SandboxPath, "testrepo.git");
+        FileSystemCopy(Fixture("testrepo.git"), sourcePath);
+        using var source = GitRepository.Open(sourcePath, GitRepositoryOpenFlags.Bare);
+
+        // Set up an empty bare repo to push into
+        string target = Path.Combine(this.SandboxPath, "localbare.git");
+        GitRepository.InitRepository(target, true).Dispose();
+
+        // Push to bare repo
+        using var newRemote = source.Remotes.Create("bare", target);
+        await newRemote.PushAsync(["refs/heads/master"]);
+
+        // Make sure remote branch has been created
+        Assert.True(source.References.TryLookup("refs/remotes/bare/master", out _));
     }
 
-    [Fact(Skip = "Needs GitRemote push, work item 6")]
-    public void PushDelete()
+    [Fact]
+    public async Task PushDelete()
     {
+        string sourcePath = Path.Combine(this.SandboxPath, "testrepo.git");
+        FileSystemCopy(Fixture("testrepo.git"), sourcePath);
+        using var source = GitRepository.Open(sourcePath, GitRepositoryOpenFlags.Bare);
+
+        string target = Path.Combine(this.SandboxPath, "target.git");
+        GitRepository.InitRepository(target, true).Dispose();
+
+        using var origin = source.Remotes.Create("origin", target);
+
+        // Push the master branch and verify it's there
+        await origin.PushAsync(["refs/heads/master"]);
+
+        using (var bare = GitRepository.Open(target, GitRepositoryOpenFlags.Bare))
+        {
+            Assert.True(bare.References.TryLookup("refs/heads/master", out _));
+        }
+
+        await origin.PushAsync([":refs/heads/master"]);
+
+        using (var bare = GitRepository.Open(target, GitRepositoryOpenFlags.Bare))
+        {
+            Assert.False(bare.References.TryLookup("refs/heads/master", out _));
+        }
     }
 
     [Fact]

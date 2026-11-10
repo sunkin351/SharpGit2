@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
@@ -49,60 +49,56 @@ public static class GitFilterRegistry
 
     private static void Insert(string name, IGitFilter filter, int priority)
     {
-        ImmutableArray<(string, GitAttributeValue)> parsedAttributes = [];
+        // Parse the filter's attributes, and set them on the definition.
+        ImmutableArray<(string, GitAttributeValue?)> parsedAttributes = [];
 
         if (filter.Attributes is { Length: > 0 } attributesString)
         {
-            var builder = ImmutableArray.CreateBuilder<(string, GitAttributeValue)>();
+            var builder = ImmutableArray.CreateBuilder<(string, GitAttributeValue?)>();
+            ReadOnlySpan<char> scan = attributesString;
 
-            ReadOnlySpan<char> attributesSpan = attributesString;
-            foreach (var range in attributesSpan.Split(' '))
+            while (!scan.IsEmpty)
             {
-                var span = attributesSpan[range];
+                while (!scan.IsEmpty && Utilities.IsSpace(scan[0]))
+                {
+                    scan = scan[1..];
+                }
 
-                if (span.IsEmpty)
+                int length = 0;
+
+                while (length < scan.Length && !Utilities.IsSpace(scan[length]))
+                {
+                    length++;
+                }
+
+                if (length == 0)
                 {
                     continue;
                 }
 
-                string attributeName;
-                GitAttributeValue attributeValue = default;
+                var span = scan[..length];
+                scan = scan[length..];
 
-                int eqIdx = span.IndexOf('=');
+                int equals = span.IndexOf('=');
 
-                if (eqIdx == 0)
+                if (equals >= 0)
                 {
+                    builder.Add((span[..equals].ToString(), (GitAttributeValue)span[(equals + 1)..].ToString()));
                     continue;
                 }
 
-                if (eqIdx < 0)
+                // No prefix: the filter wants to see the attribute, whatever its value (null)
+                GitAttributeValue? wanted = span[0] switch
                 {
-                    switch (span[0])
-                    {
-                        case '-':
-                            attributeName = span[1..].ToString();
-                            attributeValue = GitAttributeValue.False;
-                            break;
-                        case '+':
-                            attributeName = span[1..].ToString();
-                            attributeValue = GitAttributeValue.True;
-                            break;
-                        case '!':
-                            attributeName = span[1..].ToString();
-                            attributeValue = GitAttributeValue.Unspecified;
-                            break;
-                        default:
-                            attributeName = span.ToString();
-                            break;
-                    }
-                }
-                else
-                {
-                    attributeName = span[..eqIdx].ToString();
-                    attributeValue = span[(eqIdx + 1)..].ToString();
-                }
+                    '-' => GitAttributeValue.False,
+                    '+' => GitAttributeValue.True,
+                    '!' => GitAttributeValue.Unspecified,
 
-                builder.Add((attributeName, attributeValue));
+                    // Not 'null': GitAttributeValue converts from a null string, as Unspecified.
+                    _ => default(GitAttributeValue?)
+                };
+
+                builder.Add((wanted.HasValue ? span[1..].ToString() : span.ToString(), wanted));
             }
 
             parsedAttributes = builder.ToImmutable();
@@ -221,21 +217,21 @@ public static class GitFilterRegistry
         string[] attributeNames = definition.Attributes.SelectToArray(x => x.name);
         var attributeValues = new GitAttributeValue[attributeNames.Length];
 
-        int foundCount = repo.GetAttributesWithSession(
+        repo.GetAttributesWithSession(
             session.AttributeSession,
             in attributeOptions,
-            source.Path,
+            source.Path!,
             attributeNames,
             attributeValues);
 
-        if (foundCount != attributeNames.Length)
-        {
-            return null;
-        }
-
+        // Only the attributes with a wanted value are checked.
         for (int i = 0; i < attributeValues.Length; ++i)
         {
-            var wanted = definition.Attributes[i].value;
+            if (definition.Attributes[i].value is not { } wanted)
+            {
+                continue;
+            }
+
             var found = attributeValues[i];
 
             if (wanted.Type != found.Type)

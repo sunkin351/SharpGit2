@@ -127,17 +127,18 @@ public sealed class GitRemoteConnectOptions
         };
     }
 
-    internal static GitRemoteConnectOptionsInternal FromPushOptions(GitRemote remote, in GitPushOptions pushOptions)
+    /// <summary>
+    /// Takes the connect options of a push from its push options.
+    /// </summary>
+    internal static GitRemoteConnectOptions FromPushOptions(GitPushOptions? pushOptions)
     {
-        GitRemoteConnectOptionsInternal options = new()
+        return new GitRemoteConnectOptions
         {
-            Callbacks = pushOptions.Callbacks,
-            ProxyOptions = pushOptions.ProxyOptions,
-            CustomHeaders = pushOptions.CustomHeaders,
-            FollowRedirects = pushOptions.FollowRedirects
+            Callbacks = pushOptions?.Callbacks,
+            ProxyOptions = pushOptions?.ProxyOptions,
+            CustomHeaders = pushOptions?.CustomHeaders ?? default,
+            FollowRedirects = pushOptions?.FollowRedirects ?? default
         };
-
-        return options.Normalize(remote.Repository);
     }
 }
 
@@ -184,6 +185,8 @@ public sealed class GitFetchOptions
     /// Extra HTTP headers ("Name: value") to send.
     /// </summary>
     public ImmutableArray<string> CustomHeaders { get; set; }
+
+    internal GitFetchOptions Copy() => (GitFetchOptions)this.MemberwiseClone();
 }
 
 /// <summary>

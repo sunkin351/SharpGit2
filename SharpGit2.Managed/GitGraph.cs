@@ -81,6 +81,31 @@ public static class GitGraph
     }
 
     /// <summary>
+    /// The best common ancestor of two commits.
+    /// </summary>
+    /// <returns>False when the commits have no common ancestor.</returns>
+    public static bool TryGetMergeBase(GitRepository repository, in GitObjectID one, in GitObjectID two, out GitObjectID mergeBase)
+    {
+        ArgumentNullException.ThrowIfNull(repository);
+
+        var walk = new GitRevWalk(repository);
+
+        var twoNode = walk.CommitLookup(in two);
+        var oneNode = walk.CommitLookup(in one);
+
+        var result = MergeBasesMany(walk, oneNode, [twoNode], 0);
+
+        if (result == null)
+        {
+            mergeBase = default;
+            return false;
+        }
+
+        mergeBase = result.Item.Oid;
+        return true;
+    }
+
+    /// <summary>
     /// The merge bases of <paramref name="one"/> and <paramref name="twos"/>, newest first.
     /// </summary>
     internal static GitCommitList? MergeBasesMany(GitRevWalk walk, GitCommitListNode one, List<GitCommitListNode> twos, uint minimumGeneration)

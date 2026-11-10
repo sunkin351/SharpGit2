@@ -9,8 +9,6 @@ using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Text.RegularExpressions;
 
-using CommunityToolkit.HighPerformance.Helpers;
-
 namespace SharpGit2.Managed;
 
 [Flags]
@@ -84,73 +82,33 @@ internal static class XDiff
             context.Emit(changes, config, callbacks);
         }
 
-        // optimized anchor identification
+        // A line is an anchor if it starts with one of the anchors. The comparison is ordinal, over the length of
+        // the anchor.
         static Func<ReadOnlySpan<char>, bool>? GetIsAnchorFunc(IEnumerable<string>? anchors)
         {
-            if (anchors is null)
+            string[]? values = anchors?.ToArray();
+
+            switch (values?.Length ?? 0)
             {
-                return null;
-            }
-
-            string singleValue;
-
-            if (anchors is HashSet<string> set)
-            {
-                switch (set.Count)
-                {
-                    case 0:
-                        return null;
-                    case 1:
-                        singleValue = set.First();
-
-                        var comparer = set.Comparer;
-
-                        if (comparer == EqualityComparer<string>.Default)
-                        {
-                            goto single_anchor;
-                        }
-                        else
-                        {
-                            var alternateComparer = (IAlternateEqualityComparer<ReadOnlySpan<char>, string>)comparer;
-                            return (span) =>
-                            {
-                                return alternateComparer.Equals(span, singleValue);
-                            };
-                        }
-                }
-            }
-            else
-            {
-                using var enumerator = anchors.GetEnumerator();
-
-                if (!enumerator.MoveNext())
-                {
+                case 0:
                     return null;
-                }
+                case 1:
+                    string single = values![0];
+                    return line => line.StartsWith(single, StringComparison.Ordinal);
+                default:
+                    return line =>
+                    {
+                        foreach (string anchor in values!)
+                        {
+                            if (line.StartsWith(anchor, StringComparison.Ordinal))
+                            {
+                                return true;
+                            }
+                        }
 
-                singleValue = enumerator.Current;
-
-                if (!enumerator.MoveNext())
-                {
-                    goto single_anchor;
-                }
-
-                set = [singleValue, enumerator.Current];
-
-                while (enumerator.MoveNext())
-                {
-                    set.Add(enumerator.Current);
-                }
+                        return false;
+                    };
             }
-
-            return set.GetAlternateLookup<ReadOnlySpan<char>>().Contains;
-
-            // Ensures we don't have multiple instances of the same lambda body
-        single_anchor:
-            return (span) =>
-            {
-                return span.SequenceEqual(singleValue); // StringComparison.Ordinal
-            };
         }
 
         static void MarkIgnorableRegex(TextChange script, ref XDiffContext<char> context, Regex ignoreRegex)
@@ -239,69 +197,32 @@ internal static class XDiff
             context.Emit(changes, config, callbacks);
         }
 
-        // optimized anchor identification
+        // A line is an anchor if it starts with one of the anchors.
         static Func<ReadOnlySpan<byte>, bool>? GetIsAnchorFunc(IEnumerable<ImmutableArray<byte>>? anchors)
         {
-            if (anchors is null)
+            ImmutableArray<byte>[]? values = anchors?.ToArray();
+
+            switch (values?.Length ?? 0)
             {
-                return null;
-            }
-
-            ImmutableArray<byte> singleValue;
-
-            if (anchors is HashSet<ImmutableArray<byte>> set)
-            {
-                switch (set.Count)
-                {
-                    case 0:
-                        return null;
-                    case 1:
-                        singleValue = set.First();
-
-                        // there is no default comparer that does what we want here, assume custom comparer
-                        var alternateComparer = (IAlternateEqualityComparer<ReadOnlySpan<byte>, ImmutableArray<byte>>)set.Comparer;
-
-                        return (span) =>
-                        {
-                            return alternateComparer.Equals(span, singleValue);
-                        };
-                }
-            }
-            else
-            {
-                using var enumerator = anchors.GetEnumerator();
-
-                if (!enumerator.MoveNext())
-                {
+                case 0:
                     return null;
-                }
+                case 1:
+                    ImmutableArray<byte> single = values![0];
+                    return line => line.StartsWith(single.AsSpan());
+                default:
+                    return line =>
+                    {
+                        foreach (ImmutableArray<byte> anchor in values!)
+                        {
+                            if (line.StartsWith(anchor.AsSpan()))
+                            {
+                                return true;
+                            }
+                        }
 
-                singleValue = enumerator.Current;
-
-                if (!enumerator.MoveNext())
-                {
-                    goto single_anchor;
-                }
-
-                set = new HashSet<ImmutableArray<byte>>(new Utf8Comparer())
-                {
-                    singleValue,
-                    enumerator.Current
-                };
-
-                while (enumerator.MoveNext())
-                {
-                    set.Add(enumerator.Current);
-                }
+                        return false;
+                    };
             }
-
-            return set.GetAlternateLookup<ReadOnlySpan<byte>>().Contains;
-
-        single_anchor:
-            return (span) =>
-            {
-                return span.SequenceEqual(singleValue.AsSpan()); // StringComparison.Ordinal
-            };
         }
     }
 
@@ -917,7 +838,8 @@ internal static class XDiff
                     }
 
                     bool shouldBreak = false;
-                    while (nextPointer <= aStart)
+                    // Skip candidates inside the match just found
+                    while (nextPointer <= aEnd)
                     {
                         nextPointer = this.NextPointer(nextPointer);
 
@@ -1046,13 +968,23 @@ internal static class XDiff
 
     private static void RunMeyersDiff<TChar>(ref XDiffContext<TChar> context) where TChar : struct, INumberBase<TChar>
     {
-        (int off1, int lim1, int off2, int lim2) = TrimFiles(ref context.Xdf1, ref context.Xdf2);
+        PrepareMeyersRange(
+            ref context.Xdf1,
+            ref context.Xdf2,
+            ref context.Classifier,
+            0,
+            context.Xdf1.Records.Count,
+            0,
+            context.Xdf2.Records.Count);
 
-        CleanupRecords(ref context.Xdf1, ref context.Xdf2, ref context.Classifier, off1, lim1, off2, lim2);
+        MeyersContext mcontext = new(ref context.Xdf1, ref context.Xdf2);
 
-        MeyersContext mcontext = new(ref context.Xdf1, ref context.Xdf2, (context.Flags & XDiffFlags.NeedMinimal) != 0);
-
-        mcontext.RecordsCompare(0, context.Xdf1.NReff, 0, context.Xdf2.NReff);
+        mcontext.RecordsCompare(
+            0,
+            context.Xdf1.NReff,
+            0,
+            context.Xdf2.NReff,
+            (context.Flags & XDiffFlags.NeedMinimal) != 0);
 
         mcontext.Dispose();
     }
@@ -1063,8 +995,10 @@ internal static class XDiff
         public int _snake_count;
         public int _heur_min;
 
-        public Span<int> kvdf, kvdb;
-        public bool need_min;
+        // The forward and backward K vectors share one array. Diagonals can be negative,
+        // so each vector is indexed through an offset (xdf2.NReff + 1).
+        private int[] _kvd;
+        private int _kvdfOffset, _kvdbOffset;
 
         public uint[] _dd1_Ha, _dd2_Ha;
         public byte[] _dd1_RChange, _dd2_RChange;
@@ -1072,21 +1006,19 @@ internal static class XDiff
 
         private int[] _kvd_pooled_array;
 
-        public MeyersContext(ref XDiffFile xdf1, ref XDiffFile xdf2, bool need_min)
+        public MeyersContext(ref XDiffFile xdf1, ref XDiffFile xdf2)
         {
             int ndiags = xdf1.NReff + xdf2.NReff + 3;
 
             int[] kvd = ArrayPool<int>.Shared.Rent(ndiags * 2 + 2);
 
-            Span<int> kvdf = kvd.AsSpan(0, ndiags + 1), kvdb = kvd.AsSpan(ndiags + 1, ndiags + 1);
-
-            this._mxcost = Math.Min(XDL.BogoSqrt(ndiags), XDL.MAX_COST_MIN);
+            this._mxcost = Math.Max(XDL.BogoSqrt(ndiags), XDL.MAX_COST_MIN);
             this._snake_count = XDL.SNAKE_CNT;
             this._heur_min = XDL.HEUR_MIN_COST;
 
-            this.kvdf = kvdf;
-            this.kvdb = kvdb;
-            this.need_min = need_min;
+            this._kvd = kvd;
+            this._kvdfOffset = xdf2.NReff + 1;
+            this._kvdbOffset = ndiags + xdf2.NReff + 1;
 
             this._dd1_RChange = xdf1.RChange;
             this._dd1_Ha = xdf1.Ha!;
@@ -1099,7 +1031,12 @@ internal static class XDiff
             this._kvd_pooled_array = kvd;
         }
 
-        public void RecordsCompare(int off1, int lim1, int off2, int lim2)
+        /// <param name="need_min">
+        /// When true, this box is solved exactly and Split may not take its shortcuts.
+        /// Split decides this for each half it creates (min_lo / min_hi): a half whose
+        /// cost is already known to be small is solved exactly.
+        /// </param>
+        public void RecordsCompare(int off1, int lim1, int off2, int lim2, bool need_min)
         {
             uint[] ha1 = this._dd1_Ha, ha2 = this._dd2_Ha;
 
@@ -1131,17 +1068,19 @@ internal static class XDiff
             }
             else
             {
-                var spl = this.Split(off1, lim1, off2, lim2);
+                var spl = this.Split(off1, lim1, off2, lim2, need_min);
 
-                this.RecordsCompare(off1, spl.i1, off2, spl.i2);
+                this.RecordsCompare(off1, spl.i1, off2, spl.i2, spl.min_lo);
 
+                // The upper half continues in this frame (manual tail call)
                 off1 = spl.i1;
                 off2 = spl.i2;
+                need_min = spl.min_hi;
                 goto recurse;
             }
         }
 
-        private SplitInfo Split(int off1, int lim1, int off2, int lim2)
+        private SplitInfo Split(int off1, int lim1, int off2, int lim2, bool need_min)
         {
             SplitInfo spl = default;
 
@@ -1155,8 +1094,8 @@ internal static class XDiff
             uint[] ha1 = this._dd1_Ha, ha2 = this._dd2_Ha;
 
             // Set the initial diagonal values for the forward and the backward path.
-            this.kvdf[fmid] = off1;
-            this.kvdb[bmid] = lim1;
+            this.Kvdf(fmid) = off1;
+            this.Kvdb(bmid) = lim1;
 
             for (ec = 1;; ++ec)
             {
@@ -1169,7 +1108,7 @@ internal static class XDiff
 
                 if (fmin > dmin)
                 {
-                    this.kvdf[--fmin - 1] = -1;
+                    this.Kvdf(--fmin - 1) = -1;
                 }
                 else
                 {
@@ -1178,7 +1117,7 @@ internal static class XDiff
 
                 if (fmax < dmax)
                 {
-                    this.kvdf[++fmax + 1] = -1;
+                    this.Kvdf(++fmax + 1) = -1;
                 }
                 else
                 {
@@ -1187,13 +1126,13 @@ internal static class XDiff
 
                 for (d = fmax; d >= fmin; d -= 2)
                 {
-                    if (this.kvdf[d - 1] >= this.kvdf[d + 1])
+                    if (this.Kvdf(d - 1) >= this.Kvdf(d + 1))
                     {
-                        i1 = this.kvdf[d - 1] + 1;
+                        i1 = this.Kvdf(d - 1) + 1;
                     }
                     else
                     {
-                        i1 = this.kvdf[d + 1];
+                        i1 = this.Kvdf(d + 1);
                     }
 
                     prev1 = i1;
@@ -1208,12 +1147,12 @@ internal static class XDiff
                         got_snake = true;
                     }
 
-                    this.kvdf[d] = i1;
-                    if (odd && bmin <= d && d <= bmax && this.kvdb[d] <= i1)
+                    this.Kvdf(d) = i1;
+                    if (odd && bmin <= d && d <= bmax && this.Kvdb(d) <= i1)
                     {
                         spl.i1 = i1;
                         spl.i2 = i2;
-                        spl.min_lo = spl.min_hi = 1;
+                        spl.min_lo = spl.min_hi = true;
                         return spl;
                     }
                 }
@@ -1225,7 +1164,7 @@ internal static class XDiff
 
                 if (bmin > dmin)
                 {
-                    this.kvdb[--bmin - 1] = XDL.LINE_MAX;
+                    this.Kvdb(--bmin - 1) = XDL.LINE_MAX;
                 }
                 else
                 {
@@ -1234,7 +1173,7 @@ internal static class XDiff
 
                 if (bmax < dmax)
                 {
-                    this.kvdb[++bmax + 1] = XDL.LINE_MAX;
+                    this.Kvdb(++bmax + 1) = XDL.LINE_MAX;
                 }
                 else
                 {
@@ -1243,13 +1182,13 @@ internal static class XDiff
 
                 for (d = bmax; d >= bmin; d -= 2)
                 {
-                    if (this.kvdb[d - 1] < this.kvdb[d + 1])
+                    if (this.Kvdb(d - 1) < this.Kvdb(d + 1))
                     {
-                        i1 = this.kvdb[d - 1];
+                        i1 = this.Kvdb(d - 1);
                     }
                     else
                     {
-                        i1 = this.kvdb[d + 1] - 1;
+                        i1 = this.Kvdb(d + 1) - 1;
                     }
 
                     prev1 = i1;
@@ -1264,18 +1203,18 @@ internal static class XDiff
                         got_snake = true;
                     }
 
-                    this.kvdb[d] = i1;
+                    this.Kvdb(d) = i1;
 
-                    if (!odd && fmin <= d && d <= fmax && i1 <= this.kvdf[d])
+                    if (!odd && fmin <= d && d <= fmax && i1 <= this.Kvdf(d))
                     {
                         spl.i1 = i1;
                         spl.i2 = i2;
-                        spl.min_lo = spl.min_hi = 1;
+                        spl.min_lo = spl.min_hi = true;
                         return spl;
                     }
                 }
 
-                if (this.need_min)
+                if (need_min)
                 {
                     continue;
                 }
@@ -1289,7 +1228,7 @@ internal static class XDiff
                     for (best = 0, d = fmax; d >= fmin; d -= 2)
                     {
                         dd = d > fmid ? d - fmid : fmid - d;
-                        i1 = this.kvdf[d];
+                        i1 = this.Kvdf(d);
                         i2 = i1 - d;
                         v = i1 - off1 + (i2 - off2) - dd;
 
@@ -1312,15 +1251,15 @@ internal static class XDiff
 
                     if (best > 0)
                     {
-                        spl.min_lo = 1;
-                        spl.min_hi = 0;
+                        spl.min_lo = true;
+                        spl.min_hi = false;
                         return spl;
                     }
 
                     for (best = 0, d = bmax; d >= bmin; d -= 2)
                     {
                         dd = d > bmid ? d - bmid : bmid - d;
-                        i1 = this.kvdb[d];
+                        i1 = this.Kvdb(d);
                         i2 = i1 - d;
                         v = lim1 - i1 + (lim2 - i2) - dd;
 
@@ -1343,8 +1282,8 @@ internal static class XDiff
 
                     if (best > 0)
                     {
-                        spl.min_lo = 0;
-                        spl.min_hi = 1;
+                        spl.min_lo = false;
+                        spl.min_hi = true;
                         return spl;
                     }
                 }
@@ -1358,7 +1297,7 @@ internal static class XDiff
                     fbest = fbest1 = -1;
                     for (d = fmax; d >= fmin; d -= 2)
                     {
-                        i1 = Math.Min(this.kvdf[d], lim1);
+                        i1 = Math.Min(this.Kvdf(d), lim1);
                         i2 = i1 - d;
                         if (lim2 < i2)
                         {
@@ -1376,7 +1315,7 @@ internal static class XDiff
                     bbest = bbest1 = XDL.LINE_MAX;
                     for (d = bmax; d >= bmin; d -= 2)
                     {
-                        i1 = Math.Max(off1, this.kvdb[d]);
+                        i1 = Math.Max(off1, this.Kvdb(d));
                         i2 = i1 - d;
 
                         if (i2 < off2)
@@ -1396,15 +1335,15 @@ internal static class XDiff
                     {
                         spl.i1 = fbest1;
                         spl.i2 = fbest - fbest1;
-                        spl.min_lo = 1;
-                        spl.min_hi = 0;
+                        spl.min_lo = true;
+                        spl.min_hi = false;
                     }
                     else
                     {
                         spl.i1 = bbest1;
                         spl.i2 = bbest - bbest1;
-                        spl.min_lo = 0;
-                        spl.min_hi = 1;
+                        spl.min_lo = false;
+                        spl.min_hi = true;
                     }
 
                     return spl;
@@ -1417,53 +1356,35 @@ internal static class XDiff
             int[]? kvd = this._kvd_pooled_array;
 
             this._kvd_pooled_array = null!;
-            this.kvdf = default;
-            this.kvdb = default;
+            this._kvd = null!;
 
             ArrayPool<int>.Shared.Return(kvd);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private readonly ref int Kvdf(int d) => ref this._kvd[this._kvdfOffset + d];
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private readonly ref int Kvdb(int d) => ref this._kvd[this._kvdbOffset + d];
+
         private struct SplitInfo
         {
             public int i1, i2;
-            public int min_lo, min_hi;
+            /// <summary>Whether the lower / upper half must be solved exactly.</summary>
+            public bool min_lo, min_hi;
         }
     }
 
-    private static (int line1, int count1, int line2, int count2) TrimFiles(ref XDiffFile xdf1, ref XDiffFile xdf2)
-    {
-        var recs1 = xdf1.Records.GetSpan();
-        var recs2 = xdf2.Records.GetSpan();
-        int lim = Math.Min(recs1.Length, recs2.Length);
-
-        int i = 0;
-        for (; i < lim; ++i)
-        {
-            if (recs1[i].Hash != recs2[i].Hash)
-            {
-                break;
-            }
-        }
-
-        xdf1.DStart = xdf2.DStart = i;
-
-        int r1 = recs1.Length - 1, r2 = recs2.Length - 1;
-
-        for (; r1 >= i && r2 >= i; --r1, --r2)
-        {
-            if (recs1[r1].Hash != recs2[r2].Hash)
-            {
-                break;
-            }
-        }
-
-        xdf1.DLength = r1 - i + 1;
-        xdf2.DLength = r2 - i + 1;
-
-        return (xdf1.DStart, xdf1.DLength, xdf2.DStart, xdf2.DLength);
-    }
-
-    private static void CleanupRecords(
+    /// <summary>
+    /// Prepares a range of both files for the Myers algorithm: trims matching
+    /// lines from both ends, then discards lines that have no match on the other
+    /// side.
+    /// </summary>
+    /// <remarks>
+    /// Line occurrence counts and the multi-match limit are computed over the given
+    /// range only. The range gets a fresh environment when patience or histogram falls back to Myers.
+    /// </remarks>
+    private static void PrepareMeyersRange(
         ref XDiffFile xdf1,
         ref XDiffFile xdf2,
         ref LineClassifier classifier,
@@ -1472,105 +1393,127 @@ internal static class XDiff
         int off2,
         int len2)
     {
-        var xdf1_recs = xdf1.Records.GetSpan().Slice(off1, len1);
-        var xdf2_recs = xdf2.Records.GetSpan().Slice(off2, len2);
+        var recs1 = xdf1.Records.GetSpan().Slice(off1, len1);
+        var recs2 = xdf2.Records.GetSpan().Slice(off2, len2);
 
-        byte[] dis = ArrayPool<byte>.Shared.Rent(xdf1_recs.Length + xdf2_recs.Length + 2);
-        var dis1 = dis.AsSpan(0, xdf1_recs.Length + 1);
-        var dis2 = dis.AsSpan(xdf1_recs.Length + 1, xdf2_recs.Length + 1);
-
-        int mlim = Math.Min(XDL.BogoSqrt(xdf1_recs.Length), XDL.MAX_EQLIMIT);
-
-        var classifiedRecs = classifier.RcRecords;
-        int i;
-        for (i = 0; i < xdf1_recs.Length; ++i)
+        int lim = Math.Min(recs1.Length, recs2.Length);
+        int prefix = 0;
+        while (prefix < lim && recs1[prefix].Hash == recs2[prefix].Hash)
         {
-            int hash = (int)xdf1_recs[i].Hash;
-
-            int nm = (uint)hash < (uint)classifiedRecs.Length ? classifiedRecs[hash].Length2 : 0;
-
-            dis1[i] = (byte)(nm == 0 ? 0 : nm >= mlim ? 2 : 1);
+            prefix += 1;
         }
 
-        mlim = Math.Min(XDL.BogoSqrt(xdf2_recs.Length), XDL.MAX_EQLIMIT);
-
-        for (i = 0; i < xdf2_recs.Length; i += 1)
+        int suffix = 0;
+        while (suffix < lim - prefix && recs1[^(suffix + 1)].Hash == recs2[^(suffix + 1)].Hash)
         {
-            int hash = (int)xdf2_recs[i].Hash;
-
-            int nm = (uint)hash < (uint)classifiedRecs.Length ? classifiedRecs[hash].Length1 : 0;
-
-            dis2[i] = (byte)(nm == 0 ? 0 : nm >= mlim ? 2 : 1);
+            suffix += 1;
         }
 
-        int nreff;
-        for (nreff = 0, i = 0; i < xdf1_recs.Length; ++i)
+        int start1 = off1 + prefix, start2 = off2 + prefix;
+        var trimmed1 = recs1[prefix..^suffix];
+        var trimmed2 = recs2[prefix..^suffix];
+
+        xdf1.DStart = start1;
+        xdf1.DLength = trimmed1.Length;
+        xdf2.DStart = start2;
+        xdf2.DLength = trimmed2.Length;
+
+        // How often each line class occurs in each side of the range
+        int classCount = classifier.RcRecords.Length;
+        int[] counts = ArrayPool<int>.Shared.Rent(classCount * 2);
+        var counts1 = counts.AsSpan(0, classCount);
+        var counts2 = counts.AsSpan(classCount, classCount);
+        counts1.Clear();
+        counts2.Clear();
+
+        foreach (ref readonly var rec in recs1)
         {
-            if (dis1[i] == 1 || (dis1[i] == 2 && !CleanMatch(dis1, i)))
-            {
-                xdf1.RIndex![nreff] = i + off1;
-                xdf1.Ha![nreff] = xdf1_recs[i].Hash;
-                nreff += 1;
-            }
-            else
-            {
-                xdf1.RChange[i + off1] = 1;
-            }
+            counts1[(int)rec.Hash] += 1;
         }
 
-        xdf1.NReff = nreff;
-
-        for (nreff = 0, i = 0; i < xdf2_recs.Length; ++i)
+        foreach (ref readonly var rec in recs2)
         {
-            if (dis2[i] == 1 || (dis2[i] == 2 && !CleanMatch(dis2, i)))
-            {
-                xdf2.RIndex![nreff] = i + off2;
-                xdf2.Ha![nreff] = xdf2_recs[i].Hash;
-                nreff += 1;
-            }
-            else
-            {
-                xdf2.RChange[i + off2] = 1;
-            }
+            counts2[(int)rec.Hash] += 1;
         }
 
-        xdf2.NReff = nreff;
+        byte[] dis = ArrayPool<byte>.Shared.Rent(trimmed1.Length + trimmed2.Length);
+        var dis1 = dis.AsSpan(0, trimmed1.Length);
+        var dis2 = dis.AsSpan(trimmed1.Length, trimmed2.Length);
+
+        Classify(trimmed1, counts2, dis1, Math.Min(XDL.BogoSqrt(recs1.Length), XDL.MAX_EQLIMIT));
+        Classify(trimmed2, counts1, dis2, Math.Min(XDL.BogoSqrt(recs2.Length), XDL.MAX_EQLIMIT));
+
+        ArrayPool<int>.Shared.Return(counts);
+
+        xdf1.NReff = KeepOrDiscard(ref xdf1, trimmed1, dis1, start1);
+        xdf2.NReff = KeepOrDiscard(ref xdf2, trimmed2, dis2, start2);
 
         ArrayPool<byte>.Shared.Return(dis);
 
+        // 0 = no match on the other side, 1 = some matches, 2 = many matches
+        static void Classify(ReadOnlySpan<XRecord> recs, ReadOnlySpan<int> otherCounts, Span<byte> dis, int mlim)
+        {
+            for (int i = 0; i < recs.Length; ++i)
+            {
+                int nm = otherCounts[(int)recs[i].Hash];
+
+                dis[i] = (byte)(nm == 0 ? 0 : nm >= mlim ? 2 : 1);
+            }
+        }
+
+        static int KeepOrDiscard(ref XDiffFile xdf, ReadOnlySpan<XRecord> recs, ReadOnlySpan<byte> dis, int start)
+        {
+            int nreff = 0;
+
+            for (int i = 0; i < recs.Length; ++i)
+            {
+                if (dis[i] == 1 || (dis[i] == 2 && !CleanMatch(dis, i)))
+                {
+                    xdf.RIndex![nreff] = start + i;
+                    xdf.Ha![nreff] = recs[i].Hash;
+                    nreff += 1;
+                }
+                else
+                {
+                    xdf.RChange[start + i] = 1;
+                }
+            }
+
+            return nreff;
+        }
+
+        // Should the multi-match line 'i' be discarded? It is, when it sits inside a run of mostly no-match lines.
         static bool CleanMatch(ReadOnlySpan<byte> dis, int i)
         {
-            const int XDL_SIMSCAN_WINDOW = XDL.SIMSCAN_WINDOW;
+            int s = 0, e = dis.Length - 1; // inclusive bounds
 
-            int s = 0, e = dis.Length;
-            if (i > XDL_SIMSCAN_WINDOW + 1)
+            if (i - s > XDL.SIMSCAN_WINDOW)
             {
-                s = i - (XDL_SIMSCAN_WINDOW + 1);
+                s = i - XDL.SIMSCAN_WINDOW;
             }
 
-            if (e - i > XDL_SIMSCAN_WINDOW)
+            if (e - i > XDL.SIMSCAN_WINDOW)
             {
-                e = i + XDL_SIMSCAN_WINDOW;
+                e = i + XDL.SIMSCAN_WINDOW;
             }
 
-            dis = dis[s..e];
-            i -= s;
+            // The line itself is a multi-match line, so both multi-match counts start at 1.
+            int r, rdis0 = 0, rpdis0 = 1, rdis1 = 0, rpdis1 = 1;
 
-            int rdis0 = 0, rpdis0 = 0, rdis1 = 0, rpdis1 = 0;
-
-            for (int r = 1; (i - r) >= 0; ++r)
+            for (r = 1; i - r >= s; ++r)
             {
-                switch (dis[i - r])
+                if (dis[i - r] == 0)
                 {
-                    case 0:
-                        rdis0 += 1;
-                        continue;
-                    case 2:
-                        rpdis0 += 1;
-                        continue;
+                    rdis0 += 1;
                 }
-
-                break;
+                else if (dis[i - r] == 2)
+                {
+                    rpdis0 += 1;
+                }
+                else
+                {
+                    break;
+                }
             }
 
             if (rdis0 == 0)
@@ -1578,19 +1521,20 @@ internal static class XDiff
                 return false;
             }
 
-            for (int r = 1; (i + r) < dis.Length; ++r)
+            for (r = 1; i + r <= e; ++r)
             {
-                switch (dis[i + r])
+                if (dis[i + r] == 0)
                 {
-                    case 0:
-                        rdis1 += 1;
-                        continue;
-                    case 2:
-                        rpdis1 += 1;
-                        continue;
+                    rdis1 += 1;
                 }
-
-                break;
+                else if (dis[i + r] == 2)
+                {
+                    rpdis1 += 1;
+                }
+                else
+                {
+                    break;
+                }
             }
 
             if (rdis1 == 0)
@@ -1613,6 +1557,7 @@ internal static class XDiff
         int count2)
         where TChar : struct, INumberBase<TChar>
     {
+        // The sub-range is diffed as if it were a whole file, keeping every flag except the algorithm.
         int len = context.Xdf1.RChange.Length;
         context.Xdf1.Ha ??= new uint[len];
         context.Xdf1.RIndex ??= new int[len];
@@ -1621,14 +1566,23 @@ internal static class XDiff
         context.Xdf2.Ha ??= new uint[len];
         context.Xdf2.RIndex ??= new int[len];
 
-        line1 -= 1;
-        line2 -= 1;
+        PrepareMeyersRange(
+            ref context.Xdf1,
+            ref context.Xdf2,
+            ref context.Classifier,
+            line1 - 1,
+            count1,
+            line2 - 1,
+            count2);
 
-        CleanupRecords(ref context.Xdf1, ref context.Xdf2, ref context.Classifier, line1, count1, line2, count2);
+        var mcontext = new MeyersContext(ref context.Xdf1, ref context.Xdf2);
 
-        var mcontext = new MeyersContext(ref context.Xdf1, ref context.Xdf2, false);
-
-        mcontext.RecordsCompare(0, context.Xdf1.NReff, 0, context.Xdf2.NReff);
+        mcontext.RecordsCompare(
+            0,
+            context.Xdf1.NReff,
+            0,
+            context.Xdf2.NReff,
+            (context.Flags & XDiffFlags.NeedMinimal) != 0);
 
         mcontext.Dispose();
     }
@@ -1643,37 +1597,22 @@ internal static class XDiff
     {
         TextChange? cscr = null;
 
-        for (int i1 = xdf1_record_length - 1, i2 = xdf2_record_length - 1; i1 >= 0 || i2 >= 0; --i1, --i2)
+        // i1 and i2 are one past the line being examined. Walking back over a group leaves them at its first line,
+        // which is also the insertion point when that side of the group is empty.
+        for (int i1 = xdf1_record_length, i2 = xdf2_record_length; i1 >= 0 || i2 >= 0; --i1, --i2)
         {
-            bool t1 = (uint)i1 < (uint)rChange1.Length && rChange1[i1] != 0;
-            bool t2 = (uint)i2 < (uint)rChange2.Length && rChange2[i2] != 0;
-
-            if (t1 || t2)
+            if (IsChanged(rChange1, i1 - 1) || IsChanged(rChange2, i2 - 1))
             {
-                int length1, length2;
+                int end1 = i1, end2 = i2;
 
-                if (t1)
+                while (IsChanged(rChange1, i1 - 1))
                 {
-                    length1 = 1;
-                    for (; (uint)i1 - 1 < (uint)rChange1.Length && rChange1[i1 - 1] != 0; --i1, ++length1)
-                    {
-                    }
-                }
-                else
-                {
-                    length1 = 0;
+                    i1 -= 1;
                 }
 
-                if (t2)
+                while (IsChanged(rChange2, i2 - 1))
                 {
-                    length2 = 1;
-                    for (; (uint)i2 - 1 < (uint)rChange2.Length && rChange2[i2 - 1] != 0; --i2, ++length2)
-                    {
-                    }
-                }
-                else
-                {
-                    length2 = 0;
+                    i2 -= 1;
                 }
 
                 cscr = new TextChange()
@@ -1681,13 +1620,18 @@ internal static class XDiff
                     Next = cscr,
                     Index1 = i1,
                     Index2 = i2,
-                    Change1 = length1,
-                    Change2 = length2
+                    Change1 = end1 - i1,
+                    Change2 = end2 - i2
                 };
             }
         }
 
         return cscr;
+
+        static bool IsChanged(byte[] rChange, int index)
+        {
+            return (uint)index < (uint)rChange.Length && rChange[index] != 0;
+        }
     }
 
     internal class TextChange
@@ -1896,7 +1840,8 @@ internal static class XDiff
 
                             var line = file1.Slice(record.LineOffset, record.LineLength);
 
-                            if (!XDL.ContainsAnyNonSpace(line) || !TryMatchFuncRecord(line, default, out _, emitConfig))
+                            // Pull in the lines above the function line, up to a blank line or another function
+                            if (!XDL.ContainsAnyNonSpace(line) || TryMatchFuncRecord(line, default, out _, emitConfig))
                             {
                                 break;
                             }
@@ -1996,7 +1941,13 @@ internal static class XDiff
                      */
                     if ((emitConfig.Flags & EmitConfigFlags.EmitFuncNames) != 0)
                     {
-                        this.GetFuncLine(file1, func_line, out written, s1 - 1, funcLinePrev, emitConfig);
+                        // Only search back to the previous hunk's start. If nothing is found, this
+                        // hunk is in the same function, so keep the previous name.
+                        if (this.GetFuncLine(file1, func_line, out int funcLineLength, s1 - 1, funcLinePrev, emitConfig) >= 0)
+                        {
+                            written = funcLineLength;
+                        }
+
                         funcLinePrev = s1 - 1;
                     }
 
@@ -3421,14 +3372,18 @@ internal static class XDiff
             this.end = -1;
         }
 
+        // RChange has a zero sentinel at index Records.Length, but none before index 0,
+        // so walking backwards must stop at 0 explicitly.
+
         public bool MoveNext()
         {
-            this.start = ++this.end;
-
-            if (this.end >= this._records.Length)
+            // Check before moving, so the (possibly empty) group at end of file is still visited
+            if (this.end == this._records.Length)
             {
                 return false;
             }
+
+            this.start = ++this.end;
 
             while (this._rChange[this.end] != 0)
             {
@@ -3446,7 +3401,7 @@ internal static class XDiff
             }
 
             this.end = --this.start;
-            while (this._rChange[this.start - 1] != 0)
+            while (this.start > 0 && this._rChange[this.start - 1] != 0)
             {
                 this.start -= 1;
             }
@@ -3481,7 +3436,7 @@ internal static class XDiff
                 this._rChange[--this.start] = 1;
                 this._rChange[--this.end] = 0;
 
-                while (this._rChange[this.start - 1] != 0)
+                while (this.start > 0 && this._rChange[this.start - 1] != 0)
                 {
                     this.start -= 1;
                 }
@@ -3764,36 +3719,6 @@ internal static class XDiff
             public int LineLength;
             public int Index;
             public int Length1, Length2;
-        }
-    }
-
-    public class Utf8Comparer
-        : IEqualityComparer<ImmutableArray<byte>>,
-            IAlternateEqualityComparer<ReadOnlySpan<byte>, ImmutableArray<byte>>
-    {
-        public bool Equals(ImmutableArray<byte> x, ImmutableArray<byte> y)
-        {
-            return x.AsSpan().SequenceEqual(y.AsSpan());
-        }
-
-        public int GetHashCode([DisallowNull] ImmutableArray<byte> obj)
-        {
-            return HashCode<byte>.Combine(obj.AsSpan());
-        }
-
-        public bool Equals(ReadOnlySpan<byte> alternate, ImmutableArray<byte> other)
-        {
-            return alternate.SequenceEqual(other.AsSpan());
-        }
-
-        public int GetHashCode(ReadOnlySpan<byte> alternate)
-        {
-            return HashCode<byte>.Combine(alternate);
-        }
-
-        public ImmutableArray<byte> Create(ReadOnlySpan<byte> alternate)
-        {
-            return ImmutableArray.Create(alternate);
         }
     }
 }

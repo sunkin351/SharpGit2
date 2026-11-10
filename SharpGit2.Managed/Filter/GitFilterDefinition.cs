@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 
 using SharpGit2.Managed.Attributes;
@@ -9,7 +9,7 @@ internal sealed class GitFilterDefinition(
     string filterName,
     IGitFilter filter,
     int priority,
-    ImmutableArray<(string name, GitAttributeValue value)> attributes) : IComparable<GitFilterDefinition>
+    ImmutableArray<(string name, GitAttributeValue? value)> attributes) : IComparable<GitFilterDefinition>
 {
     public string FilterName { get; } = filterName;
 
@@ -17,7 +17,11 @@ internal sealed class GitFilterDefinition(
 
     public int Priority { get; } = priority;
 
-    public ImmutableArray<(string name, GitAttributeValue value)> Attributes { get; } = attributes;
+    /// <summary>
+    /// The attributes the filter looks at, and the value each must have for the filter to apply
+    /// (<see langword="null"/>: any value, the filter only wants to see it).
+    /// </summary>
+    public ImmutableArray<(string name, GitAttributeValue? value)> Attributes { get; } = attributes;
 
     /// <summary>
     /// The flag that declares whether the filter's Initialize() method has been called yet.

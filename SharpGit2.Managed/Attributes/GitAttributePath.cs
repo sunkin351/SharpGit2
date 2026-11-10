@@ -17,13 +17,13 @@ internal ref struct GitAttributePath
 
         Debug.Assert(root >= 0);
 
+        // Remove trailing slashes (from the relative path too, it's the end of the full path), and leading ones.
         this.FullPath = fullPath.AsSpan().TrimEnd('/');
-        this.RelativePath = fullPath.AsSpan(root).TrimStart('/');
-        this.Basename = Path.GetFileName(this.RelativePath);
-        if (this.Basename.IsEmpty)
-        {
-            this.Basename = this.RelativePath;
-        }
+        this.RelativePath = this.FullPath.Length > root ? this.FullPath[root..].TrimStart('/') : [];
+
+        // The trailing component; Path.GetFileName would also split on '\\' on Windows.
+        int slash = this.RelativePath.LastIndexOf('/');
+        this.Basename = slash >= 0 && slash + 1 < this.RelativePath.Length ? this.RelativePath[(slash + 1)..] : this.RelativePath;
 
         if (dirFlag.HasValue)
         {

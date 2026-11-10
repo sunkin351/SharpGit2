@@ -111,7 +111,7 @@ public sealed partial class GitRemote
         // When pushing, the push object updates its own tips
         if (this.push != null)
         {
-            this.push.UpdateTips(callbacks!);
+            this.push.UpdateTips(callbacks);
             return;
         }
 

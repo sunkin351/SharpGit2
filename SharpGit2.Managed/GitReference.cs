@@ -658,9 +658,22 @@ public sealed partial class GitReference : IComparable<GitReference>
         Debug.Assert(success);
     }
 
+    /// <summary>
+    /// The name without "refs/heads/", "refs/tags/", "refs/remotes/" or
+    /// "refs/".
+    /// </summary>
     internal static string GetShorthand(string referenceName)
     {
-        throw new NotImplementedException();
+        foreach (string prefix in (ReadOnlySpan<string>)[Constants.RefsHeadsDir, Constants.RefsTagsDir, Constants.RefsRemotesDir, Constants.RefsDir])
+        {
+            if (referenceName.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return referenceName[prefix.Length..];
+            }
+        }
+
+        // No short form applies, so the name is returned unchanged
+        return referenceName;
     }
 
     internal static bool ReferenceNameIsBranch(ReadOnlySpan<char> referenceName)

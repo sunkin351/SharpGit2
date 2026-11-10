@@ -1,5 +1,6 @@
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.RefSpec;
+using SharpGit2.Managed.Remote.Push;
 using SharpGit2.Managed.Remote.Transport;
 
 namespace SharpGit2.Managed.Remote;
@@ -11,29 +12,33 @@ public interface IGitRemoteCallbacks
     void Completion(GitRemoteCompletionType type);
 
     /// <summary>
-    /// The callback that supplies a credential when authentication is needed.
+    /// Supplies credentials when the git server asks for them.
     /// </summary>
     /// <remarks>
-    /// It is called whenever authentication is needed, until it succeeds or an error is reported. Return a
-    /// <see cref="GitCredential"/> of one of the allowed types. The callback must stop returning credentials that were
-    /// rejected, or it keeps being called with the same failure.
+    /// Return a credential whose type is in <see cref="GitCredentialRequest.AllowedTypes"/>, or null to give up
+    /// (the operation then fails with a <see cref="GitNetAuthException"/>). Throw to fail it with your own exception.
+    /// <br/><br/>
+    /// The callback is asked again each time the server rejects the credential it returned, with
+    /// <see cref="GitCredentialRequest.Attempt"/> increased and <see cref="GitCredentialRequest.Rejected"/> set,
+    /// so stop returning the same credential once it has been rejected. Credentials embedded in the remote URL are
+    /// tried once before the callback is asked. The default implementation returns null.
     /// </remarks>
-    /// <param name="url">The resource that needs a credential.</param>
-    /// <param name="usernameFromUrl">
-    ///     The user name embedded in the remote URL ("user@host"), or null if the URL has none.
-    /// </param>
-    /// <param name="allowedTypes">The credential types that may be returned.</param>
-    /// <returns>The credential.</returns>
-    GitCredential? Credentials(string url, string? usernameFromUrl, GitCredentialType allowedTypes);
+    ValueTask<GitCredential?> GetCredentialsAsync(GitCredentialRequest request, CancellationToken cancellationToken)
+        => ValueTask.FromResult<GitCredential?>(null);
 
     /// <summary>
-    /// Called when certificate verification fails, so the callback can decide whether the connection proceeds.
+    /// Called for every TLS connection to the git server, to make the final decision about its certificate.
+    /// The default implementation returns <see cref="GitCertificateCheckResult.UseDefault"/>.
     /// </summary>
-    /// <param name="certificate">The server's certificate.</param>
+    /// <param name="certificate">The server's certificate. Only valid during the call.</param>
     /// <param name="valid">Whether the default validation accepted it.</param>
     /// <param name="host">The host name that was connected to.</param>
-    /// <returns>The decision about the connection.</returns>
-    bool CertificateCheck(GitCertificate certificate, bool valid, string host);
+    /// <remarks>
+    /// This runs while the TLS connection is set up, so it cannot be asynchronous. Throw to fail the operation with
+    /// your own exception.
+    /// </remarks>
+    GitCertificateCheckResult CertificateCheck(GitCertificate certificate, bool valid, string host)
+        => GitCertificateCheckResult.UseDefault;
 
     void TransferProgress(GitIndexerProgress stats);
 
@@ -51,6 +56,28 @@ public interface IGitRemoteCallbacks
     void PackProgress(int stage, uint current, uint total);
 
     void RemoteReady(GitRemote gitRemote, GitDirection direction);
+
+    /// <summary>
+    /// Called once during a push, after working out what to update and before the pack is built and sent.
+    /// </summary>
+    /// <param name="updates">The updates that will be sent to the remote.</param>
+    /// <remarks>Throw to cancel the push before anything is sent.</remarks>
+    void PushNegotiation(IReadOnlyList<GitPushUpdate> updates)
+    {
+    }
+
+    /// <summary>
+    /// Called after a push with the server's answer for each reference.
+    /// </summary>
+    /// <param name="referenceName">The remote reference.</param>
+    /// <param name="status">Null when the server accepted the update, otherwise the reason it rejected it.</param>
+    /// <remarks>
+    /// A rejected update does not make the push throw, so check here (or <see cref="GitPush.Status"/>) whether
+    /// every reference was updated. Throw to fail the push.
+    /// </remarks>
+    void PushUpdateReference(string referenceName, string? status)
+    {
+    }
 
     GitTransport? GetTransportForRemote(GitRemote remote, string url) => null;
 

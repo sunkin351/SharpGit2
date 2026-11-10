@@ -98,11 +98,44 @@ public class DefaultBranchTests : SharpGit2RepositoryTestBase
         await this.remote.ConnectAsync(GitDirection.Fetch);
         Assert.Null(this.remote.GetDefaultBranch());
 
-        // The rest of the test clones the repository.
+        // Checkout is not implemented, so the clone skips it.
+        string clonePath = Path.Combine(this.SandboxPath, "..", "local-detached");
+        using var cloned = await GitRepository.CloneAsync(
+            this.RepoA.RepositoryPath,
+            clonePath,
+            new GitCloneOptions { CheckoutOptions = new GitCheckoutOptions { Strategy = GitCheckoutStrategy.None } });
+
+        try
+        {
+            Assert.True(cloned.IsHeadDetached);
+            Assert.Equal(id, cloned.References.NameToId(Constants.GitHeadFile));
+        }
+        finally
+        {
+            cloned.Dispose();
+            Directory.Delete(clonePath, true);
+        }
     }
 
-    [Fact(Skip = "Needs clone, work item 7")]
-    public void UnbornHeadWithBranches()
+    [Fact]
+    public async Task UnbornHeadWithBranches()
     {
+        this.RepoA.References.Create(Constants.GitHeadFile, "refs/heads/i-dont-exist", true);
+
+        string clonePath = Path.Combine(this.SandboxPath, "..", "semi-empty");
+
+        try
+        {
+            using var cloned = await GitRepository.CloneAsync(this.RepoA.RepositoryPath, clonePath);
+
+            Assert.True(cloned.IsHeadUnborn);
+        }
+        finally
+        {
+            if (Directory.Exists(clonePath))
+            {
+                Directory.Delete(clonePath, true);
+            }
+        }
     }
 }

@@ -1,4 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Text;
 
 namespace SharpGit2.Managed.Remote;
 
@@ -212,6 +214,115 @@ internal static class GitNetUrl
         string result = query != null ? $"{prefix}{path}?{query}" : prefix + path;
 
         return new Uri(result, UriKind.Absolute);
+    }
+
+    /// <summary>
+    /// Formats a URL as "scheme://[user[:pass]@]host[:port]path[?query]", with the port left out when it is
+    /// the scheme's default.
+    /// </summary>
+    internal static string Format(Uri url, string path)
+    {
+        var builder = new StringBuilder();
+
+        builder.Append(url.Scheme).Append("://");
+
+        if (url.UserInfo.Length > 0)
+        {
+            builder.Append(url.UserInfo).Append('@');
+        }
+
+        builder.Append(url.Host);
+
+        if (!url.IsDefaultPort)
+        {
+            builder.Append(':').Append(url.Port.ToString(CultureInfo.InvariantCulture));
+        }
+
+        builder.Append(path);
+
+        if (url.Query.Length > 1)
+        {
+            builder.Append(url.Query);
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// Whether the URL's host matches one of the comma separated patterns of a <c>no_proxy</c> list ("*", "host",
+    /// ".domain", "*.domain", each optionally with ":port").
+    /// </summary>
+    /// <remarks>Host names are compared ignoring case.</remarks>
+    public static bool MatchesPatternList(Uri url, ReadOnlySpan<char> patternList)
+    {
+        foreach (var range in patternList.Split(','))
+        {
+            if (MatchesPattern(url, patternList[range]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the URL's host and port match one pattern of a <c>no_proxy</c> list.
+    /// </summary>
+    public static bool MatchesPattern(Uri url, ReadOnlySpan<char> pattern)
+    {
+        int wildcard = 0;
+
+        if (pattern.IsEmpty)
+        {
+            return false;
+        }
+
+        if (pattern is "*")
+        {
+            return true;
+        }
+
+        if (pattern.Length > 1 && pattern[0] == '*' && pattern[1] == '.')
+        {
+            wildcard = 2;
+        }
+        else if (pattern[0] == '.')
+        {
+            wildcard = 1;
+        }
+
+        var domain = pattern[wildcard..];
+        int colon = domain.IndexOf(':');
+
+        if (colon >= 0)
+        {
+            var port = domain[(colon + 1)..];
+            domain = domain[..colon];
+
+            // A port in the pattern, when there is one, must match the URL's port
+            if (!port.IsEmpty && !port.SequenceEqual(url.Port.ToString(CultureInfo.InvariantCulture)))
+            {
+                return false;
+            }
+        }
+
+        string host = url.DnsSafeHost;
+
+        // No wildcard? Host must match exactly.
+        if (wildcard == 0)
+        {
+            return host.AsSpan().Equals(domain, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // A wildcard pattern must at least match the end of the host
+        if (!host.AsSpan().EndsWith(domain, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // *.domain matches a host that is just "domain", as well as one ending in ".domain"
+        return host.Length == domain.Length || host[host.Length - domain.Length - 1] == '.';
     }
 
     /// <summary>

@@ -4,18 +4,36 @@ using JetBrains.Annotations;
 
 namespace SharpGit2.Managed.Remote.Push;
 
+/// <summary>
+/// Options for <see cref="GitRemote.PushAsync"/> and <see cref="GitRemote.UploadAsync"/>.
+/// </summary>
 [PublicAPI]
-public struct GitPushOptions
+public sealed class GitPushOptions
 {
-    public IGitRemoteCallbacks? Callbacks;
-    public GitProxyOptions? ProxyOptions;
-    public uint PackBuilderParallelism;
-    public GitRemoteRedirectType FollowRedirects;
-    public ImmutableArray<string> CustomHeaders;
-    public ImmutableArray<string> RemotePushOptions;
+    /// <summary>
+    /// Callbacks for progress, credentials, certificates, the push negotiation and the per-reference results.
+    /// </summary>
+    public IGitRemoteCallbacks? Callbacks { get; set; }
 
-    public GitPushOptions()
-    {
-        this.PackBuilderParallelism = 1;
-    }
+    public GitProxyOptions? ProxyOptions { get; set; }
+
+    /// <summary>
+    /// The number of threads the pack builder may use, or 0 to pick automatically. The default is 1.
+    /// </summary>
+    public uint PackBuilderParallelism { get; set; } = 1;
+
+    /// <summary>
+    /// Whether to follow HTTP redirects. Unset (0) uses the "http.followRedirects" configuration.
+    /// </summary>
+    public GitRemoteRedirectType FollowRedirects { get; set; }
+
+    /// <summary>
+    /// Extra HTTP headers ("Name: value") to send.
+    /// </summary>
+    public ImmutableArray<string> CustomHeaders { get; set; }
+
+    /// <summary>
+    /// "Push options" (<c>git push -o</c>) to deliver to the server's hooks. The server must support them.
+    /// </summary>
+    public ImmutableArray<string> RemotePushOptions { get; set; }
 }

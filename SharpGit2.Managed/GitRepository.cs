@@ -7,9 +7,7 @@ using JetBrains.Annotations;
 
 using Microsoft.IO;
 
-using SharpGit2.Managed.Attributes;
 using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Index;
 using SharpGit2.Managed.ReferenceDB;
 using SharpGit2.Managed.Remote;
 using SharpGit2.Managed.Submodule;
@@ -194,7 +192,7 @@ public sealed partial class GitRepository : IDisposable
         else if (config != null)
         {
             repo.LoadConfigData(config);
-            repo.LoadWorkDirectory(config, repoPath);
+            repo.LoadWorkDirectory(config, paths.WorkDirectory);
         }
 
         repo.LoadNamespace();
@@ -336,7 +334,7 @@ public sealed partial class GitRepository : IDisposable
 
         Interlocked.Exchange(ref this._configField, null)?.Dispose();
         Interlocked.Exchange(ref this._refdbField, null)?.Dispose();
-        Interlocked.Exchange(ref this._indexField, null)?.Dispose();
+        Interlocked.Exchange(ref this._indexField, null);
         Interlocked.Exchange(ref this._odbField, null)?.Dispose();
     }
 
@@ -390,102 +388,6 @@ public sealed partial class GitRepository : IDisposable
 
     internal GitObjectIDType ObjectIdType { get; private set; } = GitObjectIDType.Default;
 
-    public void GetAttribute(
-        GitAttributeCheckFlags flags,
-        string pathname,
-        string name,
-        out GitAttributeValue value_out)
-    {
-        GitAttributeOptions options = new() { Flags = flags };
-
-        this.GetAttribute(in options, pathname, name, out value_out);
-    }
-
-    public void GetAttribute(
-        in GitAttributeOptions options,
-        string pathname,
-        string name,
-        out GitAttributeValue value_out)
-    {
-        ArgumentNullException.ThrowIfNull(pathname);
-        ArgumentNullException.ThrowIfNull(name);
-
-        var path = new GitAttributePath(pathname, this.WorkingDirectory, this.IsBare ? false : null);
-
-        var files = this.CollectAttributeFiles(null, in options, pathname);
-
-        foreach (var file in files)
-        {
-            if (file.TryLookupOne(in path, name, out value_out))
-            {
-                return;
-            }
-        }
-
-        value_out = default;
-    }
-
-    public int GetAttributes(
-        GitAttributeCheckFlags flags,
-        string pathname,
-        ReadOnlySpan<string> names,
-        Span<GitAttributeValue> values_out)
-    {
-        GitAttributeOptions options = new() { Flags = flags };
-
-        return this.GetAttributes(in options, pathname, names, values_out);
-    }
-
-    public int GetAttributes(
-        in GitAttributeOptions options,
-        string pathname,
-        ReadOnlySpan<string> names,
-        Span<GitAttributeValue> values_out)
-    {
-        return this.GetAttributesWithSession(null, in options, pathname, names, values_out);
-    }
-
-    internal int GetAttributesWithSession(
-        GitAttributeSession? session,
-        in GitAttributeOptions options,
-        string pathname,
-        ReadOnlySpan<string> names,
-        Span<GitAttributeValue> values_out)
-    {
-        ArgumentNullException.ThrowIfNull(pathname);
-        ArgumentOutOfRangeException.ThrowIfNotEqual(values_out.Length, names.Length);
-
-        if (names.IsEmpty)
-        {
-            return 0;
-        }
-
-        values_out.Clear();
-
-        var path = new GitAttributePath(pathname, this.WorkingDirectory, this.IsBare ? false : null);
-        var files = this.CollectAttributeFiles(session, in options, pathname);
-
-        Span<bool> foundAttributes = names.Length <= 32 ? stackalloc bool[names.Length] : new bool[names.Length];
-
-        int foundAttributeCount = 0;
-        foreach (var file in files)
-        {
-            file.LookupMany(in path, names, values_out, foundAttributes);
-
-            // We count false values because true values can be any value that isn't 0, whereas false can only be 0.
-            foundAttributeCount = foundAttributes.Count(false);
-
-            if (foundAttributeCount == 0)
-            {
-                return foundAttributes.Length;
-            }
-
-            foundAttributeCount = foundAttributes.Length - foundAttributeCount;
-        }
-
-        return foundAttributeCount;
-    }
-
     /// <summary>
     /// Retrieves and resolves the reference HEAD points to.
     /// </summary>
@@ -506,14 +408,14 @@ public sealed partial class GitRepository : IDisposable
         return this.References.LookupResolved(head.SymbolicTarget!, -1);
     }
 
+    /// <summary>
+    /// Whether HEAD points directly at a commit instead of at a branch.
+    /// </summary>
+    public bool IsHeadDetached => this.References.TryLookup(Constants.GitHeadFile, out var head) && head.ReferenceType == GitReferenceType.Direct;
+
     public bool IsHeadUnborn => this.GetHead() == null; // TODO: Optimize this to be cheaper (`this.GetHead()` allocates, among other things)
 
     public GitReference? GetHeadForWorktree(string worktreeName)
-    {
-        throw new NotImplementedException();
-    }
-
-    public GitIndex? GetIndex()
     {
         throw new NotImplementedException();
     }
@@ -603,23 +505,6 @@ public sealed partial class GitRepository : IDisposable
         return this.Config.CreateSnapshot();
     }
 
-    public void AddAttributeMacro(string name, string values)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentException.ThrowIfNullOrEmpty(values);
-
-        var cache = this.AttributeCache;
-
-        var rule = new GitAttributeRule();
-        rule.Match.Pattern = name;
-        rule.Match.Flags = GitAttributeFNMatchFlags.Macro;
-
-        if (GitAttributeRule.TryParseAssignments(values, this, ref rule))
-        {
-            cache.InsertMacro(in rule);
-        }
-    }
-
     public bool IsEmpty()
     {
         var head = this.ReferenceLookup(Constants.GitHeadFile);
@@ -656,7 +541,89 @@ public sealed partial class GitRepository : IDisposable
 
     public void CheckoutHead(in GitCheckoutOptions options)
     {
-        throw new NotImplementedException();
+        throw new NotImplementedException(
+            "Checkout is not implemented yet. To clone without it, clone a bare repository or use GitCheckoutStrategy.None.");
+    }
+
+    /// <summary>
+    /// Makes HEAD point to <paramref name="referenceName"/>. A branch (even one that does not exist yet, which makes
+    /// HEAD unborn) is pointed to symbolically; any other reference detaches HEAD at the commit it points to.
+    /// </summary>
+    /// <remarks>This does not update the index or the working directory.</remarks>
+    /// <exception cref="GitException">The branch is checked out in a linked worktree.</exception>
+    public void SetHead(string referenceName)
+    {
+        ArgumentNullException.ThrowIfNull(referenceName);
+
+        var current = this.References.Lookup(Constants.GitHeadFile);
+        string logMessage = CheckoutMessage(current, referenceName);
+
+        this.References.TryLookup(referenceName, out var reference);
+
+        if (reference != null
+            && current.ReferenceType == GitReferenceType.Symbolic
+            && current.SymbolicTarget != reference.ReferenceName
+            && reference.IsBranch
+            && reference.BranchIsCheckedOut())
+        {
+            throw new GitException(
+                $"cannot set HEAD to reference '{reference.ReferenceName}' as it is the current HEAD of a linked repository.");
+        }
+
+        if (reference != null)
+        {
+            if (reference.IsBranch)
+            {
+                this.References.Create(Constants.GitHeadFile, reference.ReferenceName, true, logMessage);
+            }
+            else
+            {
+                this.Detach(reference.DirectTarget, reference.IsTag || reference.IsRemote ? referenceName : null);
+            }
+        }
+        else if (GitReference.ReferenceNameIsBranch(referenceName))
+        {
+            this.References.Create(Constants.GitHeadFile, referenceName, true, logMessage);
+        }
+    }
+
+    /// <summary>
+    /// Detaches HEAD at the commit <paramref name="committish"/> peels to.
+    /// </summary>
+    public void SetHeadDetached(in GitObjectID committish)
+    {
+        this.Detach(committish, null);
+    }
+
+    /// <summary>
+    /// Detaches HEAD at the commit the object peels to. The reflog names it by <paramref name="newName"/>, or by its id
+    /// when there is no name.
+    /// </summary>
+    private void Detach(in GitObjectID id, string? newName)
+    {
+        var current = this.References.Lookup(Constants.GitHeadFile);
+
+        var peeled = this.Objects.Lookup(in id).Peel(GitObjectType.Commit);
+
+        string logMessage = CheckoutMessage(current, newName ?? peeled.ObjectID.ToString());
+
+        this.References.Create(Constants.GitHeadFile, in peeled.ObjectID, true, logMessage);
+    }
+
+    /// <summary>
+    /// The reflog message of a checkout that moves HEAD: "checkout: moving from &lt;old&gt; to &lt;new&gt;".
+    /// </summary>
+    private static string CheckoutMessage(GitReference old, string newName)
+    {
+        string from = old.ReferenceType == GitReferenceType.Symbolic
+            ? GitReference.GetShorthand(old.SymbolicTarget!)
+            : old.DirectTarget.ToString();
+
+        string to = GitReference.ReferenceNameIsBranch(newName) || GitReference.ReferenceNameIsTag(newName) || GitReference.ReferenceNameIsRemote(newName)
+            ? GitReference.GetShorthand(newName)
+            : newName;
+
+        return $"checkout: moving from {from} to {to}";
     }
 
     public GitObject? RevParseSingle(string spec)

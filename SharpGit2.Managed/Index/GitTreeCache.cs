@@ -1,12 +1,15 @@
 using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 
 using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed.Index;
 
+/// <summary>
+/// The cached tree ids of the index's directories, stored in the TREE extension.
+/// A directory whose <see cref="EntryCount"/> is negative changed since its tree was written.
+/// </summary>
 internal sealed class GitTreeCache
 {
     public GitTreeCache[] Children = [];
@@ -14,6 +17,9 @@ internal sealed class GitTreeCache
     public int EntryCount;
     public GitObjectID Oid;
     public string Name;
+
+    /// <summary>The name as stored, only kept when it isn't valid UTF-8 (like <see cref="GitIndexEntry.RawPath"/>).</summary>
+    public byte[]? RawName;
 
     public GitTreeCache(string name, GitObjectIDType type)
     {
@@ -23,9 +29,15 @@ internal sealed class GitTreeCache
         this.OidType = type;
     }
 
+    private GitTreeCache(ReadOnlySpan<byte> name, GitObjectIDType type)
+    {
+        this.Name = GitIndexPath.Decode(name, out this.RawName);
+        this.OidType = type;
+    }
+
     public void Write(IBufferWriter<byte> writer)
     {
-        Encoding.UTF8.GetBytes(this.Name, writer);
+        GitIndexPath.Write(writer, this.Name, this.RawName);
 
         var span = writer.GetSpan(64);
         span[0] = 0;
@@ -86,28 +98,25 @@ internal sealed class GitTreeCache
         return tree;
     }
 
+    /// <summary>
+    /// Invalidates the root and each directory of <paramref name="path"/> (the last component is the file, it has no tree).
+    /// </summary>
     public void InvalidatePath(string path)
     {
         var tree = this;
 
         tree.EntryCount = -1;
 
-        ReadOnlySpan<char> pathSpan = path;
+        ReadOnlySpan<char> rest = path;
 
-        foreach (var nameRange in pathSpan.Split('/'))
+        for (int end; (end = rest.IndexOf('/')) >= 0; rest = rest[(end + 1)..])
         {
-            var nameSpan = pathSpan[nameRange];
+            var child = tree.FindChild(rest[..end]);
 
-            if (nameSpan.IsEmpty)
-            {
-                continue;
-            }
-
-            var child = tree.FindChild(nameSpan);
-
+            // We don't have that tree
             if (child == null)
             {
-                break;
+                return;
             }
 
             child.EntryCount = -1;
@@ -160,7 +169,7 @@ internal sealed class GitTreeCache
             goto corrupted;
         }
 
-        var tree = new GitTreeCache(Encoding.UTF8.GetString(buffer[..idx]), type);
+        var tree = new GitTreeCache(buffer[..idx], type);
 
         buffer = buffer[(idx + 1)..];
 
@@ -219,6 +228,7 @@ internal sealed class GitTreeCache
         }
 
         tree_out = tree;
+        return true;
 
     corrupted:
         throw new GitIndexException("Corrupted TREE extension in index!");
@@ -243,7 +253,7 @@ internal sealed class GitTreeCache
                 continue;
             }
 
-            var child = new GitTreeCache(entry.FileName, this.OidType);
+            var child = new GitTreeCache(entry.FileNameBytes.AsSpan(), this.OidType);
 
             var subTree = repo.Objects.LookupTree(in entry.ObjectId);
 

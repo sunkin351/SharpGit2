@@ -9,7 +9,7 @@ namespace SharpGit2.Managed.Benchmarks;
 [DotTraceDiagnoser]
 public class HashLineBenchmarks
 {
-    private string data = DiffAlgorithmBenchmarks.file1;
+    private string data = DiffBenchmarkInputs.ProjectFileBefore;
     private GitValueList<XDiff.XRecord> records = new(48);
 
     [Benchmark]

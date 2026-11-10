@@ -654,7 +654,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         if (!force && this.Exists(newName))
         {
-            throw new GitReferenceException(
+            // The name is taken by an existing reference.
+            throw new GitExistsException(
                 $"Failed to write reference '{newName}': a reference with that name already exists.");
         }
 

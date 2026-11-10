@@ -206,14 +206,4 @@ public abstract class GitTransport : IAsyncDisposable
     public abstract IEnumerable<GitObjectID> GetShallowRoots();
 
     public abstract ValueTask DownloadPackAsync(GitRepository repository, GitIndexerProgress stats, CancellationToken cancelToken);
-
-    public void SmartCertificateCheck(GitCertificate certificate, bool valid, string hostname)
-    {
-        throw new NotImplementedException();
-    }
-
-    public GitCredential SmartCredentials(string user, int methods)
-    {
-        throw new NotImplementedException();
-    }
 }

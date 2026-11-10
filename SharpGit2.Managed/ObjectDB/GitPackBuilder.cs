@@ -1,12 +1,15 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
+using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
 using JetBrains.Annotations;
 
+using SharpGit2.Managed.Config;
 using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed.ObjectDB;
@@ -24,8 +27,10 @@ public enum GitPackBuilderStage
 /// Builds a pack file from a set of objects.
 /// </summary>
 /// <remarks>
-/// This first version does not search for deltas: every object is stored whole (zlib-compressed). The packs
-/// are valid, only larger than they would be with deltas. Objects are written in insertion order.<br/>
+/// Objects are stored as deltas against similar objects where that saves space (REF_DELTA entries;
+/// see "pack.window", "pack.windowMemory", "pack.deltaCacheSize", "pack.deltaCacheLimit" and
+/// "core.bigFileThreshold"), and written in write order: recent objects first, then tagged tips, commits and tags,
+/// trees, and the rest grouped by delta family.<br/>
 /// Instances are not thread-safe.
 /// </remarks>
 [PublicAPI]
@@ -33,6 +38,15 @@ public sealed class GitPackBuilder
 {
     private const uint PackSignature = 0x5041434b; // "PACK"
     private const uint PackVersion = 2;
+
+    private const int RefDeltaType = 7; // REF_DELTA object type
+
+    // Defaults for delta search and pack writing.
+    private const int DefaultWindow = 10; // Number of objects to possibly delta against
+    private const int MaxDepth = 50; // Max delta depth
+    private const long DefaultDeltaCacheSize = 256L * 1024 * 1024;
+    private const long DefaultDeltaCacheLimit = 1000;
+    private const long DefaultBigFileThreshold = 512L * 1024 * 1024;
 
     private static readonly TimeSpan MinProgressUpdateInterval = TimeSpan.FromSeconds(0.5);
 
@@ -49,6 +63,22 @@ public sealed class GitPackBuilder
     private Action<GitPackBuilderStage, uint, uint>? progressCallback;
     private long lastProgressReportTime;
 
+    // Pack settings, read from the repository configuration when the builder is created.
+    private readonly long maxDeltaCacheSize;
+    private readonly long cacheMaxSmallDeltaSize;
+    private readonly long bigFileThreshold;
+    private readonly long windowMemoryLimit;
+    private readonly int windowSize;
+
+    // Shared by the delta search threads
+    private readonly Lock cacheLock = new();
+    private readonly Lock progressLock = new();
+    private long deltaCacheSize;
+    private int deltifiedCount;
+
+    // Whether the delta search ran since the last insertion
+    private bool done;
+
     public GitPackBuilder(GitRepository repository)
     {
         ArgumentNullException.ThrowIfNull(repository);
@@ -56,6 +86,27 @@ public sealed class GitPackBuilder
         this.repository = repository;
         this.odb = repository.ObjectDatabase;
         this.oidType = repository.ObjectIdType;
+
+        // Read the pack settings from the repository configuration.
+        var config = repository.Config;
+
+        this.maxDeltaCacheSize = ReadSize(config, "pack.deltaCacheSize", DefaultDeltaCacheSize);
+        this.cacheMaxSmallDeltaSize = ReadSize(config, "pack.deltaCacheLimit", DefaultDeltaCacheLimit);
+        this.bigFileThreshold = ReadSize(config, "core.bigFileThreshold", DefaultBigFileThreshold);
+        this.windowSize = (int)Math.Min(ReadSize(config, "pack.window", DefaultWindow), int.MaxValue - 1);
+        this.windowMemoryLimit = ReadSize(config, "pack.windowMemory", 0);
+
+        static long ReadSize(GitConfig config, string key, long fallback)
+        {
+            long? value = config.GetInt64(key);
+
+            if (value < 0)
+            {
+                throw new GitConfigException($"configuration value '{key}' is too large");
+            }
+
+            return value ?? fallback;
+        }
     }
 
     /// <summary>
@@ -77,7 +128,6 @@ public sealed class GitPackBuilder
     /// <summary>
     /// The number of threads used to search for deltas (0 means one per CPU core).
     /// </summary>
-    /// <remarks>Stored only; the delta search does not use it yet.</remarks>
     public uint Parallelism { get; private set; } = 1;
 
     /// <summary>
@@ -121,10 +171,12 @@ public sealed class GitPackBuilder
             throw new GitObjectNotFoundException($"Object '{id}' could not be found!");
         }
 
-        var po = new PackObject(id, type, size);
+        var po = new PackObject(id, type, size, this.objects.Count, NameHash(name));
 
         this.objects.Add(po);
         this.objectIndex.Add(id, po);
+
+        this.done = false;
 
         if (this.progressCallback is { } callback)
         {
@@ -286,24 +338,763 @@ public sealed class GitPackBuilder
     }
 
     /// <summary>
-    /// Prepares the pack for writing. The delta search is not implemented yet, so this only reports the
-    /// (empty) deltafication stage, which lets callers do this slow step before they start sending.
+    /// Computes a sort key from the final sixteen non-whitespace characters, so names ending alike
+    /// (such as ".c" suffixes) sort next to each other.
+    /// </summary>
+    private static uint NameHash(string? name)
+    {
+        if (name == null)
+        {
+            return 0;
+        }
+
+        uint hash = 0;
+
+        foreach (byte c in Encoding.UTF8.GetBytes(name))
+        {
+            if (c is (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\v' or (byte)'\f' or (byte)'\r')
+            {
+                continue;
+            }
+
+            hash = (hash >> 2) + ((uint)c << 24);
+        }
+
+        return hash;
+    }
+
+    /// <summary>
+    /// Prepares the pack for writing, which lets callers do this slow step before they start sending.
     /// </summary>
     internal void Prepare()
     {
-        if (this.objects.Count != 0)
+        if (this.objects.Count == 0 || this.done || this.windowSize == 0)
         {
-            this.progressCallback?.Invoke(GitPackBuilderStage.Deltafication, (uint)this.objects.Count, (uint)this.objects.Count);
+            // Nothing to do
+            return;
+        }
+
+        // Although progress is not reported during deltafication, the deltafication stage itself is reported.
+        this.progressCallback?.Invoke(GitPackBuilderStage.Deltafication, 0, (uint)this.objects.Count);
+
+        // Only objects within the size limits are candidates.
+        var deltaList = this.objects.Where(po => po.Size >= 50 && po.Size <= this.bigFileThreshold).ToArray();
+
+        if (deltaList.Length > 1)
+        {
+            Array.Sort(deltaList, TypeSizeSort);
+            this.FindDeltasInParallel(deltaList, this.windowSize + 1, MaxDepth);
+        }
+
+        this.ReportDeltaProgress(this.objects.Count, true);
+
+        this.done = true;
+    }
+
+    /// <summary>
+    /// Orders objects by type, name hash and size (all descending), then newest first.
+    /// </summary>
+    private static int TypeSizeSort(PackObject a, PackObject b)
+    {
+        int result = b.Type.CompareTo(a.Type);
+
+        if (result == 0)
+        {
+            result = b.Hash.CompareTo(a.Hash);
+        }
+
+        if (result == 0)
+        {
+            result = b.Size.CompareTo(a.Size);
+        }
+
+        return result != 0 ? result : a.Order.CompareTo(b.Order);
+    }
+
+    /// <summary>
+    /// Reports the delta search progress, at most twice a second unless forced.
+    /// </summary>
+    private void ReportDeltaProgress(int count, bool force)
+    {
+        if (this.progressCallback is not { } callback)
+        {
+            return;
+        }
+
+        long now = Environment.TickCount64;
+
+        if (force || TimeSpan.FromMilliseconds(now - this.lastProgressReportTime) >= MinProgressUpdateInterval)
+        {
+            this.lastProgressReportTime = now;
+            callback(GitPackBuilderStage.Deltafication, (uint)count, (uint)this.objects.Count);
         }
     }
 
     /// <summary>
-    /// Writes the pack header, each object (its type and size header, then the zlib-compressed content), and the
-    /// checksum trailer.
+    /// Searches for deltas in parallel: splits the list among the threads, on "path" boundaries.
+    /// </summary>
+    /// <remarks>
+    /// Each thread keeps its own part of the list, which can only make the search finish later, not change the
+    /// validity of the pack.
+    /// </remarks>
+    private void FindDeltasInParallel(PackObject[] list, int window, int depth)
+    {
+        int threads = (int)Math.Max(1, this.Parallelism);
+
+        if (threads <= 1)
+        {
+            this.FindDeltas(new ArraySegment<PackObject>(list), window, depth);
+            return;
+        }
+
+        var segments = new List<ArraySegment<PackObject>>(threads);
+        int position = 0, remaining = list.Length;
+
+        // Partition the work among the threads
+        for (int i = 0; i < threads; i++)
+        {
+            int subSize = remaining / (threads - i);
+
+            // Segments that are too small would find no deltas, so they are not split further.
+            if (subSize < 2 * window && i + 1 < threads)
+            {
+                subSize = 0;
+            }
+
+            // Try to split chunks on "path" boundaries
+            while (subSize != 0 && subSize < remaining
+                && list[position + subSize].Hash != 0
+                && list[position + subSize].Hash == list[position + subSize - 1].Hash)
+            {
+                subSize++;
+            }
+
+            if (subSize != 0)
+            {
+                segments.Add(new ArraySegment<PackObject>(list, position, subSize));
+            }
+
+            position += subSize;
+            remaining -= subSize;
+        }
+
+        try
+        {
+            Parallel.ForEach(segments, new ParallelOptions { MaxDegreeOfParallelism = threads }, segment => this.FindDeltas(segment, window, depth));
+        }
+        catch (AggregateException ex) when (ex.InnerExceptions.Count > 0)
+        {
+            ExceptionDispatchInfo.Throw(ex.InnerExceptions[0]);
+        }
+    }
+
+    /// <summary>
+    /// An object in the delta search window.
+    /// </summary>
+    private sealed class WindowEntry
+    {
+        public PackObject? Object;
+        public byte[]? Data;
+        public GitDeltaIndex? Index;
+        public int Depth;
+    }
+
+    /// <summary>
+    /// Tries each object against the previous ones in a sliding window.
+    /// </summary>
+    private void FindDeltas(ArraySegment<PackObject> list, int window, int depth)
+    {
+        var array = new WindowEntry[window];
+
+        for (int i = 0; i < window; i++)
+        {
+            array[i] = new WindowEntry();
+        }
+
+        int index = 0, count = 0, listPosition = 0;
+        long memoryUsage = 0;
+
+        while (true)
+        {
+            var n = array[index];
+            PackObject po;
+
+            lock (this.progressLock)
+            {
+                if (listPosition >= list.Count)
+                {
+                    break;
+                }
+
+                this.deltifiedCount += 1;
+                this.ReportDeltaProgress(this.deltifiedCount, false);
+
+                po = list[listPosition++];
+            }
+
+            memoryUsage -= FreeUnpacked(n);
+            n.Object = po;
+
+            while (this.windowMemoryLimit != 0 && memoryUsage > this.windowMemoryLimit && count > 1)
+            {
+                int tail = (index + window - count) % window;
+                memoryUsage -= FreeUnpacked(array[tail]);
+                count--;
+            }
+
+            // If the current object is at the pack's edge, take into account the depth of the objects that depend on it;
+            // otherwise they would become too deep.
+            int maxDepth = depth;
+            bool skip = false;
+
+            if (po.DeltaChild != null)
+            {
+                int deltaLimit = CheckDeltaLimit(po, 0);
+
+                if (deltaLimit > maxDepth)
+                {
+                    skip = true;
+                }
+                else
+                {
+                    maxDepth -= deltaLimit;
+                }
+            }
+
+            if (!skip)
+            {
+                int bestBase = -1;
+
+                for (int j = window - 1; j > 0; j--)
+                {
+                    int otherIndex = index + j;
+
+                    if (otherIndex >= window)
+                    {
+                        otherIndex -= window;
+                    }
+
+                    var m = array[otherIndex];
+
+                    if (m.Object == null)
+                    {
+                        break;
+                    }
+
+                    int result = this.TryDelta(n, m, maxDepth, ref memoryUsage);
+
+                    if (result < 0)
+                    {
+                        break;
+                    }
+
+                    if (result > 0)
+                    {
+                        bestBase = otherIndex;
+                    }
+                }
+
+                // A delta whose data is cached is best compressed right away.
+                if (po.DeltaData != null)
+                {
+                    byte[] compressed = Compress(po.DeltaData);
+
+                    lock (this.cacheLock)
+                    {
+                        this.deltaCacheSize -= po.DeltaSize;
+                        this.deltaCacheSize += compressed.Length;
+                    }
+
+                    po.DeltaData = compressed;
+                    po.ZDeltaSize = compressed.Length;
+                }
+
+                // If n became a delta and is already at maximum depth, leaving it in the window is pointless, so it is evicted first.
+                if (po.Delta != null && maxDepth <= n.Depth)
+                {
+                    continue;
+                }
+
+                // Move the best delta base up in the window, behind the object just deltified, so it stays longer.
+                // It is the first base tried next.
+                if (po.Delta != null)
+                {
+                    var swap = array[bestBase];
+                    int distance = (window + index - bestBase) % window;
+                    int destination = bestBase;
+
+                    while (distance-- > 0)
+                    {
+                        int source = (destination + 1) % window;
+                        array[destination] = array[source];
+                        destination = source;
+                    }
+
+                    array[destination] = swap;
+                }
+            }
+
+            // next:
+            index++;
+
+            if (count + 1 < window)
+            {
+                count++;
+            }
+
+            if (index >= window)
+            {
+                index = 0;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Returns the deepest level of the delta chains below an object, which starts at level n.
+    /// </summary>
+    private static int CheckDeltaLimit(PackObject me, int n)
+    {
+        int m = n;
+
+        for (var child = me.DeltaChild; child != null; child = child.DeltaSibling)
+        {
+            m = Math.Max(m, CheckDeltaLimit(child, n + 1));
+        }
+
+        return m;
+    }
+
+    /// <summary>
+    /// Empties a window slot and returns the memory it held.
+    /// </summary>
+    private static long FreeUnpacked(WindowEntry n)
+    {
+        long freed = 0;
+
+        if (n.Index != null)
+        {
+            freed += n.Index.MemorySize;
+            n.Index = null;
+        }
+
+        if (n.Data != null)
+        {
+            freed += n.Object!.Size;
+            n.Data = null;
+        }
+
+        n.Object = null;
+        n.Depth = 0;
+
+        return freed;
+    }
+
+    /// <summary>
+    /// Tells whether a delta is worth caching: the objects must be large enough compared to the delta's size.
+    /// </summary>
+    private bool DeltaCacheable(long sourceSize, long targetSize, long deltaSize)
+    {
+        long newSize = this.deltaCacheSize + deltaSize;
+
+        if (newSize < 0 || (this.maxDeltaCacheSize != 0 && newSize > this.maxDeltaCacheSize))
+        {
+            return false;
+        }
+
+        if (deltaSize < this.cacheMaxSmallDeltaSize)
+        {
+            return true;
+        }
+
+        // Cache the delta if the objects are large enough compared to the delta's size.
+        return (sourceSize >> 20) + (targetSize >> 21) > (deltaSize >> 10);
+    }
+
+    /// <summary>
+    /// Tries to make <paramref name="target"/> a delta against <paramref name="source"/>.
+    /// Returns -1 when the types differ (the rest of the window won't match either), 1 when this is the best delta so
+    /// far, otherwise 0.
+    /// </summary>
+    private int TryDelta(WindowEntry target, WindowEntry source, int maxDepth, ref long memoryUsage)
+    {
+        var targetObject = target.Object!;
+        var sourceObject = source.Object!;
+
+        // There is no point in diffing objects of different types.
+        if (targetObject.Type != sourceObject.Type)
+        {
+            return -1;
+        }
+
+        // Let's not bust the allowed depth
+        if (source.Depth >= maxDepth)
+        {
+            return 0;
+        }
+
+        // Now some size filtering heuristics. Sizes are unsigned, so the arithmetic below is unsigned too.
+        ulong targetSize = (ulong)targetObject.Size;
+        ulong maxSize;
+        int referenceDepth;
+
+        if (targetObject.Delta == null)
+        {
+            maxSize = targetSize / 2 - 20;
+            referenceDepth = 1;
+        }
+        else
+        {
+            maxSize = (ulong)targetObject.DeltaSize;
+            referenceDepth = target.Depth;
+        }
+
+        ulong denominator = unchecked((ulong)maxDepth - (ulong)referenceDepth + 1);
+
+        if (denominator == 0)
+        {
+            return 0;
+        }
+
+        maxSize = unchecked(maxSize * ((ulong)maxDepth - (ulong)source.Depth) / denominator);
+
+        if (maxSize == 0)
+        {
+            return 0;
+        }
+
+        ulong sourceSize = (ulong)sourceObject.Size;
+        ulong sizeDifference = sourceSize < targetSize ? targetSize - sourceSize : 0;
+
+        if (sizeDifference >= maxSize)
+        {
+            return 0;
+        }
+
+        if (targetSize < sourceSize / 32)
+        {
+            return 0;
+        }
+
+        // Load data if not already done
+        if (target.Data == null)
+        {
+            target.Data = this.ReadObjectData(targetObject, "target");
+            memoryUsage += target.Data.Length;
+        }
+
+        if (source.Data == null)
+        {
+            source.Data = this.ReadObjectData(sourceObject, "source");
+            memoryUsage += source.Data.Length;
+        }
+
+        if (source.Index == null)
+        {
+            source.Index = GitDeltaIndex.Create(source.Data);
+
+            if (source.Index == null)
+            {
+                return 0;
+            }
+
+            memoryUsage += source.Index.MemorySize;
+        }
+
+        if (maxSize > uint.MaxValue)
+        {
+            maxSize = 0;
+        }
+
+        byte[]? delta = source.Index.CreateDelta(target.Data, (long)maxSize);
+
+        if (delta == null)
+        {
+            return 0;
+        }
+
+        // Prefer only shallower same-sized deltas
+        if (targetObject.Delta != null && delta.Length == targetObject.DeltaSize && source.Depth + 1 >= target.Depth)
+        {
+            return 0;
+        }
+
+        lock (this.cacheLock)
+        {
+            if (targetObject.DeltaData != null)
+            {
+                this.deltaCacheSize -= targetObject.DeltaSize;
+                targetObject.DeltaData = null;
+            }
+
+            if (this.DeltaCacheable((long)sourceSize, (long)targetSize, delta.Length))
+            {
+                this.deltaCacheSize += delta.Length;
+                targetObject.DeltaData = delta;
+            }
+
+            // Otherwise the delta is created again when writing the pack
+        }
+
+        targetObject.Delta = sourceObject;
+        targetObject.DeltaSize = delta.Length;
+        targetObject.ZDeltaSize = 0;
+        target.Depth = source.Depth + 1;
+
+        return 1;
+    }
+
+    private byte[] ReadObjectData(PackObject po, string which)
+    {
+        using var buffer = new ArrayPoolBufferWriter<byte>((int)Math.Min(po.Size + 1, int.MaxValue));
+
+        if (!this.odb.TryRead(in po.Id, buffer, out _))
+        {
+            throw new GitObjectNotFoundException($"Object '{po.Id}' could not be found!");
+        }
+
+        if (buffer.WrittenCount != po.Size)
+        {
+            throw new GitInvalidObjectException($"inconsistent {which} object length");
+        }
+
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    /// <summary>
+    /// A complete zlib stream of no data: header, an empty final block and the Adler-32 of nothing.
+    /// </summary>
+    private static ReadOnlySpan<byte> EmptyZLibStream => [0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
+
+    /// <summary>
+    /// zlib-compresses <paramref name="data"/>.
+    /// </summary>
+    private static byte[] Compress(ReadOnlySpan<byte> data)
+    {
+        // ZLibStream writes nothing at all when it is given no data, but an empty object still needs a zlib stream
+        // (an empty tree or blob)
+        if (data.IsEmpty)
+        {
+            return EmptyZLibStream.ToArray();
+        }
+
+        using var compressed = new MemoryStream();
+
+        using (var zstream = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zstream.Write(data);
+        }
+
+        return compressed.ToArray();
+    }
+
+    /// <summary>
+    /// Adds an object to the write order.
+    /// </summary>
+    private static void AddToWriteOrder(List<PackObject> writeOrder, PackObject po)
+    {
+        if (po.Filled)
+        {
+            return;
+        }
+
+        writeOrder.Add(po);
+        po.Filled = true;
+    }
+
+    /// <summary>
+    /// Adds the descendants of an object to the write order.
+    /// </summary>
+    private static void AddDescendantsToWriteOrder(List<PackObject> writeOrder, PackObject? po)
+    {
+        bool addToOrder = true;
+
+        while (po != null)
+        {
+            if (addToOrder)
+            {
+                // Add this node...
+                AddToWriteOrder(writeOrder, po);
+
+                // ...and all its siblings
+                for (var sibling = po.DeltaSibling; sibling != null; sibling = sibling.DeltaSibling)
+                {
+                    AddToWriteOrder(writeOrder, sibling);
+                }
+            }
+
+            // Descend a level to add the left subtree's nodes, if there are any.
+            if (po.DeltaChild != null)
+            {
+                addToOrder = true;
+                po = po.DeltaChild;
+            }
+            else
+            {
+                addToOrder = false;
+
+                // The sibling might have children, which come next.
+                if (po.DeltaSibling != null)
+                {
+                    po = po.DeltaSibling;
+                    continue;
+                }
+
+                // Go back to our parent node
+                po = po.Delta;
+
+                // This is the right side of a subtree: go up until the path can go right again.
+                while (po != null && po.DeltaSibling == null)
+                {
+                    po = po.Delta;
+                }
+
+                if (po == null)
+                {
+                    // Done - we hit our original root node
+                    return;
+                }
+
+                // Pass it to the sibling at this level.
+                po = po.DeltaSibling;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds an object and its delta family (its descendants and their siblings) to the write order.
+    /// </summary>
+    private static void AddFamilyToWriteOrder(List<PackObject> writeOrder, PackObject po)
+    {
+        var root = po;
+
+        while (root.Delta != null)
+        {
+            root = root.Delta;
+        }
+
+        AddDescendantsToWriteOrder(writeOrder, root);
+    }
+
+    /// <summary>
+    /// Computes the write order: recent objects first, then tagged tips, commits and tags, trees, and the
+    /// rest grouped by delta family.
+    /// </summary>
+    private List<PackObject> ComputeWriteOrder()
+    {
+        var objects = this.objects;
+        var writeOrder = new List<PackObject>(objects.Count);
+
+        foreach (var po in objects)
+        {
+            po.Tagged = false;
+            po.Filled = false;
+            po.DeltaChild = null;
+            po.DeltaSibling = null;
+        }
+
+        // Fully connect the delta child and sibling links. Keep the delta siblings sorted in the original recency order.
+        for (int i = objects.Count; i > 0;)
+        {
+            var po = objects[--i];
+
+            if (po.Delta == null)
+            {
+                continue;
+            }
+
+            // Mark me as the first child
+            po.DeltaSibling = po.Delta.DeltaChild;
+            po.Delta.DeltaChild = po;
+        }
+
+        // Mark the objects at the tip of tags. Tags are not peeled, so the tagged object itself is marked.
+        foreach (string name in this.repository.References.EnumerateReferenceNames())
+        {
+            if (name.StartsWith(Constants.RefsTagsDir, StringComparison.Ordinal)
+                && this.repository.References.TryLookup(name, out var reference)
+                && reference.ReferenceType == GitReferenceType.Direct
+                && this.objectIndex.TryGetValue(reference.DirectTarget, out var tagged))
+            {
+                tagged.Tagged = true;
+            }
+        }
+
+        // Give the objects in the original recency order until a tagged tip is seen.
+        int index;
+
+        for (index = 0; index < objects.Count; index++)
+        {
+            var po = objects[index];
+
+            if (po.Tagged)
+            {
+                break;
+            }
+
+            AddToWriteOrder(writeOrder, po);
+        }
+
+        int lastUntagged = index;
+
+        // Then fill all the tagged tips
+        for (; index < objects.Count; index++)
+        {
+            if (objects[index].Tagged)
+            {
+                AddToWriteOrder(writeOrder, objects[index]);
+            }
+        }
+
+        // And then all remaining commits and tags
+        for (index = lastUntagged; index < objects.Count; index++)
+        {
+            if (objects[index].Type is GitObjectType.Commit or GitObjectType.Tag)
+            {
+                AddToWriteOrder(writeOrder, objects[index]);
+            }
+        }
+
+        // And then all the trees
+        for (index = lastUntagged; index < objects.Count; index++)
+        {
+            if (objects[index].Type == GitObjectType.Tree)
+            {
+                AddToWriteOrder(writeOrder, objects[index]);
+            }
+        }
+
+        // Finally, all the rest.
+        for (index = lastUntagged; index < objects.Count; index++)
+        {
+            if (!objects[index].Filled)
+            {
+                AddFamilyToWriteOrder(writeOrder, objects[index]);
+            }
+        }
+
+        if (writeOrder.Count != objects.Count)
+        {
+            throw new GitInternalException("invalid write order");
+        }
+
+        return writeOrder;
+    }
+
+    private enum WriteOneStatus
+    {
+        Skip, // Already written
+        Written, // Normal
+        Recursive // Already scheduled to be written
+    }
+
+    /// <summary>
+    /// Writes the pack header, every object (its delta base first), and the checksum trailer.
     /// </summary>
     private void WritePack(Action<ReadOnlySpan<byte>> write)
     {
         this.Prepare();
+
+        var writeOrder = this.ComputeWriteOrder();
 
         using var hash = IncrementalHash.CreateHash(this.oidType.GetHashAlgorithmName());
 
@@ -320,15 +1111,101 @@ public sealed class GitPackBuilder
 
         WriteAndHash(header);
 
-        this.WrittenObjects = 0;
-
-        using var content = new ArrayPoolBufferWriter<byte>(4096);
-        using var compressed = new MemoryStream();
-        Span<byte> objectHeader = stackalloc byte[16];
-
+        // The pack can be written more than once.
         foreach (var po in this.objects)
         {
-            content.Clear();
+            po.Written = false;
+            po.Recursing = false;
+        }
+
+        this.WrittenObjects = 0;
+
+        try
+        {
+            foreach (var po in writeOrder)
+            {
+                this.WriteOne(po, WriteAndHash);
+            }
+        }
+        finally
+        {
+            // If writing was cancelled, we must still let go of the cached deltas
+            foreach (var po in writeOrder)
+            {
+                po.DeltaData = null;
+                po.ZDeltaSize = 0;
+            }
+        }
+
+        Span<byte> trailer = stackalloc byte[64]; // large enough for any hash
+        int trailerLength = hash.GetHashAndReset(trailer);
+
+        write(trailer[..trailerLength]);
+    }
+
+    /// <summary>
+    /// Writes one object, and its delta base first if it has not been written yet.
+    /// </summary>
+    private WriteOneStatus WriteOne(PackObject po, WriteAction write)
+    {
+        if (po.Recursing)
+        {
+            return WriteOneStatus.Recursive;
+        }
+
+        if (po.Written)
+        {
+            return WriteOneStatus.Skip;
+        }
+
+        if (po.Delta != null)
+        {
+            po.Recursing = true;
+
+            // We cannot depend on this one
+            if (this.WriteOne(po.Delta, write) == WriteOneStatus.Recursive)
+            {
+                po.Delta = null;
+            }
+        }
+
+        po.Written = true;
+        po.Recursing = false;
+
+        this.WriteObject(po, write);
+
+        return WriteOneStatus.Written;
+    }
+
+    private delegate void WriteAction(ReadOnlySpan<byte> data);
+
+    /// <summary>
+    /// Writes an object: a delta (REF_DELTA, naming its base) when there is a base, otherwise the whole
+    /// object.
+    /// </summary>
+    private void WriteObject(PackObject po, WriteAction write)
+    {
+        Span<byte> objectHeader = stackalloc byte[16];
+
+        if (po.Delta != null)
+        {
+            bool compressed = po.ZDeltaSize != 0;
+            byte[] data = po.DeltaData ?? this.GetDelta(po);
+
+            int headerLength = GitIndexer.WriteObjectHeader(objectHeader, (GitObjectType)RefDeltaType, po.DeltaSize);
+            write(objectHeader[..headerLength]);
+
+            var baseId = po.Delta.Id;
+            write(((ReadOnlySpan<byte>)baseId.Id)[..this.oidType.HashSize]);
+
+            write(compressed && po.DeltaData != null ? data : Compress(data));
+
+            po.DeltaData = null;
+            po.ZDeltaSize = 0;
+        }
+        else
+        {
+            using var content = new ArrayPoolBufferWriter<byte>((int)Math.Min(po.Size + 1, int.MaxValue));
 
             if (!this.odb.TryRead(in po.Id, content, out var type))
             {
@@ -336,24 +1213,30 @@ public sealed class GitPackBuilder
             }
 
             int headerLength = GitIndexer.WriteObjectHeader(objectHeader, type, content.WrittenCount);
-            WriteAndHash(objectHeader[..headerLength]);
+            write(objectHeader[..headerLength]);
 
-            compressed.SetLength(0);
-
-            using (var zstream = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
-            {
-                zstream.Write(content.WrittenSpan);
-            }
-
-            WriteAndHash(compressed.GetBuffer().AsSpan(0, (int)compressed.Length));
-
-            this.WrittenObjects++;
+            write(Compress(content.WrittenSpan));
         }
 
-        Span<byte> trailer = stackalloc byte[64]; // large enough for any hash
-        int trailerLength = hash.GetHashAndReset(trailer);
+        this.WrittenObjects++;
+    }
 
-        write(trailer[..trailerLength]);
+    /// <summary>
+    /// Creates a delta again, for an object whose delta was too large to cache.
+    /// </summary>
+    private byte[] GetDelta(PackObject po)
+    {
+        byte[] source = this.ReadObjectData(po.Delta!, "source");
+        byte[] target = this.ReadObjectData(po, "target");
+
+        byte[]? delta = GitDeltaIndex.Create(source, target, 0);
+
+        if (delta == null || delta.Length != po.DeltaSize)
+        {
+            throw new GitInvalidObjectException("delta size changed");
+        }
+
+        return delta;
     }
 
     /// <summary>
@@ -479,13 +1362,31 @@ public sealed class GitPackBuilder
     }
 
     /// <summary>
-    /// An object in the pack, with the fields used without delta search.
+    /// An object in the pack, as written by the write order and delta search.
     /// </summary>
-    private sealed class PackObject(in GitObjectID id, GitObjectType type, long size)
+    private sealed class PackObject(in GitObjectID id, GitObjectType type, long size, int order, uint hash)
     {
         public readonly GitObjectID Id = id;
         public readonly GitObjectType Type = type;
         public readonly long Size = size;
+
+        // The insertion order, which the object list is kept in.
+        public readonly int Order = order;
+
+        // Name hint hash
+        public readonly uint Hash = hash;
+
+        // Delta base object
+        public PackObject? Delta;
+
+        // Deltified objects who base on me, and other deltified objects who use the same base as me
+        public PackObject? DeltaChild, DeltaSibling;
+
+        // The delta, when cached (compressed once ZDeltaSize is set)
+        public byte[]? DeltaData;
+        public long DeltaSize, ZDeltaSize;
+
+        public bool Written, Recursing, Tagged, Filled;
     }
 
     /// <summary>

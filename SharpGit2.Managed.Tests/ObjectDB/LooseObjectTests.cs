@@ -8,6 +8,7 @@ namespace SharpGit2.Managed.Tests.ObjectDB;
 /// Loose objects. The objects are another implementation's own, byte for byte, in both hash algorithms.
 /// The fsync tests are not included: they count calls to an internal fsync wrapper of that implementation.
 /// </summary>
+[Collection(UmaskCollection.Name)]
 public sealed class LooseObjectTests : IDisposable
 {
     private readonly string objectsDirectory = Path.Combine(Path.GetTempPath(), nameof(LooseObjectTests) + "_" + Guid.NewGuid().ToString("N"));

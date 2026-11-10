@@ -158,9 +158,25 @@ public class FetchHeadTests : SharpGit2RepositoryTestBase
         Assert.StartsWith("invalid description", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact(Skip = "Needs clone, work item 7")]
-    public void UnbornWithUpstream()
+    [Fact]
+    public async Task UnbornWithUpstream()
     {
+        // Create an empty repo to clone from
+        this.CreateSandbox(nameof(FetchHeadTests), null);
+        GitRepository.InitRepository(Path.Combine(this.SandboxPath, "test1"), false).Dispose();
+
+        this.Repository = await GitRepository.CloneAsync(Path.Combine(this.SandboxPath, "test1"), Path.Combine(this.SandboxPath, "repowithunborn"));
+
+        // Simulates a push by switching to a repository that has refs.
+        this.Repository.Remotes.SetUrl("origin", Fixture("testrepo.git"));
+
+        using (var remote = this.Repository.Remotes.Lookup("origin"))
+        {
+            await remote.FetchAsync();
+        }
+
+        // Asserts that master is marked for merge.
+        Assert.Contains(this.Repository.ReadFetchHead(), entry => entry.ReferenceName == "refs/heads/master" && entry.IsMerge);
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -176,9 +176,10 @@ public static partial class GitRevParse
                 throw new GitInvalidRevSpecException();
             }
 
-            position = pos + idx + 1;
+            // idx is the position of the '}' in the whole spec
+            position = idx + 1;
 
-            return spec.AsSpan(pos, idx);
+            return spec.AsSpan(pos, idx - pos);
         }
 
         static GitObject HandleCaretCurlySyntax(GitObject obj, ReadOnlySpan<char> curlyBracesContent)

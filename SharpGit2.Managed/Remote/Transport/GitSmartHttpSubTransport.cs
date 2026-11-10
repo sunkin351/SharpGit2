@@ -1,56 +1,25 @@
-using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Runtime.ExceptionServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
 using Microsoft.IO;
 
-using SharpGit2.Managed.Remote.Credentials;
-
 namespace SharpGit2.Managed.Remote.Transport;
 
+/// <summary>
+/// Authentication schemes a server offered in its challenge.
+/// </summary>
 [Flags]
 internal enum HttpAuthSchemeType
 {
     None = 0,
     Negotiate = 1 << 0,
     Ntlm = 1 << 1,
-    Basic = 1 << 2
-}
-
-/// <summary>
-/// Per-endpoint state: base URL, active credential, and auth bookkeeping.
-/// </summary>
-internal struct HttpServer
-{
-    /// <summary>
-    /// Parsed base URL for this endpoint (server or proxy).
-    /// </summary>
-    public Uri? Url { get; set; }
-
-    /// <summary>
-    /// Currently active credential.
-    /// </summary>
-    public GitCredential? Credential { get; set; }
-
-    /// <summary>
-    /// Bitmask of auth scheme types the server has advertised.
-    /// </summary>
-    public HttpAuthSchemeType AuthSchemeTypes { get; set; }
-
-    /// <summary>
-    /// True once we have submitted the credential that was embedded in the
-    /// original URL (so we do not resubmit it on every 401).
-    /// </summary>
-    public bool UrlCredentialPresented { get; set; }
-}
-
-internal enum HttpStreamState
-{
-    None = 0,
-    SendingRequest = 1,
-    ReceivingResponse = 2,
-    Done = 3
+    Basic = 1 << 2,
+    Digest = 1 << 3
 }
 
 /// <summary>
@@ -66,16 +35,16 @@ internal sealed class HttpService
     /// <summary>Content-Type sent in the POST body, or null for GET.</summary>
     public string? RequestContentType { get; }
 
-    /// <summary>Expected Content-Type in the response (also used as Accept).</summary>
+    /// <summary>Expected Content-Type in the response (also used as Accept for POST).</summary>
     public string ResponseContentType { get; }
 
     /// <summary>True for the initial LS (discovery) service calls.</summary>
     public bool IsInitial { get; }
 
-    /// <summary>True when the POST body must be sent as Transfer-Encoding: chunked.</summary>
+    /// <summary>True when the POST body is sent with Transfer-Encoding: chunked.</summary>
     public bool Chunked { get; }
 
-    public HttpService(
+    private HttpService(
         HttpMethod method,
         string pathAndQuery,
         string? requestContentType,
@@ -95,40 +64,16 @@ internal sealed class HttpService
     private static readonly HttpService[] Services =
     [
         // Upload Pack Ls
-        new(
-            HttpMethod.Get,
-            "/info/refs?service=git-upload-pack",
-            null,
-            "application/x-git-upload-pack-advertisement",
-            true,
-            false),
+        new(HttpMethod.Get, "/info/refs?service=git-upload-pack", null, "application/x-git-upload-pack-advertisement", true, false),
 
         // Upload Pack
-        new(
-            HttpMethod.Post,
-            "/git-upload-pack",
-            "application/x-git-upload-pack-request",
-            "application/x-git-upload-pack-result",
-            false,
-            false),
+        new(HttpMethod.Post, "/git-upload-pack", "application/x-git-upload-pack-request", "application/x-git-upload-pack-result", false, false),
 
         // Receive Pack Ls
-        new(
-            HttpMethod.Get,
-            "/info/refs?service=git-receive-pack",
-            null,
-            "application/x-git-receive-pack-advertisement",
-            true,
-            false),
+        new(HttpMethod.Get, "/info/refs?service=git-receive-pack", null, "application/x-git-receive-pack-advertisement", true, false),
 
         // Receive Pack
-        new(
-            HttpMethod.Post,
-            "/git-receive-pack",
-            "application/x-git-receive-pack-request",
-            "application/x-git-receive-pack-result",
-            false,
-            true)
+        new(HttpMethod.Post, "/git-receive-pack", "application/x-git-receive-pack-request", "application/x-git-receive-pack-result", false, true)
     ];
 
     public static HttpService Select(GitSmartServiceType action)
@@ -143,9 +88,21 @@ internal sealed class HttpService
 }
 
 /// <summary>
-/// Smart sub-transport for HTTP/HTTPS. Implements IGitSmartSubTransport and
-/// returns an appropriate Stream for each git service action.
+/// Smart sub-transport for HTTP/HTTPS, built on <see cref="SocketsHttpHandler"/>.
 /// </summary>
+/// <remarks>
+/// <para>
+/// This class keeps its own replay loop for redirects and authentication challenges (401/407), asking the
+/// credential callbacks with the credential types the challenge allows. Basic credentials are sent as an
+/// Authorization header by this class. Connection-based schemes (NTLM, Negotiate) and Digest are performed by
+/// <see cref="SocketsHttpHandler"/>, which reads the chosen credential through an <see cref="ICredentials"/>
+/// adapter.
+/// </para>
+/// <para>
+/// Request bodies are buffered before they are sent, so a POST can be resent after a redirect or an
+/// authentication challenge; no separate "probe" request is needed for NTLM or Negotiate.
+/// </para>
+/// </remarks>
 internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
 {
     /// <summary>
@@ -154,54 +111,96 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
     public static bool ExpectContinue { get; set; } = false;
 
     /// <summary>
-    /// Maximum number of redirects or auth replays per operation.
+    /// Maximum number of redirects or auth replays per request.
     /// </summary>
     private const int ReplayMax = 15;
 
     private readonly GitSmartTransport owner;
+    private readonly Func<SocketsHttpHandler, HttpMessageHandler>? handlerFactory;
 
     // Server and proxy endpoint state
-    private HttpServer server;
-    private HttpServer proxy;
+    private readonly HttpServer server = new(GitCredentialTarget.Remote);
+    private readonly HttpServer proxy = new(GitCredentialTarget.Proxy);
 
-    // Shared HttpClient – one per sub-transport instance.
-    // DisableConnectionReuse is set so that NTLM connection state is managed
-    // correctly; System.Net.Http handles keep-alive transparently otherwise.
+    /// <summary>
+    /// The proxy for the next request, without user info, or null to connect directly. Set by
+    /// <see cref="LookupProxy"/> before each request and read by <see cref="GitHttpProxy"/>.
+    /// </summary>
+    private Uri? currentProxy;
+
     private HttpClient? httpClient;
+    private int httpClientOptionsVersion;
 
+    /// <summary>
+    /// Why the last TLS handshake failed, as decided by <see cref="ValidateCertificate"/>.
+    /// </summary>
+    private Exception? certificateFailure;
+
+    public GitSmartHttpSubTransport(GitSmartTransport owner)
+        : this(owner, null)
+    {
+    }
+
+    /// <param name="owner">The smart transport this sub-transport serves.</param>
+    /// <param name="handlerFactory">
+    /// Wraps or replaces the configured handler; used by tests to substitute a fake server.
+    /// </param>
+    internal GitSmartHttpSubTransport(GitSmartTransport owner, Func<SocketsHttpHandler, HttpMessageHandler>? handlerFactory)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+
+        this.owner = owner;
+        this.handlerFactory = handlerFactory;
+    }
+
+    /// <summary>
+    /// The HTTP client for the current connect options; rebuilt when they change, since the proxy, credential
+    /// adapters and certificate callback live on the handler.
+    /// </summary>
     internal HttpClient HttpClient
     {
         get
         {
             var client = this.httpClient;
-            if (client == null)
+
+            if (client == null || this.httpClientOptionsVersion != this.owner.connectOptionsVersion)
             {
-                var handler = new HttpClientHandler
+                client?.Dispose();
+
+                client = new HttpClient(this.CreateHandler(), true)
                 {
-                    AllowAutoRedirect = false,
-                    PreAuthenticate = false,
-                    ServerCertificateCustomValidationCallback = (msg, cert, chain, errors) => true // TODO: wire cert-check callback
+                    // No timeout by default, so a request waits as long as the server takes
+                    Timeout = Timeout.InfiniteTimeSpan
                 };
 
-                ref var options = ref this.owner.connectOptions;
-                if (options.ProxyOptions is { ProxyType: not GitProxyType.None })
-                {
-                    throw new NotImplementedException("Proxy support for HTTP(S) (for git, specifically) is presently not implemented!");
-                }
-
-                client = new HttpClient(handler, true);
                 this.httpClient = client;
+                this.httpClientOptionsVersion = this.owner.connectOptionsVersion;
             }
 
             return client;
         }
     }
 
-    public GitSmartHttpSubTransport(GitSmartTransport owner)
+    private HttpMessageHandler CreateHandler()
     {
-        ArgumentNullException.ThrowIfNull(owner);
+        var proxyType = this.owner.connectOptions.ProxyOptions?.ProxyType ?? GitProxyType.None;
 
-        this.owner = owner;
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            PreAuthenticate = false,
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            Credentials = new CredentialAdapter(this.server),
+            UseProxy = proxyType != GitProxyType.None,
+            Proxy = proxyType != GitProxyType.None ? new GitHttpProxy(this) : null,
+            SslOptions = new SslClientAuthenticationOptions
+            {
+                RemoteCertificateValidationCallback = this.ValidateCertificate
+            }
+        };
+
+        return this.handlerFactory?.Invoke(handler) ?? handler;
     }
 
     // ---------------------------------------------------------------------
@@ -226,9 +225,7 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
             this.server.Url = parsed;
         }
 
-        var service = HttpService.Select(action);
-
-        return service.Method == HttpMethod.Get ? new HttpGetStream(this, service) : new HttpPostStream(this, service);
+        return new HttpStream(this, HttpService.Select(action));
     }
 
     /// <summary>
@@ -236,12 +233,9 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
     /// </summary>
     public void Close()
     {
-        this.server.Credential = null;
-        this.proxy.Credential = null;
-        this.server.UrlCredentialPresented = false;
-        this.proxy.UrlCredentialPresented = false;
-        this.server.Url = null;
-        this.proxy.Url = null;
+        this.server.Reset();
+        this.proxy.Reset();
+        this.currentProxy = null;
     }
 
     public void Dispose()
@@ -252,97 +246,144 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
     }
 
     // ---------------------------------------------------------------------
-    // Request building
+    // Sending requests and reading responses
     // ---------------------------------------------------------------------
 
     /// <summary>
-    /// Builds the full request URI by combining the current server URL with the service's path-and-query suffix.
+    /// Sends a request for <paramref name="service"/>, following redirects and answering authentication challenges,
+    /// until the server sends the expected response.
     /// </summary>
-    private Uri BuildRequestUri(HttpService service)
+    /// <returns>The successful response; the caller disposes it.</returns>
+    private async ValueTask<HttpResponseMessage> SendAsync(HttpService service, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
     {
-        var baseUrl = this.server.Url ?? throw new InvalidOperationException("Server URL not set.");
-
-        return GitNetUrl.JoinPath(baseUrl, service.PathAndQuery);
-    }
-
-    /// <summary>
-    /// Constructs an HttpRequestMessage for the given service.
-    /// </summary>
-    private HttpRequestMessage BuildRequest(
-        HttpService service,
-        HttpContent? body = null)
-    {
-        var uri = this.BuildRequestUri(service);
-        var request = new HttpRequestMessage(service.Method, uri);
-
-        // Accept header
-        request.Headers.Accept.ParseAdd(service.ResponseContentType);
-
-        // Custom headers from connect options
-        if (this.owner.connectOptions.CustomHeaders is { IsDefaultOrEmpty: false } customHeaders)
+        for (int replay = 0; replay < ReplayMax; ++replay)
         {
-            foreach (string header in customHeaders)
-            {
-                if (header == null)
-                    throw new InvalidOperationException("Custom HTTP header element was found to be null!");
+            HttpResponseMessage response;
 
-                // Each entry is expected to be "Name: Value"
-                int colon = header.IndexOf(':');
-                if (colon > 0)
+            using (var request = this.BuildRequest(service, body))
+            {
+                Volatile.Write(ref this.certificateFailure, null);
+
+                try
                 {
-                    string name = header.AsSpan(0, colon).Trim().ToString();
-                    string value = header.AsSpan(colon + 1).Trim().ToString();
-                    request.Headers.TryAddWithoutValidation(name, value);
+                    response = await this.HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (HttpRequestException e) when (Volatile.Read(ref this.certificateFailure) is { } failure)
+                {
+                    if (failure is GitNetCertificateException)
+                    {
+                        throw new GitNetCertificateException(failure.Message, e);
+                    }
+
+                    // The certificate callback threw; surface its exception
+                    ExceptionDispatchInfo.Throw(failure);
+                    throw;
+                }
+            }
+
+            bool complete = false;
+
+            try
+            {
+                complete = await this.HandleResponseAsync(response, service, cancellationToken).ConfigureAwait(false);
+
+                if (complete)
+                {
+                    return response;
+                }
+            }
+            finally
+            {
+                if (!complete)
+                {
+                    response.Dispose();
                 }
             }
         }
 
-        // Authentication
-        ApplyCredential(request, this.server.Credential);
+        throw new GitNetException("too many redirects or authentication replays");
+    }
 
-        // Proxy (resolved per-request)
-        // Note: System.Net.Http does not support per-request proxies through
-        // the public API without a custom handler.  Proxy support is wired
-        // through HttpClientHandler.Proxy; a full implementation would swap
-        // handlers or use a custom delegating handler.  The proxy URL is
-        // resolved here for completeness.
-        _ = this.LookupProxy(out _); // side-effect: updates _proxy.Url
+    /// <summary>
+    /// Constructs an HttpRequestMessage for the given service, with a buffered body.
+    /// </summary>
+    private HttpRequestMessage BuildRequest(HttpService service, ReadOnlyMemory<byte> body)
+    {
+        var url = GitNetUrl.JoinPath(this.server.Url ?? throw new InvalidOperationException("Server URL not set."), service.PathAndQuery);
 
-        // Expect: 100-continue for POST when configured
-        if (service.Method == HttpMethod.Post && ExpectContinue)
+        this.LookupProxy();
+
+        var request = new HttpRequestMessage(service.Method, url)
         {
-            request.Headers.ExpectContinue = true;
+            Version = HttpVersion.Version11,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower
+        };
+
+        if (UserAgent is { } userAgent)
+        {
+            request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
         }
 
-        if (body != null)
+        if (service.Method == HttpMethod.Post)
         {
-            request.Content = body;
+            var content = new ReadOnlyMemoryContent(body);
+            content.Headers.ContentType = new MediaTypeHeaderValue(service.RequestContentType!);
+
+            request.Content = content;
+            request.Headers.Accept.ParseAdd(service.ResponseContentType);
+
+            if (service.Chunked)
+            {
+                request.Headers.TransferEncodingChunked = true;
+            }
+
+            if (ExpectContinue)
+            {
+                request.Headers.ExpectContinue = true;
+            }
+        }
+        else
+        {
+            request.Headers.Accept.ParseAdd("*/*");
+        }
+
+        // Basic is sent by us; other schemes are performed by the handler through CredentialAdapter
+        if (this.server.Credential is GitUserPassCredential userPass && (this.server.AuthSchemes & HttpAuthSchemeType.Basic) != 0)
+        {
+            string token = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{userPass.Username}:{userPass.Password}"));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Basic", token);
+        }
+
+        if (this.owner.connectOptions.CustomHeaders is { IsDefaultOrEmpty: false } customHeaders)
+        {
+            foreach (string header in customHeaders)
+            {
+                // Validated when the options were normalized: "Name: value"
+                int colon = header.IndexOf(':');
+                request.Headers.TryAddWithoutValidation(header[..colon].Trim(), header[(colon + 1)..].Trim());
+            }
         }
 
         return request;
     }
 
     /// <summary>
-    /// Adds an Authorization header derived from the supplied credential.
-    /// Only Basic is written here; NTLM and Negotiate are handled by <see cref="SocketsHttpHandler"/>.
+    /// The User-Agent header value.
     /// </summary>
-    private static void ApplyCredential(
-        HttpRequestMessage request,
-        GitCredential? credential)
+    internal static string? UserAgent
     {
-        switch (credential)
+        get
         {
-            case GitUserPassCredentials userPass:
+            string product = GitOptions.UserAgentProduct ?? "git/2.0";
+            string comment = GitOptions.UserAgent ?? "SharpGit2";
+
+            if (product.Length == 0)
             {
-                string token = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{userPass.UserName}:{userPass.Password}"));
-                request.Headers.Authorization = new AuthenticationHeaderValue("Basic", token);
-                break;
+                return null;
             }
-            case GitDefaultCredentials:
-                // UseDefaultCredentials handled at the handler level.
-                break;
-            case null:
-                break;
+
+            return comment.Length > 0 ? $"{product} ({comment})" : product;
         }
     }
 
@@ -350,43 +391,109 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
     // Proxy resolution
     // ---------------------------------------------------------------------
 
-    private bool LookupProxy(out Uri? proxyUri)
+    private void LookupProxy()
     {
-        proxyUri = null;
+        this.currentProxy = null;
         this.proxy.Url = null;
 
-        var proxyOpts = this.owner.connectOptions.ProxyOptions;
+        var options = this.owner.connectOptions.ProxyOptions;
 
-        string? proxyUrl = proxyOpts?.ProxyType switch
+        string? proxyUrl;
+
+        switch (options?.ProxyType)
         {
-            GitProxyType.Specified => proxyOpts.Url,
-            GitProxyType.Auto => this.ResolveAutoProxy(),
-            _ => null
-        };
+            case GitProxyType.Specified:
+                proxyUrl = options.Url;
+                break;
+
+            case GitProxyType.Auto:
+                proxyUrl = this.owner.Owner.GetHttpProxy(this.server.Url!);
+                break;
+
+            default:
+                return;
+        }
 
         if (string.IsNullOrEmpty(proxyUrl))
         {
-            return false;
+            return;
         }
 
-        if (!Uri.TryCreate(proxyUrl, UriKind.Absolute, out var parsed))
+        // A proxy without a scheme ("host:port") is an http proxy
+        string withScheme = proxyUrl.Contains("://", StringComparison.Ordinal) ? proxyUrl : "http://" + proxyUrl;
+
+        if (!GitNetUrl.TryParseHttpUrl(withScheme, out var parsed) || parsed.Host.Length == 0)
         {
-            throw new GitNetException($"Invalid proxy URL: '{proxyUrl}'");
+            throw new GitNetException($"invalid URL: '{proxyUrl}'");
         }
 
         this.proxy.Url = parsed;
-        proxyUri = parsed;
-        return true;
+        this.currentProxy = new Uri(parsed.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped), UriKind.Absolute);
     }
 
-    /// <summary>
-    /// Auto-proxy resolution. Not implemented; a system WebProxy or a callback could be hooked in here.
-    /// </summary>
-    private string? ResolveAutoProxy()
-    {
-        return null;
+    // ---------------------------------------------------------------------
+    // Certificates
+    // ---------------------------------------------------------------------
 
-        // TODO: stub
+    /// <summary>
+    /// Asks the certificate check callback about the server's certificate.
+    /// </summary>
+    private bool ValidateCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
+    {
+        bool valid = errors == SslPolicyErrors.None;
+        string host = (sender as HttpRequestMessage)?.RequestUri?.Host ?? this.server.Url?.Host ?? "";
+
+        if (this.owner.connectOptions.Callbacks == null || certificate == null)
+        {
+            if (!valid)
+            {
+                Volatile.Write(ref this.certificateFailure, new GitNetCertificateException($"the SSL certificate is invalid for {host}: {errors}"));
+            }
+
+            return valid;
+        }
+
+        GitCertificateCheckResult result;
+
+        var certificate2 = certificate as X509Certificate2;
+        bool ownsCertificate = certificate2 == null;
+
+        try
+        {
+            certificate2 ??= X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
+
+            result = this.owner.CertificateCheck(new GitCertificateX509(certificate2, chain, errors), valid, host);
+        }
+        catch (Exception e)
+        {
+            Volatile.Write(ref this.certificateFailure, e);
+            return false;
+        }
+        finally
+        {
+            if (ownsCertificate)
+            {
+                certificate2?.Dispose();
+            }
+        }
+
+        switch (result)
+        {
+            case GitCertificateCheckResult.Accept:
+                return true;
+
+            case GitCertificateCheckResult.Reject:
+                Volatile.Write(ref this.certificateFailure, new GitNetCertificateException($"user rejected certificate for {host}"));
+                return false;
+
+            default:
+                if (!valid)
+                {
+                    Volatile.Write(ref this.certificateFailure, new GitNetCertificateException($"the SSL certificate is invalid for {host}: {errors}"));
+                }
+
+                return valid;
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -394,87 +501,64 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
     // ---------------------------------------------------------------------
 
     /// <summary>
-    /// Inspects a response and decides whether to:
-    ///   • treat it as complete (returns true),
-    ///   • follow a redirect (mutates _server.Url, returns false), or
-    ///   • initiate / retry auth (mutates _server.Credential, returns false).
-    ///
-    /// Throws on unrecoverable errors.
-    ///
-    /// allowReplay=true  → used during the header-reading loop (GET, or POST
-    ///                     before body has been fully sent).
-    /// allowReplay=false → used after the body has been sent (POST response);
-    ///                     redirect / auth errors are fatal here.
+    /// Decides whether the response is the one we want (true), or whether a redirect or authentication challenge
+    /// was handled and the request should be sent again (false). Throws on errors.
     /// </summary>
-    private bool HandleResponse(
-        HttpResponseMessage response,
-        HttpService service,
-        bool isInitialService,
-        bool allowReplay)
+    /// <remarks>
+    /// Bodies are buffered before they are sent, so every request can be replayed.
+    /// </remarks>
+    private async ValueTask<bool> HandleResponseAsync(HttpResponseMessage response, HttpService service, CancellationToken cancellationToken)
     {
         var status = response.StatusCode;
 
-        // --- Redirects ---------------------------------------------------
-        if (IsRedirect(response.StatusCode))
+        if (IsRedirect(status))
         {
-            if (!allowReplay)
+            var location = response.Headers.Location ?? throw new GitNetException("redirect without location");
+
+            var previous = this.server.Url!;
+
+            this.server.Url = GitNetUrl.ApplyRedirect(previous, location.OriginalString, this.AllowRedirect(service), service.PathAndQuery);
+
+            // Credentials belong to the server that asked for them; a redirect to another server starts over
+            if (Uri.Compare(previous, this.server.Url, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) != 0)
             {
-                throw new GitNetException("Unexpected HTTP redirect!");
+                this.server.ResetCredential();
             }
 
-            var location = response.Headers.Location
-                           ?? throw new GitNetException("HTTP Redirect without location!");
-
-            // Update the server URL to the redirect destination, minus the service path.
-            // Same-host redirects are always followed; FollowRedirects decides about other hosts.
-            this.server.Url = GitNetUrl.ApplyRedirect(
-                this.server.Url!,
-                location.OriginalString,
-                this.AllowRedirect(isInitialService),
-                service.PathAndQuery);
-
-            return false; // not complete – caller should replay
+            return false;
         }
 
-        // --- Auth --------------------------------------------------------
-        if (allowReplay)
+        switch (status)
         {
-            switch (status)
-            {
-                case HttpStatusCode.Unauthorized:
-                    this.HandleRemoteAuth(response);
-                    return false;
-                case HttpStatusCode.ProxyAuthenticationRequired:
-                    this.HandleProxyAuth(response);
-                    return false;
-            }
+            case HttpStatusCode.Unauthorized:
+                await this.HandleAuthAsync(this.server, response.Headers.WwwAuthenticate, cancellationToken).ConfigureAwait(false);
+                return false;
+
+            case HttpStatusCode.ProxyAuthenticationRequired:
+                await this.HandleAuthAsync(this.proxy, response.Headers.ProxyAuthenticate, cancellationToken).ConfigureAwait(false);
+                return false;
+
+            case HttpStatusCode.OK:
+                break;
+
+            default:
+                throw new GitNetException($"unexpected http status code: {(int)status}");
         }
 
-        if (status is HttpStatusCode.Unauthorized or HttpStatusCode.ProxyAuthenticationRequired)
-        {
-            throw new GitNetAuthException("Unexpected authentication failure");
-        }
-
-        // --- Success -----------------------------------------------------
-        if (status != HttpStatusCode.OK)
-        {
-            throw new GitNetException($"Unexpected HTTP status code: {status}");
-        }
-
-        // Validate Content-Type
+        // The response must have a Content-Type that matches the service's expected type
         string? contentType = response.Content.Headers.ContentType?.MediaType;
 
         if (string.IsNullOrEmpty(contentType))
         {
-            throw new GitNetException("no Content-Type header in response");
+            throw new GitNetException("no content-type header in response");
         }
 
         if (!string.Equals(contentType, service.ResponseContentType, StringComparison.OrdinalIgnoreCase))
         {
-            throw new GitNetException($"Invalid Content-Type: '{contentType}'");
+            throw new GitNetException($"invalid content-type: '{contentType}'");
         }
 
-        return true; // complete
+        return true;
     }
 
     private static bool IsRedirect(HttpStatusCode code)
@@ -486,139 +570,160 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
             or HttpStatusCode.PermanentRedirect;
     }
 
-    private bool AllowRedirect(bool isInitialService)
+    /// <summary>
+    /// Whether the redirect may go to another host.
+    /// </summary>
+    private bool AllowRedirect(HttpService service)
     {
         return this.owner.connectOptions.FollowRedirects switch
         {
-            GitRemoteRedirectType.Initial => isInitialService,
+            GitRemoteRedirectType.Initial => service.IsInitial,
             GitRemoteRedirectType.All => true,
             _ => false
         };
     }
 
     // ---------------------------------------------------------------------
-    // Auth handling
+    // Authentication
     // ---------------------------------------------------------------------
 
-    private void HandleRemoteAuth(HttpResponseMessage response)
+    private async ValueTask HandleAuthAsync(
+        HttpServer target,
+        HttpHeaderValueCollection<AuthenticationHeaderValue> challenges,
+        CancellationToken cancellationToken)
     {
-        var (schemeTypes, credTypes) = ParseWwwAuthenticateChallenges(response.Headers.WwwAuthenticate);
+        var (schemes, allowedTypes) = ParseAuthChallenges(challenges);
+        string targetName = target.Target == GitCredentialTarget.Remote ? "remote" : "proxy";
 
-        if (credTypes == default)
+        if (allowedTypes == 0)
         {
-            throw new GitNetAuthException("Server requires authentication that we do not support!");
+            // Some servers (Forgejo, Gitea) leave out the challenge when they reject a credential, to stop clients
+            // from asking again, so a rejected credential is reported as failed authentication here.
+            if (target.Credential != null)
+            {
+                throw new GitNetAuthException($"{targetName} authentication failed: the credentials were rejected");
+            }
+
+            throw new GitNetAuthException(
+                target.Target == GitCredentialTarget.Remote
+                    ? "server requires authentication that we do not support"
+                    : "proxy requires authentication that we do not support");
         }
 
-        var callbacks = this.owner.connectOptions.Callbacks;
+        // A challenge after we sent a credential means it was rejected
+        var rejected = target.Credential;
+        target.Credential = null;
 
-        this.server.Credential = this.AcquireCredential(
-            ref this.server,
-            "remote",
-            callbacks != null ? callbacks.Credentials : null,
-            credTypes);
+        var url = target.Url ?? throw new InvalidOperationException($"No {targetName} URL to authenticate against.");
+        string? userInfo = url.UserInfo.Length > 0 ? url.UserInfo : null;
 
-        this.server.AuthSchemeTypes = schemeTypes;
-    }
-
-    private void HandleProxyAuth(HttpResponseMessage response)
-    {
-        var (schemeTypes, credTypes) =
-            ParseProxyAuthenticateChallenges(response.Headers.ProxyAuthenticate);
-
-        if (credTypes == default)
+        // Try credentials given in the URL first, if there are any and the allowed types accept them
+        if ((allowedTypes & GitCredentialType.UserPassPlaintext) != 0 && !target.UrlCredentialPresented && userInfo != null)
         {
-            throw new GitNetAuthException("Proxy requires authentication that we do not support!");
+            target.UrlCredentialPresented = true;
+
+            if (ApplyUrlCredentials(allowedTypes, userInfo) is { } urlCredential)
+            {
+                target.Credential = urlCredential;
+                target.AuthSchemes = schemes;
+                return;
+            }
         }
 
-        this.proxy.Credential = this.AcquireCredential(
-            ref this.proxy,
-            "proxy",
-            this.owner.connectOptions.ProxyOptions?.Credentials is not null
-                ? (_, _, _) => this.owner.connectOptions.ProxyOptions.Credentials
-                : null,
-            credTypes);
+        GitCredentialAcquireCallback? callback = target.Target == GitCredentialTarget.Remote
+            ? this.owner.connectOptions.Callbacks is { } callbacks ? callbacks.GetCredentialsAsync : null
+            : this.owner.connectOptions.ProxyOptions?.Credentials;
 
-        this.proxy.AuthSchemeTypes = schemeTypes;
+        if (callback == null)
+        {
+            throw new GitNetAuthException(rejected == null
+                ? $"{targetName} authentication required but no callback set"
+                : $"{targetName} authentication failed: the credentials in the URL were rejected and no callback is set");
+        }
+
+        target.Attempt++;
+
+        var request = new GitCredentialRequest(
+            url.GetComponents(UriComponents.AbsoluteUri & ~UriComponents.UserInfo, UriFormat.UriEscaped),
+            userInfo != null ? Uri.UnescapeDataString(userInfo.Split(':', 2)[0]) : null,
+            allowedTypes,
+            target.Target,
+            target.Attempt,
+            rejected);
+
+        var credential = await callback(request, cancellationToken).ConfigureAwait(false);
+
+        if (credential == null)
+        {
+            throw new GitNetAuthException(rejected == null
+                ? $"{targetName} authentication required but no credentials were given"
+                : $"{targetName} authentication failed: the credentials were rejected");
+        }
+
+        if (!credential.IsAllowed(allowedTypes))
+        {
+            throw new GitNetAuthException(
+                $"the credential callback returned a {credential.Type} credential, but the {targetName} accepts {allowedTypes}");
+        }
+
+        target.Credential = credential;
+        target.AuthSchemes = schemes;
     }
 
     /// <summary>
-    /// Tries URL-embedded credentials first, then falls back to the credential-acquire callback.
+    /// Builds a credential from the user info of a URL, if the allowed types accept it.
     /// </summary>
-    private GitCredential AcquireCredential(
-        ref HttpServer server,
-        string serverType,
-        Func<string, string?, GitCredentialType, GitCredential?>? callback,
-        GitCredentialType allowedTypes)
+    private static GitCredential? ApplyUrlCredentials(GitCredentialType allowedTypes, string userInfo)
     {
-        // 1. Try credentials embedded in the URL (username:password@host).
-        if ((allowedTypes & GitCredentialType.UserPassPlaintext) != 0
-            && !server.UrlCredentialPresented
-            && server.Url is { } url
-            && !string.IsNullOrEmpty(url.UserInfo))
+        string[] parts = userInfo.Split(':', 2);
+        string username = Uri.UnescapeDataString(parts[0]);
+        string password = parts.Length > 1 ? Uri.UnescapeDataString(parts[1]) : "";
+
+        if ((allowedTypes & GitCredentialType.UserPassPlaintext) != 0)
         {
-            server.UrlCredentialPresented = true;
-
-            string[] parts = url.UserInfo.Split(':', 2);
-            string username = Uri.UnescapeDataString(parts[0]);
-            string password = parts.Length > 1
-                ? Uri.UnescapeDataString(parts[1])
-                : string.Empty;
-
-            return GitCredential.CreatePlaintextUserPass(username, password);
+            return new GitUserPassCredential(username, password);
         }
 
-        // 2. Ask the caller-supplied callback. The URL is passed without user info so the
-        // password embedded in it (if any) is not handed out.
-        var serverUrl = server.Url!;
-        string? usernameFromUrl = serverUrl.UserInfo.Length > 0
-            ? Uri.UnescapeDataString(serverUrl.UserInfo.Split(':', 2)[0])
-            : null;
+        if ((allowedTypes & GitCredentialType.Default) != 0 && username.Length == 0 && password.Length == 0)
+        {
+            return new GitDefaultCredential();
+        }
 
-        var cred = callback?.Invoke(
-            serverUrl.GetComponents(UriComponents.AbsoluteUri & ~UriComponents.UserInfo, UriFormat.UriEscaped),
-            string.IsNullOrEmpty(usernameFromUrl) ? null : usernameFromUrl,
-            allowedTypes);
-
-        return cred ?? throw new GitNetAuthException($"{serverType} authentication required but no callback set");
+        return null;
     }
 
-    // ---------------------------------------------------------------------
-    // WWW-Authenticate / Proxy-Authenticate parsing
-    // ---------------------------------------------------------------------
-
-    private static (HttpAuthSchemeType schemeTypes, GitCredentialType credTypes) ParseWwwAuthenticateChallenges(
-        HttpHeaderValueCollection<AuthenticationHeaderValue> headers)
-    {
-        return ParseAuthChallenges(headers);
-    }
-
-    private static (HttpAuthSchemeType schemeTypes, GitCredentialType credTypes) ParseProxyAuthenticateChallenges(
-        HttpHeaderValueCollection<AuthenticationHeaderValue> headers)
-    {
-        return ParseAuthChallenges(headers);
-    }
-
-    private static (HttpAuthSchemeType schemeTypes, GitCredentialType credTypes) ParseAuthChallenges(
-        HttpHeaderValueCollection<AuthenticationHeaderValue> headers)
+    /// <summary>
+    /// Works out which credential types the offered schemes accept.
+    /// </summary>
+    internal static (HttpAuthSchemeType schemeTypes, GitCredentialType credTypes) ParseAuthChallenges(
+        IEnumerable<AuthenticationHeaderValue> challenges)
     {
         var schemeTypes = HttpAuthSchemeType.None;
-        GitCredentialType credTypes = default;
+        GitCredentialType credTypes = 0;
 
-        foreach (var header in headers)
+        foreach (var challenge in challenges)
         {
-            switch (header.Scheme.ToUpperInvariant())
+            switch (challenge.Scheme.ToUpperInvariant())
             {
-                case "NEGOTIATE":
-                    schemeTypes |= HttpAuthSchemeType.Negotiate;
-                    credTypes |= GitCredentialType.Default;
-                    break;
-                case "NTLM":
-                    schemeTypes |= HttpAuthSchemeType.Ntlm;
-                    credTypes |= GitCredentialType.UserPassPlaintext;
-                    break;
                 case "BASIC":
                     schemeTypes |= HttpAuthSchemeType.Basic;
                     credTypes |= GitCredentialType.UserPassPlaintext;
+                    break;
+
+                case "DIGEST":
+                    // Not handled here; .NET performs Digest authentication
+                    schemeTypes |= HttpAuthSchemeType.Digest;
+                    credTypes |= GitCredentialType.UserPassPlaintext;
+                    break;
+
+                case "NTLM":
+                    schemeTypes |= HttpAuthSchemeType.Ntlm;
+                    credTypes |= GitCredentialType.UserPassPlaintext | GitCredentialType.Default;
+                    break;
+
+                case "NEGOTIATE":
+                    schemeTypes |= HttpAuthSchemeType.Negotiate;
+                    credTypes |= GitCredentialType.UserPassPlaintext | GitCredentialType.Default;
                     break;
             }
         }
@@ -627,237 +732,102 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
     }
 
     // =====================================================================
-    // Inner stream classes
+    // Helper types
     // =====================================================================
 
-    // ---------------------------------------------------------------------
-    // GET requests: HttpGetStream
-    // ---------------------------------------------------------------------
-
     /// <summary>
-    /// Stream returned for GET-based service calls (UploadPackLS, ReceivePackLS).
-    /// On the first Read(), it sends the GET request and begins streaming the
-    /// response body; subsequent Read()s continue reading that body.
+    /// Per-endpoint state, for the server or the proxy.
     /// </summary>
-    private sealed class HttpGetStream : Stream
+    private sealed class HttpServer(GitCredentialTarget target)
     {
-        private readonly GitSmartHttpSubTransport transport;
-        private readonly HttpService service;
+        public GitCredentialTarget Target { get; } = target;
 
-        private HttpStreamState state = HttpStreamState.None;
-        private int replayCount;
-        private Stream? responseBody;
-        private HttpResponseMessage? activeResponse;
+        /// <summary>The endpoint's URL, including any user info.</summary>
+        public Uri? Url { get; set; }
 
-        public HttpGetStream(GitSmartHttpSubTransport transport, HttpService service)
-        {
-            this.transport = transport;
-            this.service = service;
-        }
+        /// <summary>The credential to authenticate with, if a challenge asked for one.</summary>
+        public GitCredential? Credential { get; set; }
 
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush()
-        {
-        }
-
-        public override long Seek(long offset, SeekOrigin origin)
-        {
-            throw new NotSupportedException();
-        }
-
-        public override void SetLength(long value)
-        {
-            throw new NotSupportedException();
-        }
-
-        public override void Write(byte[] buffer, int offset, int count)
-        {
-            throw new NotSupportedException();
-        }
+        /// <summary>The schemes offered by the last challenge.</summary>
+        public HttpAuthSchemeType AuthSchemes { get; set; }
 
         /// <summary>
-        /// Sends the GET request, handles auth and redirect replay, then streams the body to the caller.
+        /// True once the credentials embedded in the URL were tried, so they are not resubmitted on every challenge.
         /// </summary>
-        public override int Read(byte[] buffer, int offset, int count)
+        public bool UrlCredentialPresented { get; set; }
+
+        /// <summary>How many times the credential callback was asked.</summary>
+        public int Attempt { get; set; }
+
+        public void ResetCredential()
         {
-            if (this.state == HttpStreamState.None)
-            {
-                this.state = HttpStreamState.SendingRequest;
-                this.replayCount = 0;
-            }
-
-            // Replay loop: send request, handle redirects and auth challenges.
-            while (this.state == HttpStreamState.SendingRequest
-                   && this.replayCount < ReplayMax)
-            {
-                this.activeResponse?.Dispose();
-                this.responseBody?.Dispose();
-
-                var request = this.transport.BuildRequest(this.service);
-                var response = this.transport.HttpClient.Send(request, HttpCompletionOption.ResponseHeadersRead);
-
-                bool complete = this.transport.HandleResponse(
-                    response,
-                    this.service,
-                    this.service.IsInitial,
-                    true);
-
-                if (complete)
-                {
-                    this.activeResponse = response;
-                    this.responseBody = response.Content.ReadAsStream();
-                    this.state = HttpStreamState.ReceivingResponse;
-                    break;
-                }
-
-                // Not complete: redirect or auth update applied; retry.
-                response.Dispose();
-                this.replayCount++;
-            }
-
-            if (this.state == HttpStreamState.SendingRequest)
-            {
-                throw new GitNetException("Too many redirects or authentication replays!");
-            }
-
-            // Stream the body to the caller.
-            return this.responseBody!.Read(buffer, offset, count);
+            this.Credential = null;
+            this.AuthSchemes = HttpAuthSchemeType.None;
+            this.Attempt = 0;
         }
 
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        public void Reset()
         {
-            if (this.state == HttpStreamState.None)
-            {
-                this.state = HttpStreamState.SendingRequest;
-                this.replayCount = 0;
-            }
-
-            // Replay loop: send request, handle redirects and auth challenges.
-            while (this.state == HttpStreamState.SendingRequest && this.replayCount < ReplayMax)
-            {
-                if (this.responseBody is { } body)
-                {
-                    await body.DisposeAsync();
-                }
-
-                this.activeResponse?.Dispose();
-
-                var request = this.transport.BuildRequest(this.service);
-                var response = await this.transport.HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-
-                try
-                {
-                    bool complete = this.transport.HandleResponse(
-                        response,
-                        this.service,
-                        this.service.IsInitial,
-                        true);
-
-                    if (complete)
-                    {
-                        this.activeResponse = response;
-                        this.responseBody = await response.Content.ReadAsStreamAsync(cancellationToken);
-                        this.state = HttpStreamState.ReceivingResponse;
-                        break;
-                    }
-                }
-                catch
-                {
-                    this.activeResponse = null;
-                    response.Dispose();
-                    throw;
-                }
-
-                // Not complete: redirect or auth update applied; retry.
-                response.Dispose();
-                this.replayCount++;
-            }
-
-            if (this.state == HttpStreamState.SendingRequest)
-            {
-                throw new GitNetException("Too many redirects or authentication replays!");
-            }
-
-            // Stream the body to the caller.
-            return await this.responseBody!.ReadAsync(buffer, cancellationToken);
-        }
-
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        {
-            return this.ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                this.responseBody?.Dispose();
-                this.activeResponse?.Dispose();
-
-                this.responseBody = null;
-                this.activeResponse = null;
-            }
-
-            base.Dispose(disposing);
-        }
-
-        public override async ValueTask DisposeAsync()
-        {
-            if (this.responseBody is { } body)
-            {
-                await body.DisposeAsync();
-            }
-
-            this.activeResponse?.Dispose();
-
-            this.responseBody = null;
-            this.activeResponse = null;
+            this.ResetCredential();
+            this.UrlCredentialPresented = false;
+            this.Url = null;
         }
     }
 
-    // ---------------------------------------------------------------------
-    // POST requests: HttpPostStream
-    // ---------------------------------------------------------------------
+    /// <summary>
+    /// Gives the handler the chosen credential for the schemes it performs itself (NTLM, Negotiate, Digest; and
+    /// everything for proxies and <see cref="GitNetworkCredential"/>).
+    /// </summary>
+    private sealed class CredentialAdapter(HttpServer server) : ICredentials
+    {
+        public NetworkCredential? GetCredential(Uri uri, string authType)
+        {
+            bool isBasic = string.Equals(authType, "Basic", StringComparison.OrdinalIgnoreCase);
+            bool isConnectionBased = string.Equals(authType, "NTLM", StringComparison.OrdinalIgnoreCase)
+                                     || string.Equals(authType, "Negotiate", StringComparison.OrdinalIgnoreCase);
+
+            return server.Credential switch
+            {
+                GitNetworkCredential network => network.Credentials.GetCredential(uri, authType),
+
+                // Basic for the git server is sent by BuildRequest
+                GitUserPassCredential userPass when !(isBasic && server.Target == GitCredentialTarget.Remote)
+                    => new NetworkCredential(userPass.Username, userPass.Password),
+
+                GitDefaultCredential when isConnectionBased => CredentialCache.DefaultNetworkCredentials,
+
+                _ => null
+            };
+        }
+    }
 
     /// <summary>
-    /// Stream returned for POST-based service calls (UploadPack, ReceivePack).
-    ///
-    /// The protocol has two phases:
-    ///   Write phase: the caller writes the complete request body (or streams
-    ///                it chunk by chunk when Chunked = true).
-    ///   Read phase:  after all writes are done the caller reads the response
-    ///                body via Read().
+    /// Routes each request through the proxy chosen by <see cref="LookupProxy"/>.
     /// </summary>
-    private sealed class HttpPostStream : Stream
+    private sealed class GitHttpProxy(GitSmartHttpSubTransport transport) : IWebProxy
     {
-        private readonly GitSmartHttpSubTransport transport;
-        private readonly HttpService service;
+        private readonly CredentialAdapter credentials = new(transport.proxy);
 
-        private HttpStreamState state = HttpStreamState.None;
-        private int replayCount;
-
-        // Accumulates the request body for non-chunked POSTs.
-        private readonly RecyclableMemoryStream requestBuffer = GitRepository.StreamManager.GetStream("HTTP Post Buffer");
-
-        // The response body stream, populated once the POST is sent.
-        private Stream? responseBody;
-        private HttpResponseMessage? activeResponse;
-
-        public HttpPostStream(GitSmartHttpSubTransport transport, HttpService service)
+        public ICredentials? Credentials
         {
-            this.transport = transport;
-            this.service = service;
+            get => this.credentials;
+            set => throw new NotSupportedException();
         }
+
+        public Uri? GetProxy(Uri destination) => transport.currentProxy;
+
+        public bool IsBypassed(Uri host) => transport.currentProxy == null;
+    }
+
+    /// <summary>
+    /// The stream returned for each service call. For POST services the request body is written first and buffered;
+    /// the first read sends the request (GET or POST) and then streams the response body.
+    /// </summary>
+    private sealed class HttpStream(GitSmartHttpSubTransport transport, HttpService service) : Stream
+    {
+        private RecyclableMemoryStream? requestBuffer;
+        private HttpResponseMessage? response;
+        private Stream? responseBody;
 
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -870,157 +840,39 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
             set => throw new NotSupportedException();
         }
 
-        public override long Seek(long offset, SeekOrigin origin)
-        {
-            throw new NotSupportedException();
-        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
-        public override void SetLength(long value)
-        {
-            throw new NotSupportedException();
-        }
+        public override void SetLength(long value) => throw new NotSupportedException();
 
         public override void Flush()
         {
         }
 
-        /// <summary>
-        /// Accepts the POST body. On the first call this also negotiates the connection (handles the probe, auth and
-        /// redirects).
-        /// </summary>
-        public override void Write(byte[] buffer, int offset, int count)
+        public override void Write(byte[] buffer, int offset, int count) => this.Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
         {
-            // Buffer the incoming data regardless of state.
-            this.requestBuffer.Write(buffer, offset, count);
-
-            // On the very first Write() call we open the connection, run the
-            // NTLM probe if needed, and send the actual POST headers.
-            // Subsequent Write()s just accumulate into _requestBuffer.
-            if (this.state != HttpStreamState.None)
+            if (service.Method != HttpMethod.Post)
             {
-                return;
+                throw new NotSupportedException($"The {service.PathAndQuery} service does not take a request body.");
             }
 
-            // Replay loop: repeats the request for redirects and authentication challenges
-            while (this.state == HttpStreamState.None && this.replayCount < ReplayMax)
+            if (this.response != null)
             {
-                // Send a "probe" packet for connection-based auth (NTLM /
-                // Negotiate) so we can authenticate the connection before
-                // committing the full body.
-                if (this.NeedsProbe())
-                {
-                    this.SendProbe();
-                }
-
-                // expect: 100-continue path
-                if (ExpectContinue)
-                {
-                    // Build and send the real POST request.
-                    var body = this.BuildPostContent();
-                    var request = this.transport.BuildRequest(this.service, body);
-
-                    using var response = this.transport.HttpClient.Send(request, HttpCompletionOption.ResponseHeadersRead);
-
-                    int status = (int)response.StatusCode;
-
-                    if (status == (int)HttpStatusCode.Continue)
-                    {
-                        // Server said 100-continue; proceed to body phase.
-                        this.state = HttpStreamState.SendingRequest;
-                    }
-                    else
-                    {
-                        // Some other response (401, redirect, …) – handle it
-                        // and retry if appropriate.
-                        bool complete = this.transport.HandleResponse(response, this.service, this.service.IsInitial, true);
-
-                        if (complete)
-                        {
-                            this.state = HttpStreamState.SendingRequest;
-                        }
-                    }
-                }
-                else
-                {
-                    this.state = HttpStreamState.SendingRequest;
-                }
-
-                this.replayCount++;
+                throw new InvalidOperationException("The request was already sent.");
             }
 
-            if (this.state == HttpStreamState.None)
-            {
-                throw new GitNetException("Too many redirects or authentication replays!");
-            }
+            this.requestBuffer ??= GitRepository.StreamManager.GetStream("HTTP Post Buffer");
+            this.requestBuffer.Write(buffer);
         }
 
-        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Buffer the incoming data regardless of state.
-            this.requestBuffer.Write(buffer.Span);
+            this.Write(buffer.Span);
 
-            // On the very first Write() call we open the connection, run the
-            // NTLM probe if needed, and send the actual POST headers.
-            // Subsequent Write()s just accumulate into _requestBuffer.
-            if (this.state != HttpStreamState.None)
-            {
-                return;
-            }
-
-            // Replay loop: repeats the request for redirects and authentication challenges
-            while (this.state == HttpStreamState.None && this.replayCount < ReplayMax)
-            {
-                // Send a "probe" packet for connection-based auth (NTLM /
-                // Negotiate) so we can authenticate the connection before
-                // committing the full body.
-                if (this.NeedsProbe())
-                {
-                    await this.SendProbeAsync(cancellationToken).ConfigureAwait(false);
-                }
-
-                // Build and send the real POST request.
-                var body = this.BuildPostContent();
-                var request = this.transport.BuildRequest(this.service, body);
-
-                // expect: 100-continue path
-                if (ExpectContinue)
-                {
-                    using var response = await this.transport.HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                        .ConfigureAwait(false);
-
-                    int status = (int)response.StatusCode;
-
-                    if (status == (int)HttpStatusCode.Continue)
-                    {
-                        // Server said 100-continue; proceed to body phase.
-                        this.state = HttpStreamState.SendingRequest;
-                    }
-                    else
-                    {
-                        // Some other response (401, redirect, …) – handle it
-                        // and retry if appropriate.
-                        bool complete = this.transport.HandleResponse(response, this.service, this.service.IsInitial, true);
-
-                        if (complete)
-                        {
-                            this.state = HttpStreamState.SendingRequest;
-                        }
-                    }
-                }
-                else
-                {
-                    this.state = HttpStreamState.SendingRequest;
-                }
-
-                this.replayCount++;
-            }
-
-            if (this.state == HttpStreamState.None)
-            {
-                throw new GitNetException("Too many redirects or authentication replays!");
-            }
+            return ValueTask.CompletedTask;
         }
 
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
@@ -1028,83 +880,27 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
             return this.WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
         }
 
-        /// <summary>
-        /// Reads from the POST response body. On the first call the buffered request is dispatched and the response headers
-        /// are consumed.
-        /// </summary>
         public override int Read(byte[] buffer, int offset, int count)
         {
-            if (this.state == HttpStreamState.SendingRequest)
-            {
-                // Send the accumulated body and obtain the response.
-                var body = this.BuildPostContent();
-                var request = this.transport.BuildRequest(this.service, body);
-
-                var response = this.transport.HttpClient.Send(request, HttpCompletionOption.ResponseHeadersRead);
-
-                try
-                {
-                    bool complete = this.transport.HandleResponse(response, this.service, this.service.IsInitial, false);
-
-                    if (!complete)
-                    {
-                        // allowReplay=false means HandleResponse should have thrown;
-                        // this path should be unreachable.
-                        throw new GitNetException("Unexpected incomplete response after POST body!");
-                    }
-                }
-                catch
-                {
-                    response.Dispose();
-                    throw;
-                }
-
-                this.activeResponse = response;
-                this.responseBody = response.Content.ReadAsStream();
-                this.state = HttpStreamState.ReceivingResponse;
-            }
-
-            return this.responseBody == null ? 0 : this.responseBody!.Read(buffer, offset, count);
+            return this.ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
         }
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            if (this.state == HttpStreamState.SendingRequest)
+            if (this.responseBody == null)
             {
-                // Send the accumulated body and obtain the response.
-                var body = this.BuildPostContent();
-                var request = this.transport.BuildRequest(this.service, body);
+                ReadOnlyMemory<byte> body = default;
 
-                var response = await this.transport.HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                    .ConfigureAwait(false);
-
-                try
+                if (this.requestBuffer is { } requestBuffer)
                 {
-                    bool complete = this.transport.HandleResponse(response, this.service, this.service.IsInitial, false);
-
-                    if (!complete)
-                    {
-                        // allowReplay=false means HandleResponse should have thrown;
-                        // this path should be unreachable.
-                        throw new GitNetException("Unexpected incomplete response after POST body!");
-                    }
-                }
-                catch
-                {
-                    response.Dispose();
-                    throw;
+                    body = requestBuffer.GetBuffer().AsMemory(0, checked((int)requestBuffer.Length));
                 }
 
-                this.activeResponse = response;
-                this.responseBody = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-                this.state = HttpStreamState.ReceivingResponse;
+                this.response = await transport.SendAsync(service, body, cancellationToken).ConfigureAwait(false);
+                this.responseBody = await this.response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            var responseBody = this.responseBody;
-
-            return responseBody == null
-                ? 0
-                : await responseBody.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            return await this.responseBody.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
         }
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
@@ -1112,119 +908,17 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
             return this.ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
         }
 
-        /// <summary>
-        /// Whether the server has demanded NTLM or Negotiate auth, which requires a connection-level handshake before the
-        /// real body can be sent.
-        /// </summary>
-        private bool NeedsProbe()
-        {
-            return (this.transport.server.AuthSchemeTypes &
-                    (HttpAuthSchemeType.Ntlm | HttpAuthSchemeType.Negotiate)) != 0;
-        }
-
-        private static readonly byte[] ProbeBody = [.. "0000"u8];
-
-        /// <summary>
-        /// Sends a minimal POST body ("0000") so the server can authenticate the connection for NTLM / Negotiate, without
-        /// committing the full payload yet.
-        /// </summary>
-        private void SendProbe()
-        {
-            var probeContent = new ByteArrayContent(ProbeBody);
-            probeContent.Headers.ContentType = new MediaTypeHeaderValue(this.service.RequestContentType!);
-
-            var probeRequest = this.transport.BuildRequest(this.service, probeContent);
-
-            using var probeResponse = this.transport.HttpClient.Send(probeRequest, HttpCompletionOption.ResponseHeadersRead);
-
-            // Drain the probe response body. (Is this even necessary?)
-            using (var responseStream = probeResponse.Content.ReadAsStream())
-            {
-                byte[] array = ArrayPool<byte>.Shared.Rent(128 * 1024);
-                try
-                {
-                    while (responseStream.Read(array, 0, array.Length) > 0)
-                    {
-                    }
-                }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(array);
-                }
-            }
-
-            // Run auth / redirect handling; further replays are allowed.
-            this.transport.HandleResponse(probeResponse, this.service, this.service.IsInitial, true);
-        }
-
-        private async Task SendProbeAsync(CancellationToken cancellationToken)
-        {
-            var probeContent = new ByteArrayContent(ProbeBody);
-            probeContent.Headers.ContentType = new MediaTypeHeaderValue(this.service.RequestContentType!);
-
-            var probeRequest = this.transport.BuildRequest(this.service, probeContent);
-
-            using var probeResponse = await this.transport.HttpClient.SendAsync(
-                probeRequest,
-                HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken).ConfigureAwait(false);
-
-            // Drain the probe response body. (Is this even necessary?)
-            await using (var responseStream = await probeResponse.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
-            {
-                byte[] array = ArrayPool<byte>.Shared.Rent(128 * 1024);
-                try
-                {
-                    Memory<byte> memory = array;
-
-                    while (await responseStream.ReadAsync(memory, cancellationToken).ConfigureAwait(false) > 0)
-                    {
-                    }
-                }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(array);
-                }
-            }
-
-            // Run auth / redirect handling; further replays are allowed.
-            this.transport.HandleResponse(probeResponse, this.service, this.service.IsInitial, true);
-        }
-
-        /// <summary>
-        /// Wraps the buffered request bytes in the appropriate HttpContent,
-        /// respecting chunked vs. fixed-length transfer.
-        /// </summary>
-        private HttpContent BuildPostContent()
-        {
-            var streamBuffer = this.requestBuffer;
-
-            HttpContent content;
-            if (this.service.Chunked)
-            {
-                streamBuffer.Position = 0;
-                content = new StreamContent(streamBuffer);
-            }
-            else
-            {
-                byte[] data = streamBuffer.ToArray();
-                content = new ByteArrayContent(data);
-                content.Headers.ContentLength = data.Length;
-            }
-
-            content.Headers.ContentType =
-                new MediaTypeHeaderValue(this.service.RequestContentType!);
-
-            return content;
-        }
-
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
                 this.responseBody?.Dispose();
-                this.activeResponse?.Dispose();
-                this.requestBuffer.Dispose();
+                this.response?.Dispose();
+                this.requestBuffer?.Dispose();
+
+                this.responseBody = null;
+                this.response = null;
+                this.requestBuffer = null;
             }
 
             base.Dispose(disposing);

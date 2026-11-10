@@ -1,13 +1,12 @@
 ﻿using System.Collections;
-using System.Collections.Immutable;
-using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 
 using JetBrains.Annotations;
 
+using SharpGit2.Managed.Index;
+using SharpGit2.Managed.Internal;
+
 namespace SharpGit2.Managed;
 
-[PublicAPI]
 internal enum GitDiffOrigin
 {
     Unknown = 0,
@@ -387,99 +386,422 @@ public enum GitDeltaType
     Conflicted
 }
 
+/// <summary>
+/// One side of a <see cref="GitDiffDelta"/>.
+/// </summary>
+/// <remarks>
+/// Despite its name, this can be a regular file, a symbolic link, a submodule commit or a tree (when type changes
+/// or ignored and untracked directories are tracked).
+/// </remarks>
 [PublicAPI]
 public struct GitDiffFile
 {
+    /// <summary>
+    /// The id of the item, or zeros for the absent side of a delta (like the old side of an added file) or when it
+    /// isn't known yet (see <see cref="GitDiffFlags.ValidID"/>).
+    /// </summary>
     public GitObjectID Id;
-    public string? Path;
+
+    /// <summary>The path of the item, relative to the working directory.</summary>
+    public string Path;
+
+    /// <summary>The size of the item in bytes (see <see cref="GitDiffFlags.ValidSize"/>).</summary>
     public long Size;
+
     public GitDiffFlags Flags;
+
+    /// <summary>Roughly the <c>stat</c> mode of the item, restricted to the <see cref="GitFileMode"/> values.</summary>
     public GitFileMode Mode;
+
+    /// <summary>
+    /// The number of hex digits of <see cref="Id"/> that are known: the full length, unless the delta was read from a
+    /// patch with abbreviated ids.
+    /// </summary>
     public ushort IdAbbreviation;
 }
 
+/// <summary>
+/// A change to one entry: a pair of an old and a new <see cref="GitDiffFile"/>.
+/// </summary>
+/// <remarks>
+/// The old side is absent for an added file and the new side for a deleted one. What "old" and "new" are depends on
+/// what was compared; <see cref="GitDiffOptionFlags.Reverse"/> swaps them.
+/// </remarks>
 [PublicAPI]
 public sealed class GitDiffDelta
 {
-    public GitDeltaType Status { get; }
+    // Clears the internal flags: the public flags are the low 16 bits
+    private const uint PublicFlagsMask = 0x00FFFF;
 
-    public GitDiffFlags Flags { get; }
+    internal GitDiffFile oldFile;
+    internal GitDiffFile newFile;
 
-    public ushort Similarity { get; }
-
-    public ushort FileCount { get; }
-
-    public readonly GitDiffFile OldFile, NewFile;
-
-    private string? GetPath()
+    internal GitDiffDelta()
     {
-        string? path = this.OldFile.Path;
-
-        if (path is null || this.Status is GitDeltaType.Added or GitDeltaType.Renamed or GitDeltaType.Copied)
-        {
-            path = this.NewFile.Path;
-        }
-
-        return path;
     }
 
+    public GitDeltaType Status { get; internal set; }
+
+    public GitDiffFlags Flags { get; internal set; }
+
+    /// <summary>
+    /// For <see cref="GitDeltaType.Renamed"/> and <see cref="GitDeltaType.Copied"/>, how similar the two sides are
+    /// (0 to 100). Zero unless similar files were looked for.
+    /// </summary>
+    public ushort Similarity { get; internal set; }
+
+    /// <summary>The number of sides that exist (1 or 2).</summary>
+    public ushort FileCount { get; internal set; }
+
+    public GitDiffFile OldFile => this.oldFile;
+
+    public GitDiffFile NewFile => this.newFile;
+
+    /// <summary>
+    /// The path that the deltas are sorted by.
+    /// </summary>
+    internal string Path
+    {
+        get
+        {
+            string? path = this.oldFile.Path;
+
+            if (path is null || this.Status is GitDeltaType.Added or GitDeltaType.Renamed or GitDeltaType.Copied)
+            {
+                path = this.newFile.Path;
+            }
+
+            return path;
+        }
+    }
+
+    /// <summary>
+    /// A copy of a delta, without the internal flags.
+    /// </summary>
+    internal GitDiffDelta Duplicate()
+    {
+        var copy = (GitDiffDelta)this.MemberwiseClone();
+        copy.Flags = (GitDiffFlags)((uint)copy.Flags & PublicFlagsMask);
+        return copy;
+    }
+
+    public override string ToString() => $"{this.Status} {this.Path}";
+
+    /// <summary>
+    /// Compares deltas by path, then by status, with or without case sensitivity.
+    /// </summary>
     internal sealed class Comparer : IComparer<GitDiffDelta>
     {
-        public static readonly Comparer CaseSensitive = new(StringComparison.Ordinal);
-        public static readonly Comparer CaseInsensitive = new(StringComparison.OrdinalIgnoreCase);
+        public static readonly Comparer CaseSensitive = new(false);
+        public static readonly Comparer CaseInsensitive = new(true);
 
-        private readonly StringComparison comparison;
+        private readonly bool ignoreCase;
 
-        private Comparer(StringComparison comparison)
+        private Comparer(bool ignoreCase)
         {
-            this.comparison = comparison;
+            this.ignoreCase = ignoreCase;
         }
 
         public int Compare(GitDiffDelta? x, GitDiffDelta? y)
         {
-            if (x is null)
-            {
-                return y is null ? 0 : 1;
-            }
-            else if (y is null)
-            {
-                return -1;
-            }
+            int cmp = GitIndexPath.Compare(x!.Path, y!.Path, this.ignoreCase);
 
-            int cmp = string.Compare(x.GetPath(), y.GetPath(), this.comparison);
+            return cmp != 0 ? cmp : (int)x.Status - (int)y.Status;
+        }
+    }
+
+    /// <summary>
+    /// Compares deltas of an index-to-workdir diff by the old path (the index side), then by status, with or without
+    /// case sensitivity.
+    /// </summary>
+    internal sealed class IndexToWorkDirComparer : IComparer<GitDiffDelta>
+    {
+        public static readonly IndexToWorkDirComparer CaseSensitive = new(false);
+        public static readonly IndexToWorkDirComparer CaseInsensitive = new(true);
+
+        private readonly bool ignoreCase;
+
+        private IndexToWorkDirComparer(bool ignoreCase)
+        {
+            this.ignoreCase = ignoreCase;
+        }
+
+        public int Compare(GitDiffDelta? x, GitDiffDelta? y)
+        {
+            int cmp = GitIndexPath.Compare(x!.oldFile.Path ?? x.newFile.Path, y!.oldFile.Path ?? y.newFile.Path, this.ignoreCase);
 
             return cmp != 0 ? cmp : (int)x.Status - (int)y.Status;
         }
     }
 }
 
+/// <summary>
+/// Counters of the work done to generate a diff.
+/// </summary>
+/// <param name="StatCalls">The number of <c>stat</c> calls.</param>
+/// <param name="OidCalculations">The number of files that were hashed.</param>
 [PublicAPI]
-public sealed class GitDiff : IEnumerable<GitDiffDelta>
-{
-    private readonly GitDiffOrigin Type;
-    private readonly ImmutableArray<GitDiffDelta> _deltas;
+public readonly record struct GitDiffPerformanceData(int StatCalls, int OidCalculations);
 
-    public IEnumerator<GitDiffDelta> GetEnumerator()
+/// <summary>
+/// A list of changes between two trees, indexes or a working directory.
+/// </summary>
+/// <remarks>
+/// The deltas are sorted by path. Make one with <see cref="TreeToTree"/>, <see cref="TreeToIndex"/>,
+/// <see cref="IndexToWorkDir"/>, <see cref="TreeToWorkDir"/>, <see cref="TreeToWorkDirWithIndex"/> or
+/// <see cref="IndexToIndex"/>.
+/// </remarks>
+[PublicAPI]
+public sealed partial class GitDiff : IReadOnlyList<GitDiffDelta>
+{
+    private List<GitDiffDelta> deltas = [];
+    private GitDiffOptions options;
+    private int statCalls;
+    private int oidCalculations;
+
+    private GitDiff(GitRepository? repository, GitDiffOrigin origin)
     {
-        if (this._deltas.IsDefault || this._deltas.Length == 0)
+        this.Repository = repository;
+        this.Origin = origin;
+        this.options = new GitDiffOptions();
+    }
+
+    /// <summary>The repository the diff belongs to, if any.</summary>
+    public GitRepository? Repository { get; }
+
+    internal GitDiffOrigin Origin { get; }
+
+    /// <summary>The options the diff was made with, after the defaults and the configuration were applied.</summary>
+    internal GitDiffOptions Options => this.options;
+
+    internal GitIteratorType OldSource { get; private set; }
+
+    internal GitIteratorType NewSource { get; private set; }
+
+    /// <summary>The number of deltas.</summary>
+    public int Count => this.deltas.Count;
+
+    /// <summary>Gets a delta by its index.</summary>
+    public GitDiffDelta this[int index] => this.deltas[index];
+
+    /// <summary>
+    /// Whether the deltas are sorted case-insensitively.
+    /// </summary>
+    public bool IsSortedIgnoreCase => (this.options.Flags & GitDiffOptionFlags.IgnoreCase) != 0;
+
+    /// <summary>Gets the counters of the work done to generate the diff.</summary>
+    public GitDiffPerformanceData PerformanceData => new(this.statCalls, this.oidCalculations);
+
+    /// <summary>
+    /// The number of deltas with <paramref name="status"/>.
+    /// </summary>
+    public int CountOf(GitDeltaType status)
+    {
+        int count = 0;
+
+        foreach (var delta in this.deltas)
         {
-            return Enumerable.Empty<GitDiffDelta>().GetEnumerator();
+            if (delta.Status == status)
+            {
+                count++;
+            }
         }
 
-        return ((IEnumerable<GitDiffDelta>)ImmutableCollectionsMarshal.AsArray(this._deltas)!).GetEnumerator();
+        return count;
     }
 
-    IEnumerator IEnumerable.GetEnumerator()
+    public IEnumerator<GitDiffDelta> GetEnumerator() => this.deltas.GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+
+    /// <summary>
+    /// Sets the case setting of the diff, and the order its deltas are matched in.
+    /// </summary>
+    private void SetIgnoreCase(bool ignoreCase)
     {
-        return this.GetEnumerator();
+        if (ignoreCase)
+        {
+            this.options.Flags |= GitDiffOptionFlags.IgnoreCase;
+        }
+        else
+        {
+            this.options.Flags &= ~GitDiffOptionFlags.IgnoreCase;
+        }
+
+        this.SortDeltas(ignoreCase ? GitDiffDelta.Comparer.CaseInsensitive : GitDiffDelta.Comparer.CaseSensitive);
     }
 
-    private struct PatchIDArgs
+    /// <summary>
+    /// Sorts with a stable sort, unlike <see cref="List{T}.Sort()"/>.
+    /// </summary>
+    private void SortDeltas(IComparer<GitDiffDelta> comparer)
     {
-        public GitDiff diff;
-        public HashAlgorithm HashContext;
-        public GitObjectID Result;
-        public GitObjectIDType ObjectIDType;
-        public int FirstFile;
+        if (this.deltas.Count > 1)
+        {
+            this.deltas = [.. this.deltas.OrderBy(static d => d, comparer)];
+        }
+    }
+
+    /// <summary>
+    /// Whether the options leave out deltas with this status.
+    /// </summary>
+    internal static bool ShouldSkip(GitDiffOptions? options, GitDiffDelta delta)
+    {
+        var flags = options?.Flags ?? GitDiffOptionFlags.Normal;
+
+        return delta.Status switch
+        {
+            GitDeltaType.Unmodified => (flags & GitDiffOptionFlags.IncludeUnmodified) == 0,
+            GitDeltaType.Ignored => (flags & GitDiffOptionFlags.IncludeIgnored) == 0,
+            GitDeltaType.Untracked => (flags & GitDiffOptionFlags.IncludeUntracked) == 0,
+            GitDeltaType.Unreadable => (flags & GitDiffOptionFlags.IncludeUnreadable) == 0,
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Merges the deltas of <paramref name="from"/> into this diff, the way <c>git diff &lt;tree&gt;</c> combines
+    /// a tree-to-index and an index-to-workdir diff.
+    /// </summary>
+    /// <remarks>
+    /// A path in both diffs gets one delta, from the old side of this diff to the new side of <paramref name="from"/>.
+    /// Deltas that this diff's options leave out (like unmodified files) are dropped.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The diffs differ in case sensitivity or direction.</exception>
+    public void Merge(GitDiff from)
+    {
+        ArgumentNullException.ThrowIfNull(from);
+
+        this.Merge(from, MergeLikeCGit);
+    }
+
+    /// <summary>
+    /// Merges the deltas of a diff into this one.
+    /// </summary>
+    internal void Merge(GitDiff from, Func<GitDiffDelta, GitDiffDelta, GitDiffDelta> merge)
+    {
+        if (from.deltas.Count == 0)
+        {
+            return;
+        }
+
+        bool ignoreCase = (this.options.Flags & GitDiffOptionFlags.IgnoreCase) != 0;
+        bool reversed = (this.options.Flags & GitDiffOptionFlags.Reverse) != 0;
+
+        if (ignoreCase != ((from.options.Flags & GitDiffOptionFlags.IgnoreCase) != 0)
+            || reversed != ((from.options.Flags & GitDiffOptionFlags.Reverse) != 0))
+        {
+            throw new ArgumentException("attempt to merge diffs created with conflicting options", nameof(from));
+        }
+
+        var merged = new List<GitDiffDelta>(this.deltas.Count);
+
+        for (int i = 0, j = 0; i < this.deltas.Count || j < from.deltas.Count;)
+        {
+            var o = i < this.deltas.Count ? this.deltas[i] : null;
+            var f = j < from.deltas.Count ? from.deltas[j] : null;
+
+            // The old paths are compared, and they are never null for generated deltas
+            int cmp = f == null ? -1 : o == null ? 1 : GitIndexPath.Compare(o.oldFile.Path, f.oldFile.Path, ignoreCase);
+
+            GitDiffDelta delta;
+
+            if (cmp < 0)
+            {
+                delta = o!.Duplicate();
+                i++;
+            }
+            else if (cmp > 0)
+            {
+                delta = f!.Duplicate();
+                j++;
+            }
+            else
+            {
+                delta = reversed ? merge(f!, o!) : merge(o!, f!);
+                i++;
+                j++;
+            }
+
+            // The ignore rules of the target may differ from the source's, or the merged delta may be skippable
+            if (ShouldSkip(this.options, delta))
+            {
+                continue;
+            }
+
+            merged.Add(delta);
+        }
+
+        this.deltas = merged;
+
+        if (reversed)
+        {
+            this.OldSource = from.OldSource;
+        }
+        else
+        {
+            this.NewSource = from.NewSource;
+        }
+    }
+
+    /// <summary>
+    /// Merges two diffs the way git does for a working directory compared with a tree.
+    /// </summary>
+    /// <remarks>
+    /// Git diffs a working directory against a tree by diffing against the index, but reads the working directory
+    /// contents. With f1 = <c>a.OldFile</c>, f2 = <c>a.NewFile</c> = <c>b.OldFile</c> and
+    /// f3 = <c>b.NewFile</c>, this is the delta from f1 to f3.
+    /// </remarks>
+    internal static GitDiffDelta MergeLikeCGit(GitDiffDelta a, GitDiffDelta b)
+    {
+        // A conflict in either diff is copied as it is
+        if (b.Status == GitDeltaType.Conflicted)
+        {
+            return b.Duplicate();
+        }
+
+        if (a.Status == GitDeltaType.Conflicted)
+        {
+            return a.Duplicate();
+        }
+
+        // If f2 equals f3, or f2 is deleted, copy the 'a' diff
+        if (b.Status == GitDeltaType.Unmodified || a.Status == GitDeltaType.Deleted)
+        {
+            return a.Duplicate();
+        }
+
+        // Otherwise, base the result on the 'b' diff
+        var dup = b.Duplicate();
+
+        // If the 'a' status is uninteresting, then that's it
+        if (a.Status is GitDeltaType.Unmodified or GitDeltaType.Untracked or GitDeltaType.Unreadable)
+        {
+            return dup;
+        }
+
+        // A cgit exception: a file only in the index (not in HEAD nor the workdir) is given as empty
+        if (dup.Status == GitDeltaType.Deleted)
+        {
+            if (a.Status == GitDeltaType.Added)
+            {
+                dup.Status = GitDeltaType.Unmodified;
+                dup.FileCount = 2;
+            }
+
+            // Otherwise, don't overwrite the delete
+        }
+        else
+        {
+            dup.Status = a.Status;
+            dup.FileCount = a.FileCount;
+        }
+
+        dup.oldFile.Id = a.oldFile.Id;
+        dup.oldFile.Mode = a.oldFile.Mode;
+        dup.oldFile.Size = a.oldFile.Size;
+        dup.oldFile.Flags = a.oldFile.Flags;
+
+        return dup;
     }
 }
