@@ -18,8 +18,6 @@ public class CloneTransportTests : SharpGit2RepositoryTestBase
 
         var options = new GitCloneOptions
         {
-            // Checkout is not implemented yet, so this clone doesn't check out.
-            CheckoutOptions = new GitCheckoutOptions { Strategy = GitCheckoutStrategy.None },
             RemoteCreate = (repo, name, url) => repo.Remotes.Create(name, url),
             FetchOptions = new GitFetchOptions
             {

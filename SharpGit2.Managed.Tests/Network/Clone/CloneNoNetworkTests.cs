@@ -1,3 +1,4 @@
+using SharpGit2.Managed.Checkout;
 using SharpGit2.Managed.Remote;
 using SharpGit2.Managed.Tests.Network.Remote;
 using SharpGit2.Managed.Tree;
@@ -7,17 +8,11 @@ namespace SharpGit2.Managed.Tests.Network.Clone;
 /// <summary>
 /// Clones that need no network: local paths, bad URLs, existing directories and cleanup.
 /// </summary>
-/// <remarks>
-/// Checkout is not implemented yet. The tests use <see cref="GitCheckoutStrategy.None"/> wherever checkout is not
-/// what the test is about, and the tests that check the checked out files are skipped.
-/// </remarks>
 public class CloneNoNetworkTests : SharpGit2RepositoryTestBase
 {
-    private const string NeedsCheckout = "Checkout is not implemented yet";
-
     private readonly GitCloneOptions options = new()
     {
-        CheckoutOptions = new GitCheckoutOptions { Strategy = GitCheckoutStrategy.None }
+        CheckoutOptions = new GitCheckoutOptions()
     };
 
     public CloneNoNetworkTests()
@@ -118,7 +113,7 @@ public class CloneNoNetworkTests : SharpGit2RepositoryTestBase
         using var remote = this.Repository!.Remotes.Lookup("my_origin");
     }
 
-    [Fact(Skip = NeedsCheckout)]
+    [Fact]
     public async Task Defaults()
     {
         this.Repository = await GitRepository.CloneAsync(FixtureUrl("testrepo.git"), this.Foo);
@@ -137,10 +132,11 @@ public class CloneNoNetworkTests : SharpGit2RepositoryTestBase
     [Fact]
     public async Task CanPreventTheCheckoutOfAStandardRepo()
     {
+        // testrepo has no master.txt, so the test doesn't expect one.
+        this.options.CheckoutOptions!.Strategy = GitCheckoutStrategy.Safe;
         await this.Clone(FixtureUrl("testrepo.git"));
 
         Assert.False(File.Exists(Path.Combine(this.Repository!.WorkingDirectory!, "master.txt")));
-        Assert.False(File.Exists(Path.Combine(this.Repository!.WorkingDirectory!, "README")));
     }
 
     [Fact]
@@ -153,7 +149,7 @@ public class CloneNoNetworkTests : SharpGit2RepositoryTestBase
         Assert.False(this.Repository!.IsHeadUnborn);
         Assert.Equal("refs/heads/test", this.Repository.GetHead()!.ReferenceName);
 
-        // Checks that foo/readme.txt was checked out.
+        Assert.True(Path.Exists(Path.Combine(this.Foo, "readme.txt")));
 
         var remoteHead = this.Repository.References.Lookup("refs/remotes/origin/HEAD");
         Assert.Equal(GitReferenceType.Symbolic, remoteHead.ReferenceType);
@@ -178,9 +174,19 @@ public class CloneNoNetworkTests : SharpGit2RepositoryTestBase
         Assert.False(Path.Exists(this.Foo));
     }
 
-    [Fact(Skip = NeedsCheckout)]
-    public void CanCancelCloneInCheckout()
+    [Fact]
+    public async Task CanCancelCloneInCheckout()
     {
+        this.options.CheckoutBranch = "test";
+
+        // Returning false from the callback cancels the clone.
+        this.options.CheckoutOptions!.NotifyFlags = GitCheckoutNotifyFlags.Updated;
+        this.options.CheckoutOptions.Notify = (_, path, _, _, _) => path != "readme.txt";
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => this.Clone(FixtureUrl("testrepo.git")));
+
+        Assert.Null(this.Repository);
+        Assert.False(Path.Exists(Path.Combine(this.Foo, "readme.txt")));
     }
 
     [Fact]

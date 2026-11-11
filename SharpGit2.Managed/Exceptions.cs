@@ -448,3 +448,59 @@ public class GitPatchNotFoundException : GitPatchException
     {
     }
 }
+
+/// <summary>
+/// Conflicts stopped a checkout (or an operation that checks out).
+/// </summary>
+public class GitCheckoutConflictException : GitException
+{
+    public GitCheckoutConflictException(string message) : base(message)
+    {
+    }
+
+    public GitCheckoutConflictException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// HEAD points to a branch that has no commits yet.
+/// </summary>
+public class GitUnbornBranchException : GitReferenceException
+{
+    public GitUnbornBranchException(string message) : base(message)
+    {
+    }
+
+    public GitUnbornBranchException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// The operation can't be done in the middle of a merge (or with conflicts in the index).
+/// </summary>
+public class GitUnmergedException : GitException
+{
+    public GitUnmergedException(string message) : base(message)
+    {
+    }
+
+    public GitUnmergedException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// No repository was found at (or above) a path.
+/// </summary>
+public class GitRepositoryNotFoundException : GitException
+{
+    public GitRepositoryNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitRepositoryNotFoundException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}

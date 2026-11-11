@@ -1,3 +1,4 @@
+using SharpGit2.Managed.Checkout;
 using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.Remote;
 
@@ -20,10 +21,11 @@ public partial class GitRepository
     /// <returns>The new repository.</returns>
     /// <remarks>
     /// When the clone fails, everything it created is removed again (but not a directory that already existed).
-    /// Checkout is not implemented yet: a non-bare clone of a repository with commits needs
-    /// <see cref="GitCheckoutStrategy.None"/>.
     /// </remarks>
     /// <exception cref="GitExistsException"><paramref name="localPath"/> exists and is not an empty directory.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled, or <see cref="GitCheckoutOptions.Notify"/> canceled the checkout.
+    /// </exception>
     public static Task<GitRepository> CloneAsync(
         string url,
         string localPath,
@@ -256,9 +258,13 @@ public partial class GitRepository
         }
 
         // Check out HEAD unless the clone is bare, the strategy is None, or HEAD is unborn
-        if (!repo.IsBare && options.CheckoutOptions.Strategy != GitCheckoutStrategy.None && !repo.IsHeadUnborn)
+        if (!repo.IsBare && options.CheckoutOptions?.Strategy != GitCheckoutStrategy.None && !repo.IsHeadUnborn)
         {
-            repo.CheckoutHead(options.CheckoutOptions);
+            // A checkout canceled by the notify callback fails the clone, which then cleans up
+            if (!repo.CheckoutHead(options.CheckoutOptions))
+            {
+                throw new OperationCanceledException("the checkout was canceled by the notify callback");
+            }
         }
     }
 

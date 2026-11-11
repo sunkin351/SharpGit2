@@ -17,6 +17,19 @@ public partial class GitRepository
         throw new NotImplementedException();
     }
 
+    /// <summary>
+    /// The commit <paramref name="revSpec"/> resolves to, described by the revspec.
+    /// </summary>
+    public GitAnnotatedCommit GetAnnotatedCommitFromRevSpec(string revSpec)
+    {
+        ArgumentNullException.ThrowIfNull(revSpec);
+
+        var obj = this.RevParseSingle(revSpec) ?? throw new GitInvalidRevSpecException($"invalid revspec '{revSpec}'");
+        var commit = (GitCommit)obj.Peel(GitObjectType.Commit);
+
+        return GitAnnotatedCommit.Init(commit, revSpec);
+    }
+
     internal GitAnnotatedCommit GetAnnotatedCommitFromHead()
     {
         throw new NotImplementedException();

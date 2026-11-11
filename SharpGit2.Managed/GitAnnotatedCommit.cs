@@ -38,4 +38,27 @@ public sealed class GitAnnotatedCommit
     {
         throw new NotImplementedException();
     }
+
+    /// <summary>
+    /// A real annotated commit, described by <paramref name="description"/>
+    /// (or the commit id).
+    /// </summary>
+    internal static GitAnnotatedCommit Init(GitCommit commit, string? description)
+    {
+        var annotated = new GitAnnotatedCommit
+        {
+            Type = GitAnnotatedCommitType.Real,
+            Commit = commit,
+            Parents = [],
+            ReferenceName = null!,
+            RemoteUrl = null!
+        };
+
+        string id = commit.ObjectID.ToString();
+        id.CopyTo(annotated.IdString);
+
+        annotated.Description = description ?? id;
+
+        return annotated;
+    }
 }

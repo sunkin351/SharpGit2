@@ -971,6 +971,7 @@ internal static class GitDelta
             private readonly Instruction[] instructions;
             private readonly byte[]? insertData;
             private readonly long expectedOutputSize;
+            private readonly long expectedInputSize;
             private readonly bool ownsInput;
             private readonly bool seekable;
             private Action? onDisposed;
@@ -991,6 +992,7 @@ internal static class GitDelta
                 this.instructions = merger.currentInstructions.ToArray();
                 this.insertData = merger.insertData;
                 this.expectedOutputSize = merger.ExpectedOutputSize;
+                this.expectedInputSize = merger.ExpectedInputSize;
                 this.input = input;
                 this.ownsInput = ownsInput;
                 this.seekable = seekable;
@@ -1066,6 +1068,28 @@ internal static class GitDelta
                 }
             }
 
+            /// <summary>
+            /// A base which is read in a single pass is read to its end once the deltas are done with it, even if they
+            /// didn't copy its last part. That checks that the base is as large as the deltas expect, and lets the base
+            /// check itself, such as a compressed base checking that its data isn't cut off.
+            /// </summary>
+            private void ReadRestOfInput()
+            {
+                if (this.seekable)
+                {
+                    // The base was checked when it was opened or copied
+                    return;
+                }
+
+                this.SkipTo(this.expectedInputSize);
+
+                Span<byte> extra = stackalloc byte[1];
+                if (this.input!.Read(extra) != 0)
+                {
+                    ThrowDeltaInputSizeMismatch();
+                }
+            }
+
             public override int Read(Span<byte> buffer)
             {
                 ObjectDisposedException.ThrowIf(this.input is null, this);
@@ -1078,7 +1102,12 @@ internal static class GitDelta
                     {
                         if (!this.StartNextInstruction())
                         {
-                            this.finished = true;
+                            if (!this.finished)
+                            {
+                                this.finished = true;
+                                this.ReadRestOfInput();
+                            }
+
                             break;
                         }
 

@@ -162,9 +162,10 @@ public sealed partial class GitRepository
         var separateCommonDir = false;
         commonPath = LookupCommonDir(ref separateCommonDir, repoPath, flags);
 
+        // HEAD is per worktree, objects and refs are in the common directory
         if (!File.Exists(Path.Combine(repoPath, Constants.GitHeadFile))
-            || !Directory.Exists(Path.Combine(repoPath, "objects"))
-            || !Directory.Exists(Path.Combine(repoPath, "refs")))
+            || !Directory.Exists(Path.Combine(commonPath, "objects"))
+            || !Directory.Exists(Path.Combine(commonPath, "refs")))
         {
             return false;
         }
@@ -926,7 +927,7 @@ public sealed partial class GitRepository
 
         if (string.IsNullOrEmpty(@out.GitDirectory))
         {
-            throw new GitException($"Could not find repository at '{startPath}'!");
+            throw new GitRepositoryNotFoundException($"Could not find repository at '{startPath}'!");
         }
     }
 
@@ -1557,36 +1558,20 @@ public sealed partial class GitRepository
     private static bool WriteGitlink(string inDir, string toRepo, bool useRelativePath)
     {
         var span = Path.TrimEndingDirectorySeparator(toRepo.AsSpan());
-        if (Path.GetFileName(span).SequenceEqual(Constants.DotGit)
-            && Path.GetDirectoryName(span).SequenceEqual(inDir))
 
-            // don't write gitlink to natural workdir
+        // Don't write a gitlink to the natural working directory
+        if (Path.GetFileName(span).SequenceEqual(Constants.DotGit)
+            && Path.GetDirectoryName(span).SequenceEqual(Path.TrimEndingDirectorySeparator(inDir.AsSpan())))
         {
             return false;
         }
 
         string dirpath = Path.Combine(inDir, Constants.DotGit);
 
-        if (OperatingSystem.IsWindows())
+        // Only something other than a file in the way is an error
+        if (FileSystemHelpers.p_stat(dirpath, out var stat) && !stat.st_mode.IsRegularFile)
         {
-            if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1))
-            {
-                Constants.ThrowWindowsPlatformNotSupported();
-            }
-
-            var attributes = GitPath.Win32GetFileAttributes(dirpath);
-
-            if (attributes == null || (attributes & FileAttributes.Normal) == 0)
-            {
-                throw new GitException($"Cannot overwrite gitlink file into path '{inDir}'");
-            }
-        }
-        else
-        {
-            if (UnixSyscall.lstat(dirpath, out var stat) != 0 || !stat.st_mode.IsRegularFile)
-            {
-                throw new GitException($"Cannot overwrite gitlink file into path '{inDir}'");
-            }
+            throw new GitException($"Cannot overwrite gitlink file into path '{inDir}'");
         }
 
         string pathToRepo = toRepo;
@@ -1940,7 +1925,19 @@ public sealed partial class GitRepository
                 continue;
             }
 
-            using (var current = OpenFromWorktree(wt))
+            GitRepository current;
+
+            try
+            {
+                current = OpenFromWorktree(wt);
+            }
+            catch (GitRepositoryNotFoundException)
+            {
+                // A worktree whose directory is gone is skipped
+                continue;
+            }
+
+            using (current)
             {
                 yield return current;
             }

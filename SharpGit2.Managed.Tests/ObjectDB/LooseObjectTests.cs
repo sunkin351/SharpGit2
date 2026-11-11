@@ -1,3 +1,5 @@
+using System.Text;
+
 using Mono.Unix.Native;
 
 using SharpGit2.Managed.ObjectDB;
@@ -139,7 +141,7 @@ public sealed class LooseObjectTests : IDisposable
         using var odb = this.Open(fixture.IdType);
         var id = IdOf(fixture);
 
-        Assert.ThrowsAny<Exception>(() => odb.Read(in id));
+        Assert.Throws<GitObjectDatabaseException>(() => odb.Read(in id));
     }
 
     private void AssertStreamingReadFails(LooseObjectFixture fixture, int length)
@@ -150,7 +152,7 @@ public sealed class LooseObjectTests : IDisposable
         var id = IdOf(fixture);
 
         // Truncation may already be detected when the header is inflated
-        Assert.ThrowsAny<Exception>(() =>
+        Assert.Throws<GitObjectDatabaseException>(() =>
         {
             using var stream = odb.OpenReadStream(in id, out _);
 
@@ -208,15 +210,9 @@ public sealed class LooseObjectTests : IDisposable
         }
     }
 
-    // TODO: These reads should fail, since the zlib stream is cut short ("stream aborted prematurely").
-    // ZLibStream verifies a checksum that is present, but doesn't notice that one is missing (see the ZLibStream tests in
-    // SanityTests), and has no way to ask whether the stream finished.
-    // Two workarounds were considered: appending 5 or more filler bytes after the file's bytes, so that the inflater
-    // verifies them as the missing checksum, or verifying the Adler-32 trailer manually. Neither was done, as the plan is
-    // to move to the .NET 11 compression primitives, which may make this unnecessary. Revisit then.
-    // Not urgent, as the data is complete and the database verifies it against its ID.
-    [Theory(DisplayName = "Loose: reading an object whose zlib stream is cut off at its very end fails",
-        Skip = "Known gap: the end of the zlib stream is not verified. Deferred until the move to the .NET 11 compression primitives.")]
+    // These reads should fail ("stream aborted prematurely"). All of the data is there, so only the end of the zlib stream
+    // shows that the file is cut off.
+    [Theory(DisplayName = "Loose: reading an object whose zlib stream is cut off at its very end fails", Timeout = 60000)]
     [MemberData(nameof(AllObjects))]
     public void ReadWithTruncatedZlibStreamEndFails(string name)
     {
@@ -225,7 +221,179 @@ public sealed class LooseObjectTests : IDisposable
         for (int length = fixture.StoredBytes.Length - ZlibStreamEnd; length < fixture.StoredBytes.Length; ++length)
         {
             this.AssertReadFails(fixture, length);
+            this.AssertStreamingReadFails(fixture, length);
         }
+    }
+
+    // ---- objects written by hand: (wrong) data under the ID of a fixture ----
+
+    private const string Commit = "commit";
+
+    private void WriteRawObject(LooseObjectFixture fixture, byte[] bytes)
+    {
+        string directory = Path.Combine(this.objectsDirectory, fixture.Directory);
+        Directory.CreateDirectory(directory);
+
+        File.WriteAllBytes(Path.Combine(directory, fixture.FileName), bytes);
+    }
+
+    private static byte[] StandardObject(LooseObjectFixture fixture, long declaredSize)
+    {
+        string typeName = fixture.Type switch
+        {
+            GitObjectType.Commit => "commit",
+            GitObjectType.Tree => "tree",
+            GitObjectType.Blob => "blob",
+            _ => "tag",
+        };
+
+        return TestPackBuilder.Deflate([.. Encoding.ASCII.GetBytes($"{typeName} {declaredSize}\0"), .. fixture.Data]);
+    }
+
+    // The old format which git wrote for a while: a pack style header, uncompressed, before a zlib stream of the data alone
+    private static byte[] PacklikeObject(int type, ReadOnlySpan<byte> data)
+    {
+        var bytes = new List<byte>();
+        long size = data.Length;
+
+        byte first = (byte)((type << 4) | (int)(size & 0x0f));
+        size >>= 4;
+        bytes.Add(size != 0 ? (byte)(first | 0x80) : first);
+
+        while (size != 0)
+        {
+            byte next = (byte)(size & 0x7f);
+            size >>= 7;
+            bytes.Add(size != 0 ? (byte)(next | 0x80) : next);
+        }
+
+        bytes.AddRange(TestPackBuilder.Deflate(data));
+        return [.. bytes];
+    }
+
+    private byte[] ReadObject(LooseObjectFixture fixture, bool streaming, out GitObjectType type)
+    {
+        using var odb = this.Open(fixture.IdType);
+        var id = IdOf(fixture);
+
+        if (!streaming)
+        {
+            var obj = odb.Read(in id);
+            type = obj.ObjectType;
+            return obj.ObjectData.ToArray();
+        }
+
+        using var stream = odb.OpenReadStream(in id, out type);
+        using var result = new MemoryStream();
+        stream.CopyTo(result);
+        return result.ToArray();
+    }
+
+    private void AssertRejected(LooseObjectFixture fixture, bool streaming, string messagePart)
+    {
+        var exception = Assert.Throws<GitObjectDatabaseException>(() => this.ReadObject(fixture, streaming, out _));
+        Assert.Contains(messagePart, exception.Message);
+    }
+
+    [Theory(DisplayName = "Loose: an object whose zlib checksum is wrong is rejected")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RejectsWrongChecksum(bool streaming)
+    {
+        var fixture = LooseObjectData.Get(Commit);
+        byte[] bytes = (byte[])fixture.StoredBytes.Clone();
+        bytes[^1] ^= 1;
+
+        this.WriteRawObject(fixture, bytes);
+
+        this.AssertRejected(fixture, streaming, "corrupt");
+    }
+
+    // All of the file must be used up; git reports "garbage at end of loose object"
+    [Theory(DisplayName = "Loose: an object with data after its zlib stream is rejected")]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(100, false)]
+    [InlineData(100, true)]
+    public void RejectsTrailingData(int extra, bool streaming)
+    {
+        var fixture = LooseObjectData.Get(Commit);
+
+        this.WriteRawObject(fixture, [.. fixture.StoredBytes, .. new byte[extra]]);
+
+        this.AssertRejected(fixture, streaming, "garbage");
+    }
+
+    [Theory(DisplayName = "Loose: an object which doesn't inflate to the size its header states is rejected")]
+    [InlineData(-1, false)]
+    [InlineData(-1, true)]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    public void RejectsSizeMismatch(int sizeDifference, bool streaming)
+    {
+        var fixture = LooseObjectData.Get(Commit);
+
+        this.WriteRawObject(fixture, StandardObject(fixture, fixture.Data.Length + sizeDifference));
+
+        this.AssertRejected(fixture, streaming, "size does not match");
+    }
+
+    [Theory(DisplayName = "Loose: an object whose header is in the same piece of output as all of its data is read")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReadsObjectWhoseDataFollowsTheHeader(bool streaming)
+    {
+        // "zero" is an empty blob, so the zlib stream ends right after the header
+        var fixture = LooseObjectData.Get("zero");
+        this.WriteObjectFile(fixture);
+
+        Assert.Empty(this.ReadObject(fixture, streaming, out var type));
+        Assert.Equal(GitObjectType.Blob, type);
+    }
+
+    [Theory(DisplayName = "Loose: an object in the old pack style format is read")]
+    [InlineData("commit", false)]
+    [InlineData("commit", true)]
+    [InlineData("zero", false)]
+    [InlineData("zero", true)]
+    public void ReadsPacklikeObject(string name, bool streaming)
+    {
+        var fixture = LooseObjectData.Get(name);
+        this.WriteRawObject(fixture, PacklikeObject((int)fixture.Type, fixture.Data));
+
+        Assert.Equal(fixture.Data, this.ReadObject(fixture, streaming, out var type));
+        Assert.Equal(fixture.Type, type);
+
+        using var odb = this.Open(fixture.IdType);
+        var id = IdOf(fixture);
+
+        Assert.True(odb.TryReadHeader(in id, out long size, out type));
+        Assert.Equal(fixture.Data.Length, size);
+        Assert.Equal(fixture.Type, type);
+    }
+
+    [Theory(DisplayName = "Loose: an object in the old pack style format is checked like any other")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RejectsPacklikeObjectWithTrailingData(bool streaming)
+    {
+        var fixture = LooseObjectData.Get(Commit);
+        this.WriteRawObject(fixture, [.. PacklikeObject((int)fixture.Type, fixture.Data), 0]);
+
+        this.AssertRejected(fixture, streaming, "garbage");
+    }
+
+    [Theory(DisplayName = "Loose: an object in the old pack style format whose type is a delta is rejected")]
+    [InlineData(6, false)] // An offset delta
+    [InlineData(6, true)]
+    [InlineData(7, false)] // A reference delta
+    [InlineData(7, true)]
+    public void RejectsPacklikeDelta(int type, bool streaming)
+    {
+        var fixture = LooseObjectData.Get(Commit);
+        this.WriteRawObject(fixture, PacklikeObject(type, fixture.Data));
+
+        this.AssertRejected(fixture, streaming, "Invalid header");
     }
 
     private static UnixFileMode CurrentUmask()

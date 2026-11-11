@@ -155,7 +155,7 @@ public partial class GitRepository
         }
         else
         {
-            this.CreateReference(reference.ReferenceName, in oid, false, who, logMessage, in reference.DirectTarget);
+            this.CreateReference(reference.ReferenceName, in oid, true, who, logMessage, in reference.DirectTarget);
         }
     }
 

@@ -1,5 +1,6 @@
 using System.Text;
 
+using SharpGit2.Managed.Checkout;
 using SharpGit2.Managed.Diff;
 using SharpGit2.Managed.Tree;
 
@@ -11,8 +12,7 @@ namespace SharpGit2.Managed.Tests.Diff;
 /// Tests of rename detection.
 /// </summary>
 /// <remarks>
-/// The options version check doesn't apply. Checkout isn't available yet, so the forced checkouts of HEAD
-/// are emulated (see <see cref="ForceCheckoutHead"/>).
+/// The options version check doesn't apply.
 /// </remarks>
 public class DiffRenameTests : SharpGit2RepositoryTestBase
 {
@@ -73,34 +73,6 @@ public class DiffRenameTests : SharpGit2RepositoryTestBase
     private GitTree HeadTree() => (GitTree)this.Repository!.RevParseSingle("HEAD^{tree}")!;
 
     private GitTree Tree(string commit) => ResolveCommitToTree(this.Repository!, commit);
-
-    /// <summary>
-    /// Forces a checkout of HEAD, for the flat trees of the renames repository: the index gets the tree of
-    /// HEAD, and the working directory its files (without the files of the index that HEAD doesn't have).
-    /// </summary>
-    private void ForceCheckoutHead()
-    {
-        var repo = this.Repository!;
-        var tree = this.HeadTree();
-        var index = repo.Index;
-
-        foreach (var entry in index.ToArray())
-        {
-            if (tree.GetByName(entry.Path) == null)
-            {
-                File.Delete(this.Sandboxed(entry.Path));
-            }
-        }
-
-        for (int i = 0; i < tree.EntryCount; i++)
-        {
-            var entry = tree[i];
-            this.WriteFile(entry.FileName, repo.Objects.LookupBlob(in entry.ObjectId).GetRawContent().ToArray());
-        }
-
-        index.ReadTree(tree);
-        index.Write();
-    }
 
     // The file callback: the status and paths of each delta, in order
     private static int AssertDeltas(GitDiff diff, GitDeltaType[] statuses, string[] sources, string[] targets)
@@ -487,7 +459,7 @@ public class DiffRenameTests : SharpGit2RepositoryTestBase
         var repo = this.Repository!;
 
         repo.References.Lookup(Constants.GitHeadFile).SetTarget("refs/heads/renames_similar");
-        this.ForceCheckoutHead();
+        this.Repository!.CheckoutHead(new GitCheckoutOptions { Strategy = GitCheckoutStrategy.Force });
         var index = repo.Index;
 
         string one = Encoding.UTF8.GetString(this.ReadFile("Class1.cs"));
@@ -543,7 +515,7 @@ public class DiffRenameTests : SharpGit2RepositoryTestBase
         var repo = this.Repository!;
 
         repo.References.Lookup(Constants.GitHeadFile).SetTarget("refs/heads/renames_similar_two");
-        this.ForceCheckoutHead();
+        this.Repository!.CheckoutHead(new GitCheckoutOptions { Strategy = GitCheckoutStrategy.Force });
         var index = repo.Index;
 
         File.Delete(this.Sandboxed("a.txt"));
@@ -572,7 +544,7 @@ public class DiffRenameTests : SharpGit2RepositoryTestBase
         var repo = this.Repository!;
 
         repo.References.Lookup(Constants.GitHeadFile).SetTarget("refs/heads/renames_similar_two");
-        this.ForceCheckoutHead();
+        this.Repository!.CheckoutHead(new GitCheckoutOptions { Strategy = GitCheckoutStrategy.Force });
         var index = repo.Index;
 
         File.Delete(this.Sandboxed("a.txt"));

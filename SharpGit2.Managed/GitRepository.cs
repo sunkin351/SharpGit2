@@ -539,12 +539,6 @@ public sealed partial class GitRepository : IDisposable
         return branch;
     }
 
-    public void CheckoutHead(in GitCheckoutOptions options)
-    {
-        throw new NotImplementedException(
-            "Checkout is not implemented yet. To clone without it, clone a bare repository or use GitCheckoutStrategy.None.");
-    }
-
     /// <summary>
     /// Makes HEAD point to <paramref name="referenceName"/>. A branch (even one that does not exist yet, which makes
     /// HEAD unborn) is pointed to symbolically; any other reference detaches HEAD at the commit it points to.
@@ -593,6 +587,24 @@ public sealed partial class GitRepository : IDisposable
     public void SetHeadDetached(in GitObjectID committish)
     {
         this.Detach(committish, null);
+    }
+
+    /// <summary>
+    /// Detaches HEAD at the commit it points to (through its branch).
+    /// </summary>
+    /// <exception cref="GitUnbornBranchException">HEAD points to a branch without commits.</exception>
+    public void DetachHead()
+    {
+        var current = this.References.Lookup(Constants.GitHeadFile);
+
+        var oldHead = this.GetHead()
+                      ?? throw new GitUnbornBranchException($"reference '{current.SymbolicTarget}' not found");
+
+        var commit = this.Objects.Lookup(in oldHead.DirectTarget, GitObjectType.Commit);
+
+        string logMessage = CheckoutMessage(current, commit.ObjectID.ToString());
+
+        this.References.Create(Constants.GitHeadFile, in oldHead.DirectTarget, true, logMessage);
     }
 
     /// <summary>

@@ -268,9 +268,38 @@ public abstract class IndexTestsBase : SharpGit2RepositoryTestBase
         Assert.False(index.IsDirty);
     }
 
-    [Fact(Skip = "Needs checkout (not ported)")]
+    [Fact]
     public void DirtyFailsOptionally()
     {
+        // Index is not dirty after opening
+        this.InitSandbox(this.GetType().Name, null, "testrepo");
+        var index = this.Repository.Index;
+
+        // Index is dirty after adding an entry
+        var entry = new GitIndexEntry { Mode = (uint)GitFileMode.Blob, Path = "test.txt" };
+        index.AddFromBuffer(in entry, "Hi.\n"u8);
+        Assert.True(index.IsDirty);
+
+        this.Repository.CheckoutHead();
+
+        // The index is dirty again after adding an entry
+        index.AddFromBuffer(in entry, "Hi.\n"u8);
+        Assert.True(index.IsDirty);
+
+        GitOptions.OverrideForThread(new UnsavedIndexSafetyOverride());
+        try
+        {
+            Assert.Throws<GitIndexDirtyException>(() => this.Repository.CheckoutHead());
+        }
+        finally
+        {
+            GitOptions.OverrideForThread(null);
+        }
+    }
+
+    private sealed class UnsavedIndexSafetyOverride : GitOptions.IOverride
+    {
+        public bool? UnsavedIndexSafety => true;
     }
 
     [Fact]

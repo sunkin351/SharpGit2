@@ -25,12 +25,6 @@ public sealed class GitIndexer : IDisposable
     private const GitObjectType Offset_Delta_Object = GitPackFile.Offset_Delta_Object,
         REF_Delta_Object = GitPackFile.REF_Delta_Object;
 
-    /// <summary>
-    /// An entry which is still arriving can't be carried on with where the last attempt to read it ended,
-    /// so it is read again from its start. Entries are retried at once until they have grown this large.
-    /// </summary>
-    private const long RetryAfterGrowingThreshold = 64 * 1024;
-
     private const int MaxInitialCapacity = 64 * 1024;
 
     private FileStream packStream;
@@ -42,8 +36,8 @@ public sealed class GitIndexer : IDisposable
     private readonly GitObjectIDType oidType;
     private GitPackHeader packHeader;
     private readonly UnixFileMode mode;
+    /// <summary>Where the next entry starts, or the entry which is being read if it isn't complete yet.</summary>
     private long readPackPosition;
-    private long retryAtLength;
     private uint processedObjects;
     private uint objectCount;
     private readonly List<Entry> objects = [];
@@ -53,6 +47,13 @@ public sealed class GitIndexer : IDisposable
     private string? name;
     private readonly GitIndexerProgressCallback? progressCallback;
     private readonly byte[] objectBuffer = new byte[1024 * 8];
+
+    /// <summary>Inflates the entry being read. It carries on between calls to <see cref="Append"/> when an entry is cut off.</summary>
+    private readonly GitPackEntryInflater inflater = new();
+
+    // The entry being read, as found in its header
+    private GitObjectType entryType;
+    private DeltaInfo entryDelta;
 
     /// <summary>The offset of every object in the pack which has been indexed, to find duplicates and bases of deltas.</summary>
     private readonly Dictionary<GitObjectID, long> offsetsById = [];
@@ -106,6 +107,7 @@ public sealed class GitIndexer : IDisposable
         {
             this.hashContext?.Dispose();
             this.trailer?.Dispose();
+            this.inflater.Dispose();
 
             if (this.packStream != null)
             {
@@ -129,6 +131,7 @@ public sealed class GitIndexer : IDisposable
 
         this.hashContext.Dispose();
         this.trailer.Dispose();
+        this.inflater.Dispose();
         this.verifyBuffer?.Dispose();
 
         string path = this.packStream.Name;
@@ -195,7 +198,7 @@ public sealed class GitIndexer : IDisposable
             this.ReportProgress(stats, cancellationToken);
         }
 
-        this.ReadObjects(stats, false, cancellationToken);
+        this.ReadObjects(stats, cancellationToken);
     }
 
     /// <summary>
@@ -213,8 +216,8 @@ public sealed class GitIndexer : IDisposable
         if (!this.parsedHeader)
             throw new InvalidDataException("Incomplete pack header!");
 
-        // All of the data is here now, so there is no more waiting for entries to grow
-        this.ReadObjects(stats, true, cancellationToken);
+        // Catch up on anything an earlier Append didn't get to, such as when it was cancelled
+        this.ReadObjects(stats, cancellationToken);
 
         if (this.processedObjects < this.objectCount)
         {
@@ -373,35 +376,108 @@ public sealed class GitIndexer : IDisposable
         return header;
     }
 
-    /// <summary>Reads as many of the objects which are available as can be told to be complete.</summary>
-    private void ReadObjects(GitIndexerProgress stats, bool final, CancellationToken cancellationToken)
+    /// <summary>Reads as many of the objects as the data available allows.</summary>
+    private void ReadObjects(GitIndexerProgress stats, CancellationToken cancellationToken)
     {
         while (this.processedObjects < this.objectCount)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (!this.ReadStreamObject(stats, final, cancellationToken))
+            if (!this.ReadStreamObject(stats, cancellationToken))
                 break;
         }
     }
 
     /// <summary>
-    /// Reads the next entry of the pack if it is all there, indexing it if it is not a delta.
+    /// Reads the next entry of the pack as far as the data allows, indexing it once it is complete if it is not a delta.
+    /// An entry which is cut off is carried on with by the next call, once more data has arrived.
     /// </summary>
-    /// <returns><see langword="false"/> if more data is needed to read the entry.</returns>
-    private bool ReadStreamObject(GitIndexerProgress stats, bool final, CancellationToken cancellationToken)
+    /// <returns><see langword="false"/> if more data is needed to finish the entry.</returns>
+    private bool ReadStreamObject(GitIndexerProgress stats, CancellationToken cancellationToken)
     {
         var packStream = this.packStream;
         long entryStart = this.readPackPosition;
-        long fileLength = packStream.Length;
-        int oidSize = this.oidType.HashSize;
 
-        if (fileLength <= entryStart + oidSize)
+        if (!this.inflater.IsActive && !this.BeginEntry(entryStart))
         {
             return false;
         }
 
-        if (!final && fileLength < this.retryAtLength)
+        bool isDelta = this.entryType is Offset_Delta_Object or REF_Delta_Object;
+
+        // The data of commits, trees and tags is needed to check that what they refer to is there
+        var contents = this.doVerify && this.entryType is GitObjectType.Commit or GitObjectType.Tree or GitObjectType.Tag
+            ? this.verifyBuffer
+            : null;
+
+        var result = this.inflater.Continue(
+            packStream,
+            this.objectBuffer,
+            isDelta ? null : this.hashContext,
+            contents);
+
+        if (result == GitPackEntryInflateResult.Incomplete)
+        {
+            return false;
+        }
+
+        uint crc = this.inflater.Crc32;
+
+        if (isDelta)
+        {
+            var delta = this.entryDelta;
+            delta.Offset = entryStart;
+            delta.Crc32 = crc;
+
+            this.deltas.Add(delta);
+        }
+        else
+        {
+            Entry entry = default;
+
+            entry.Offset = entryStart;
+            entry.Crc32 = crc;
+            entry.Oid.IdType = this.oidType;
+
+            this.hashContext.GetHashAndReset(entry.Oid.Id);
+
+            if (contents != null)
+            {
+                this.CheckConnectivity(entry.Oid, this.entryType, contents.WrittenSpan);
+            }
+            else if (this.doVerify)
+            {
+                // Every object, blobs included, crosses itself off the expected list. A blob refers to nothing, so its contents
+                // aren't needed for that.
+                this.expectedOids.Remove(entry.Oid);
+            }
+
+            this.AddEntry(in entry);
+
+            stats.IndexedObjects += 1;
+        }
+
+        stats.ReceivedObjects += 1;
+
+        this.readPackPosition = this.inflater.EndPosition;
+        this.processedObjects += 1;
+
+        this.ReportProgress(stats, cancellationToken);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Reads the header of the entry at <paramref name="entryStart"/> and starts inflating its data.
+    /// </summary>
+    /// <returns><see langword="false"/> if the header isn't all there yet. Nothing is changed in that case.</returns>
+    private bool BeginEntry(long entryStart)
+    {
+        var packStream = this.packStream;
+        long fileLength = packStream.Length;
+        int oidSize = this.oidType.HashSize;
+
+        if (fileLength <= entryStart + oidSize)
         {
             return false;
         }
@@ -420,7 +496,6 @@ public sealed class GitIndexer : IDisposable
 
         Debug.Assert((uint)consumed < 16);
 
-        bool isDelta = type is Offset_Delta_Object or REF_Delta_Object;
         long dataStart;
         DeltaInfo delta = default;
 
@@ -430,7 +505,7 @@ public sealed class GitIndexer : IDisposable
             {
                 dataStart = entryStart + consumed + oidSize;
 
-                if (dataStart > fileLength)
+                if (dataStart >= fileLength)
                 {
                     return false;
                 }
@@ -507,76 +582,14 @@ public sealed class GitIndexer : IDisposable
                 throw new InvalidDataException("Invalid Pack File type in header!");
         }
 
-        // The data of commits, trees and tags is needed to check that what they refer to is there
-        bool needsContents = this.doVerify && type is GitObjectType.Commit or GitObjectType.Tree or GitObjectType.Tag;
-        ArrayPoolBufferWriter<byte>? contents = null;
-
-        if (needsContents)
+        if (this.doVerify && type is GitObjectType.Commit or GitObjectType.Tree or GitObjectType.Tag)
         {
-            contents = this.verifyBuffer ??= new ArrayPoolBufferWriter<byte>();
-            contents.Clear();
+            (this.verifyBuffer ??= new ArrayPoolBufferWriter<byte>()).Clear();
         }
 
-        var result = GitPackEntryInflater.Inflate(
-            packStream,
-            dataStart,
-            size,
-            this.objectBuffer,
-            isDelta ? null : this.hashContext,
-            contents,
-            out long nextPosition);
-
-        if (result == GitPackEntryInflateResult.Incomplete)
-        {
-            long entryLength = fileLength - entryStart;
-
-            this.retryAtLength = entryLength > RetryAfterGrowingThreshold ? fileLength + entryLength : 0;
-            return false;
-        }
-
-        packStream.Position = entryStart;
-        uint crc = Utilities.GetCrc32ForStream(packStream, nextPosition - entryStart);
-
-        if (isDelta)
-        {
-            delta.Offset = entryStart;
-            delta.Crc32 = crc;
-
-            this.deltas.Add(delta);
-        }
-        else
-        {
-            Entry entry = default;
-
-            entry.Offset = entryStart;
-            entry.Crc32 = crc;
-            entry.Oid.IdType = this.oidType;
-
-            this.hashContext.GetHashAndReset(entry.Oid.Id);
-
-            if (contents != null)
-            {
-                this.CheckConnectivity(entry.Oid, type, contents.WrittenSpan);
-            }
-            else if (this.doVerify)
-            {
-                // Every object, blobs included, crosses itself off the expected list. A blob refers to nothing, so its contents
-                // aren't needed for that.
-                this.expectedOids.Remove(entry.Oid);
-            }
-
-            this.AddEntry(in entry);
-
-            stats.IndexedObjects += 1;
-        }
-
-        stats.ReceivedObjects += 1;
-
-        this.readPackPosition = nextPosition;
-        this.retryAtLength = 0;
-        this.processedObjects += 1;
-
-        this.ReportProgress(stats, cancellationToken);
+        this.entryType = type;
+        this.entryDelta = delta;
+        this.inflater.Begin(packStream, entryStart, dataStart, size);
 
         return true;
     }

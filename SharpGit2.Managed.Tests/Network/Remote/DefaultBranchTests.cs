@@ -98,12 +98,8 @@ public class DefaultBranchTests : SharpGit2RepositoryTestBase
         await this.remote.ConnectAsync(GitDirection.Fetch);
         Assert.Null(this.remote.GetDefaultBranch());
 
-        // Checkout is not implemented, so the clone skips it.
         string clonePath = Path.Combine(this.SandboxPath, "..", "local-detached");
-        using var cloned = await GitRepository.CloneAsync(
-            this.RepoA.RepositoryPath,
-            clonePath,
-            new GitCloneOptions { CheckoutOptions = new GitCheckoutOptions { Strategy = GitCheckoutStrategy.None } });
+        using var cloned = await GitRepository.CloneAsync(this.RepoA.RepositoryPath, clonePath, new GitCloneOptions());
 
         try
         {

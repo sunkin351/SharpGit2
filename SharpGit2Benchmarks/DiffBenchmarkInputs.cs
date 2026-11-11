@@ -95,7 +95,7 @@ internal static class DiffBenchmarkInputs
         return (Encode(oldLines), Encode(newLines));
     }
 
-    private static byte[] Encode(List<string> lines)
+    internal static byte[] Encode(List<string> lines)
     {
         var builder = new StringBuilder();
 
@@ -112,7 +112,7 @@ internal static class DiffBenchmarkInputs
     /// often, the rest is mostly unique. This mix matters, because the algorithms
     /// treat unique and repeated lines very differently.
     /// </summary>
-    private static List<string> CodeLines(Random random, int count)
+    internal static List<string> CodeLines(Random random, int count)
     {
         var lines = new List<string>(count);
         int indent = 1;
@@ -144,7 +144,7 @@ internal static class DiffBenchmarkInputs
         return lines;
     }
 
-    private static string CodeLine(Random random, int indent)
+    internal static string CodeLine(Random random, int indent)
     {
         if (random.NextDouble() < 0.08)
         {
@@ -175,7 +175,7 @@ internal static class DiffBenchmarkInputs
     /// Applies <paramref name="edits"/> random insertions, deletions and replacements,
     /// each covering 1 to <paramref name="maxRun"/> lines.
     /// </summary>
-    private static List<string> WithEdits(Random random, List<string> lines, int edits, int maxRun, Func<Random, string> newLine)
+    internal static List<string> WithEdits(Random random, List<string> lines, int edits, int maxRun, Func<Random, string> newLine)
     {
         var result = new List<string>(lines);
 

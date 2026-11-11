@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using System.IO.Enumeration;
+using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 
 using Mono.Unix;
@@ -244,9 +245,7 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
 
         try
         {
-            var baseStream = ReadLooseStreamFromFile(location, out type, out size);
-
-            stream = new SizeEnforcedReadStream(baseStream, size);
+            stream = ReadLooseStreamFromFile(location, out type, out size);
             return true;
         }
         catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
@@ -396,6 +395,12 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         var c = data[0];
         var type = (GitObjectType)((c >> 4) & 0b0111);
 
+        // Only the four object types are stored loose; a delta can't be stored loose
+        if (type is not (GitObjectType.Commit or GitObjectType.Tree or GitObjectType.Blob or GitObjectType.Tag))
+        {
+            ThrowInvalidHeader();
+        }
+
         long size = c & 0b1111;
         int shift = 4;
         int i = 1;
@@ -482,72 +487,165 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         throw new GitObjectDatabaseException("Failed to parse loose object: Invalid header.");
     }
 
+    // A standard header is the type name, a space, the size in decimal and a NUL: "commit 18446744073709551615\0" at most
+    private const int MaxHeaderLength = 32;
+    private const int InflateChunkSize = 81920;
+
+    internal const string TrailingDataMessage = "Compressed object data is followed by garbage";
+
+    internal static GitObjectDatabaseException GetExceptionForLooseError(string message)
+    {
+        return new GitObjectDatabaseException($"Invalid loose object - {message}!");
+    }
+
+    internal static GitObjectDatabaseException GetSizeMismatchException()
+    {
+        return new GitObjectDatabaseException(
+            "Loose object uncompressed size does not match recorded size! (Potential file corruption)");
+    }
+
+    private static GitObjectDatabaseException GetExceptionForStatus(OperationStatus status) => status == OperationStatus.NeedMoreData
+        ? GetExceptionForLooseError("Compressed object data ends prematurely")
+        : GetExceptionForLooseError("Compressed object data is corrupt");
+
+    /// <summary>Reads a whole loose object: the file is read into memory first.</summary>
     private static GitObjectType ReadLooseFromFile(string location, IBufferWriter<byte> destination)
     {
-        using var stream = new FileStream(location, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var handle = File.OpenHandle(location, FileMode.Open, FileAccess.Read, FileShare.Read);
 
-        Span<byte> buffer = stackalloc byte[32];
+        long length = RandomAccess.GetLength(handle);
 
-        int read = stream.ReadAtLeast(buffer, buffer.Length, false);
+        if (length > Array.MaxLength)
+            throw new NotImplementedException("Support for large objects (more than or equal to 2GB) is not yet implemented.");
 
-        ZLibStream? zstream = null;
+        byte[] file = ArrayPool<byte>.Shared.Rent((int)length);
         try
         {
-            GitObjectType type;
-            long size;
+            int total = 0;
+            int read;
 
-            long readSize = 0;
-            if (IsZlibCompressedData(buffer[..read])) // Only reads the first 2 bytes
+            while (total < length && (read = RandomAccess.Read(handle, file.AsSpan(total, (int)length - total), total)) > 0)
             {
-                stream.Position = 0;
-
-                // Everything was compressed in a zlib stream
-                zstream = new ZLibStream(stream, CompressionMode.Decompress);
-
-                read = zstream.ReadAtLeast(buffer, buffer.Length, false);
-
-                (type, size) = ParseHeader(buffer[..read], out int consumed);
-
-                if (size > int.MaxValue)
-                    throw new NotImplementedException("Support for large objects (more than or equal to 2GB) is not yet implemented.");
-
-                destination.Write(buffer[consumed..read]);
-                readSize = read - consumed;
-            }
-            else
-            {
-                (type, size) = ParseHeaderPacklike(buffer[..read], out int consumed);
-
-                stream.Position = consumed;
-
-                zstream = new ZLibStream(stream, CompressionMode.Decompress);
+                total += read;
             }
 
-            while ((read = zstream.Read(destination.GetSpan(1))) > 0)
-            {
-                destination.Advance(read);
-                readSize += read;
-
-                if (readSize > size)
-                {
-                    goto size_mismatch;
-                }
-            }
-
-            if (readSize != size)
-            {
-                goto size_mismatch;
-            }
-
-            return type;
+            return InflateLoose(file.AsSpan(0, total), destination);
         }
         finally
         {
-            zstream?.Dispose();
+            ArrayPool<byte>.Shared.Return(file);
+        }
+    }
+
+    /// <summary>
+    /// Inflates a loose object held in memory. The data must inflate to exactly the size in the header, and the zlib stream
+    /// must end properly, checksum included, at the end of the file.
+    /// </summary>
+    private static GitObjectType InflateLoose(ReadOnlySpan<byte> file, IBufferWriter<byte> destination)
+    {
+        using var decoder = new ZLibDecoder();
+
+        GitObjectType type;
+        long size, remaining;
+
+        if (IsZlibCompressedData(file)) // Only looks at the first 2 bytes
+        {
+            // Everything was compressed in a zlib stream, the header included
+            Span<byte> header = stackalloc byte[MaxHeaderLength];
+
+            var status = decoder.Decompress(file, header, out int consumed, out int written);
+            file = file[consumed..];
+
+            if (status is not (OperationStatus.Done or OperationStatus.DestinationTooSmall))
+            {
+                throw GetExceptionForStatus(status);
+            }
+
+            (type, size) = ParseHeader(header[..written], out int headerLength);
+
+            if (size > int.MaxValue)
+                throw new NotImplementedException("Support for large objects (more than or equal to 2GB) is not yet implemented.");
+
+            var start = header[headerLength..written];
+
+            if (start.Length > size)
+            {
+                throw GetSizeMismatchException();
+            }
+
+            destination.Write(start);
+            remaining = size - start.Length;
+
+            if (status == OperationStatus.Done)
+            {
+                if (remaining != 0)
+                {
+                    throw GetSizeMismatchException();
+                }
+
+                if (!file.IsEmpty)
+                {
+                    throw GetExceptionForLooseError(TrailingDataMessage);
+                }
+
+                return type;
+            }
+        }
+        else
+        {
+            (type, size) = ParseHeaderPacklike(file, out int consumed);
+
+            if (size > int.MaxValue)
+                throw new NotImplementedException("Support for large objects (more than or equal to 2GB) is not yet implemented.");
+
+            file = file[consumed..];
+            remaining = size;
         }
 
-    size_mismatch:
-        throw new InvalidDataException("Header reported size does not match object actual decompressed size!");
+        while (true)
+        {
+            // One byte more than is still expected is always asked for. ZLibDecoder doesn't read anything when it has
+            // nowhere to write, not even the checksum at the end, and the spare byte catches data that is too long.
+            int wanted = remaining < InflateChunkSize ? (int)remaining + 1 : InflateChunkSize;
+            Span<byte> output = destination.GetSpan(wanted);
+            if (output.Length > wanted)
+            {
+                output = output[..wanted];
+            }
+
+            var status = decoder.Decompress(file, output, out int consumed, out int written);
+            file = file[consumed..];
+
+            if (written > remaining)
+            {
+                throw GetSizeMismatchException();
+            }
+
+            destination.Advance(written);
+            remaining -= written;
+
+            switch (status)
+            {
+                case OperationStatus.Done:
+                    if (remaining != 0)
+                    {
+                        throw GetSizeMismatchException();
+                    }
+
+                    // All of the input must be used up: git treats any data after the object as garbage
+                    if (!file.IsEmpty)
+                    {
+                        throw GetExceptionForLooseError(TrailingDataMessage);
+                    }
+
+                    return type;
+                case OperationStatus.DestinationTooSmall:
+                    break;
+                default:
+                    // All of the file is given at once, so needing more data means that it is cut off
+                    throw GetExceptionForStatus(status);
+            }
+        }
     }
 
     private static bool IsZlibCompressedData(ReadOnlySpan<byte> data)
@@ -560,104 +658,134 @@ internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
         return (data[0] & 0x8F) == 0x08 && w % 31 == 0;
     }
 
+    /// <summary>Opens a stream over a loose object, inflating it straight from a mapping of the file.</summary>
+    /// <remarks>The stream enforces the size from the header, and checks that the zlib stream ends properly at the
+    /// end of the file.</remarks>
     private static Stream ReadLooseStreamFromFile(string location, out GitObjectType type, out long expectedSize)
     {
-        var stream = new FileStream(location, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var file = new FileStream(location, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 0);
+        MemoryMappedFile? map = null;
+        MemoryMappedViewAccessor? view = null;
+        GitMappedInflateStream? stream = null;
 
         try
         {
-            Span<byte> buffer = stackalloc byte[32];
+            long length = file.Length;
 
-            int read = stream.ReadAtLeast(buffer, buffer.Length, false);
-            int consumed;
+            Span<byte> buffer = stackalloc byte[MaxHeaderLength];
 
-            if (IsZlibCompressedData(buffer[..read])) // Only reads the first 2 bytes
+            int read = file.ReadAtLeast(buffer, buffer.Length, false);
+            bool compressed = IsZlibCompressedData(buffer[..read]); // Only looks at the first 2 bytes
+            int start = 0;
+
+            if (compressed)
             {
-                stream.Position = 0;
-
-                var decompressor = new ZLibStream(stream, CompressionMode.Decompress);
-                try
-                {
-                    read = 0;
-
-                    int byteValue;
-                    while ((byteValue = decompressor.ReadByte()) > 0)
-                    {
-                        if ((uint)read < (uint)buffer.Length)
-                        {
-                            buffer[read++] = (byte)byteValue;
-                        }
-                        else
-                        {
-                           ThrowHeaderTooLong();
-                        }
-                    }
-
-                    if (byteValue < 0)
-                    {
-                        throw new EndOfStreamException();
-                    }
-
-                    if ((uint)read >= (uint)buffer.Length)
-                        ThrowHeaderTooLong();
-
-                    buffer[read++] = 0;
-
-                    Debug.Assert(byteValue == 0);
-
-                    ReadOnlySpan<byte> header = buffer[..read];
-
-                    (type, expectedSize) = ParseHeader(header, out consumed);
-
-                    return decompressor;
-                }
-                catch
-                {
-                    decompressor.Dispose();
-                    throw;
-                }
+                Unsafe.SkipInit(out type);
+                expectedSize = -1;
+            }
+            else
+            {
+                (type, expectedSize) = ParseHeaderPacklike(buffer[..read], out start);
             }
 
-            (type, expectedSize) = ParseHeaderPacklike(buffer[..read], out consumed);
+            if (start >= length)
+            {
+                throw GetExceptionForLooseError("Compressed object data ends prematurely");
+            }
 
-            stream.Position = consumed;
+            map = MemoryMappedFile.CreateFromFile(file, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: false);
+            view = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+            stream = new GitMappedInflateStream(view, start, length, expectedSize, pinMapping: true, GitInflateSource.LooseObject, ownedFile: map);
 
-            return new ZLibStream(stream, CompressionMode.Decompress);
+            if (compressed)
+            {
+                // The header is inside of the zlib stream, so it is read through the stream, a byte at a time so as not to take any of the data
+                read = 0;
+
+                int byteValue;
+                while ((byteValue = stream.ReadByte()) > 0)
+                {
+                    if (read == buffer.Length - 1)
+                    {
+                        ThrowInvalidHeader();
+                    }
+
+                    buffer[read++] = (byte)byteValue;
+                }
+
+                if (byteValue < 0)
+                {
+                    ThrowInvalidHeader();
+                }
+
+                buffer[read++] = 0;
+
+                (type, expectedSize) = ParseHeader(buffer[..read], out _);
+
+                stream.SetSize(expectedSize);
+            }
+
+            return stream;
         }
         catch
         {
-            stream.Dispose();
+            // Disposing twice is harmless, and the stream owns the mapping once it exists
+            stream?.Dispose();
+            view?.Dispose();
+            map?.Dispose();
+            file.Dispose();
             throw;
-        }
-
-        static void ThrowHeaderTooLong()
-        {
-            throw new InvalidDataException("Invalid object header! (header too long)");
         }
     }
 
+    /// <summary>Reads only as much of a loose object as its header needs.</summary>
     private static (GitObjectType type, long size) ReadHeader(string location)
     {
-        using var stream = new FileStream(location, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var file = new FileStream(location, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 0);
 
-        Span<byte> span = stackalloc byte[32];
+        Span<byte> input = stackalloc byte[256];
 
-        int read = stream.ReadAtLeast(span, 16, false);
+        int read = file.ReadAtLeast(input, input.Length, false);
 
-        if (IsZlibCompressedData(span[..read]))
+        if (!IsZlibCompressedData(input[..read]))
         {
-            stream.Position = 0;
-
-            using var zstream = new ZLibStream(stream, CompressionMode.Decompress);
-
-            read = zstream.ReadAtLeast(span, 32, false);
-
-            return ParseHeader(span[..read], out _);
+            return ParseHeaderPacklike(input[..read], out _);
         }
-        else
+
+        using var decoder = new ZLibDecoder();
+
+        Span<byte> header = stackalloc byte[MaxHeaderLength];
+        var pending = input[..read];
+        int written = 0;
+
+        while (true)
         {
-            return ParseHeaderPacklike(span[..read], out _);
+            var status = decoder.Decompress(pending, header[written..], out int consumed, out int added);
+            pending = pending[consumed..];
+            written += added;
+
+            if (status == OperationStatus.InvalidData)
+            {
+                throw GetExceptionForStatus(status);
+            }
+
+            // Inflating stops once the header is complete. The rest of the object isn't needed, and isn't checked.
+            if (status != OperationStatus.NeedMoreData || header[..written].Contains((byte)0))
+            {
+                break;
+            }
+
+            read = file.Read(input);
+
+            if (read == 0)
+            {
+                break; // The header is cut off, which parsing reports
+            }
+
+            pending = input[..read];
         }
+
+        return ParseHeader(header[..written], out _);
     }
 
     private string? FindObject(in GitObjectID id)

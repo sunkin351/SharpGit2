@@ -627,7 +627,7 @@ public sealed partial class GitDiff
     /// <remarks>
     /// This opens the repository in the directory and reads its HEAD.
     /// </remarks>
-    private bool TryGetSubmoduleWorkDirId(string path, out GitObjectID id)
+    internal bool TryGetSubmoduleWorkDirId(string path, out GitObjectID id)
     {
         id = default;
 
@@ -662,7 +662,7 @@ public sealed partial class GitDiff
     /// <remarks>
     /// A path is a submodule when the index or HEAD has a submodule entry for it.
     /// </remarks>
-    private bool IsSubmodule(string path)
+    internal bool IsSubmodule(string path)
     {
         var repo = this.Repository!;
 

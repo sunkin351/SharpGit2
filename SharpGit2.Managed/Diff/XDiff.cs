@@ -30,7 +30,7 @@ internal enum XDiffFlags
     IndentHeuristic = 1 << 23
 }
 
-internal static class XDiff
+internal static partial class XDiff
 {
     public static void RunDiff(
         ReadOnlySpan<char> file1,
@@ -43,43 +43,30 @@ internal static class XDiff
     {
         var context = new XDiffContext<char>(flags);
 
-        context.Initialize(file1, file2);
-
-        switch (flags & XDL.AlgorithmMask)
+        try
         {
-            case XDiffFlags.PatienceDiff:
-                RunPatienceDiff(ref context, GetIsAnchorFunc(anchors));
-                break;
-            case XDiffFlags.HistogramDiff:
-                RunHistogramDiff(ref context);
-                break;
-            default:
-                RunMeyersDiff(ref context);
-                break;
+            context.Initialize(file1, file2);
+
+            var changes = DoDiff(ref context, GetIsAnchorFunc(anchors));
+
+            if (changes is not null)
+            {
+                if ((flags & XDiffFlags.IgnoreBlankLines) != 0)
+                {
+                    context.MarkIgnorableLines(changes);
+                }
+
+                if (ignoreRegex is not null)
+                {
+                    MarkIgnorableRegex(changes, ref context, ignoreRegex);
+                }
+
+                context.Emit(changes, config, callbacks);
+            }
         }
-
-        CompactChanges(ref context.Xdf1, context.File1, ref context.Xdf2, context.File2, flags);
-        CompactChanges(ref context.Xdf2, context.File2, ref context.Xdf1, context.File1, flags);
-
-        var changes = BuildScript(
-            context.Xdf1.RChange,
-            context.Xdf2.RChange,
-            context.Xdf1.Records.Count,
-            context.Xdf2.Records.Count);
-
-        if (changes is not null)
+        finally
         {
-            if ((flags & XDiffFlags.IgnoreBlankLines) != 0)
-            {
-                context.MarkIgnorableLines(changes);
-            }
-
-            if (ignoreRegex is not null)
-            {
-                MarkIgnorableRegex(changes, ref context, ignoreRegex);
-            }
-
-            context.Emit(changes, config, callbacks);
+            context.Dispose();
         }
 
         // A line is an anchor if it starts with one of the anchors. The comparison is ordinal, over the length of
@@ -163,38 +150,25 @@ internal static class XDiff
     {
         var context = new XDiffContext<byte>(flags);
 
-        context.Initialize(utf8File1, utf8File2);
-
-        switch (flags & XDL.AlgorithmMask)
+        try
         {
-            case XDiffFlags.PatienceDiff:
-                RunPatienceDiff(ref context, GetIsAnchorFunc(utf8Anchors));
-                break;
-            case XDiffFlags.HistogramDiff:
-                RunHistogramDiff(ref context);
-                break;
-            default:
-                RunMeyersDiff(ref context);
-                break;
-        }
+            context.Initialize(utf8File1, utf8File2);
 
-        CompactChanges(ref context.Xdf1, context.File1, ref context.Xdf2, context.File2, flags);
-        CompactChanges(ref context.Xdf2, context.File2, ref context.Xdf1, context.File1, flags);
+            var changes = DoDiff(ref context, GetIsAnchorFunc(utf8Anchors));
 
-        var changes = BuildScript(
-            context.Xdf1.RChange,
-            context.Xdf2.RChange,
-            context.Xdf1.Records.Count,
-            context.Xdf2.Records.Count);
-
-        if (changes is not null)
-        {
-            if ((flags & XDiffFlags.IgnoreBlankLines) != 0)
+            if (changes is not null)
             {
-                context.MarkIgnorableLines(changes);
-            }
+                if ((flags & XDiffFlags.IgnoreBlankLines) != 0)
+                {
+                    context.MarkIgnorableLines(changes);
+                }
 
-            context.Emit(changes, config, callbacks);
+                context.Emit(changes, config, callbacks);
+            }
+        }
+        finally
+        {
+            context.Dispose();
         }
 
         // A line is an anchor if it starts with one of the anchors.
@@ -224,6 +198,37 @@ internal static class XDiff
                     };
             }
         }
+    }
+
+    /// <summary>
+    /// Diffs the files of an initialized context: finds the changes, compacts them in both directions and
+    /// builds the script of changes.
+    /// </summary>
+    /// <returns>The changes, or <see langword="null"/> when the files match.</returns>
+    private static TextChange? DoDiff<TChar>(ref XDiffContext<TChar> context, Func<ReadOnlySpan<TChar>, bool>? isAnchor)
+        where TChar : struct, INumberBase<TChar>
+    {
+        switch (context.Flags & XDL.AlgorithmMask)
+        {
+            case XDiffFlags.PatienceDiff:
+                RunPatienceDiff(ref context, isAnchor);
+                break;
+            case XDiffFlags.HistogramDiff:
+                RunHistogramDiff(ref context);
+                break;
+            default:
+                RunMeyersDiff(ref context);
+                break;
+        }
+
+        CompactChanges(ref context.Xdf1, context.File1, ref context.Xdf2, context.File2, context.Flags);
+        CompactChanges(ref context.Xdf2, context.File2, ref context.Xdf1, context.File1, context.Flags);
+
+        return BuildScript(
+            context.Xdf1.RChange,
+            context.Xdf2.RChange,
+            context.Xdf1.Records.Count,
+            context.Xdf2.Records.Count);
     }
 
     #region Patience Algorithm
@@ -1558,13 +1563,13 @@ internal static class XDiff
         where TChar : struct, INumberBase<TChar>
     {
         // The sub-range is diffed as if it were a whole file, keeping every flag except the algorithm.
-        int len = context.Xdf1.RChange.Length;
-        context.Xdf1.Ha ??= new uint[len];
-        context.Xdf1.RIndex ??= new int[len];
+        int len = context.Xdf1.Records.Count + 1;
+        context.Xdf1.Ha ??= Rent<uint>(len);
+        context.Xdf1.RIndex ??= Rent<int>(len);
 
-        len = context.Xdf2.RChange.Length;
-        context.Xdf2.Ha ??= new uint[len];
-        context.Xdf2.RIndex ??= new int[len];
+        len = context.Xdf2.Records.Count + 1;
+        context.Xdf2.Ha ??= Rent<uint>(len);
+        context.Xdf2.RIndex ??= Rent<int>(len);
 
         PrepareMeyersRange(
             ref context.Xdf1,
@@ -1669,33 +1674,62 @@ internal static class XDiff
 
             this.Xdf1.Initialize(file1, f1guess, ref this, 1);
             this.Xdf2.Initialize(file2, f2guess, ref this, 2);
+        }
 
-            static int GuessLines(ReadOnlySpan<TChar> fileData, int sample)
+        /// <summary>
+        /// Like <see cref="Initialize(ReadOnlySpan{TChar}, ReadOnlySpan{TChar})"/>, with the lines of
+        /// <paramref name="file1"/> already hashed (by <see cref="XDL.HashLines"/> with the same flags), so a file
+        /// diffed against several others is only hashed once.
+        /// </summary>
+        public void Initialize(ReadOnlySpan<TChar> file1, ReadOnlySpan<XRecord> hashedRecords1, ReadOnlySpan<TChar> file2)
+        {
+            this.File1 = file1;
+            this.File2 = file2;
+
+            int f2guess = GuessLines(file2, this._sampleCount);
+
+            // The classifier's size only picks its number of hash buckets
+            this.Classifier.Initialize(hashedRecords1.Length + f2guess + 3);
+
+            this.Xdf1.Initialize(hashedRecords1, ref this, 1);
+            this.Xdf2.Initialize(file2, f2guess, ref this, 2);
+        }
+
+        /// <summary>
+        /// Returns the rented storage of both files and the classifier; nothing from the context may be used after.
+        /// </summary>
+        public void Dispose()
+        {
+            this.Xdf1.Dispose();
+            this.Xdf2.Dispose();
+            this.Classifier.Dispose();
+        }
+
+        private static int GuessLines(ReadOnlySpan<TChar> fileData, int sample)
+        {
+            if (fileData.IsEmpty)
             {
-                if (fileData.IsEmpty)
-                {
-                    return 1;
-                }
-
-                int lineCount = 0;
-                int charsConsumed = 0;
-
-                var newLine = TChar.CreateChecked('\n');
-
-                while (lineCount++ < sample)
-                {
-                    int index = fileData.Slice(charsConsumed).IndexOf(newLine);
-
-                    if (index < 0)
-                    {
-                        return lineCount;
-                    }
-
-                    charsConsumed += index + 1;
-                }
-
-                return (int)(fileData.Length / ((double)charsConsumed / lineCount));
+                return 1;
             }
+
+            int lineCount = 0;
+            int charsConsumed = 0;
+
+            var newLine = TChar.CreateChecked('\n');
+
+            while (lineCount++ < sample)
+            {
+                int index = fileData.Slice(charsConsumed).IndexOf(newLine);
+
+                if (index < 0)
+                {
+                    return lineCount;
+                }
+
+                charsConsumed += index + 1;
+            }
+
+            return (int)(fileData.Length / ((double)charsConsumed / lineCount));
         }
 
         public void MarkIgnorableLines(TextChange script)
@@ -2173,8 +2207,13 @@ internal static class XDiff
 
     private struct XDiffFile
     {
-        public GitValueList<XRecord> Records;
+        public PooledList<XRecord> Records;
         public int DStart, DLength;
+
+        /// <summary>
+        /// Rented (see <see cref="Dispose"/>): longer than <c>Records.Count + 1</c>, with only that range used (the last
+        /// entry is a zero sentinel).
+        /// </summary>
         public byte[] RChange;
         public int[]? RIndex;
         public int NReff;
@@ -2197,31 +2236,54 @@ internal static class XDiff
             //this.RecordHash = new int[hsize];
             //Array.Fill(this.RecordHash, -1);
 
+            if (!fileData.IsEmpty)
+            {
+                XDL.HashLines(fileData, ref this.Records, context.Flags);
+            }
+
+            this.Classify(ref context, pass);
+        }
+
+        /// <summary>
+        /// Like <see cref="Initialize{TChar}(ReadOnlySpan{TChar}, int, ref XDiffContext{TChar}, int)"/>, from lines
+        /// already hashed (they are copied: classifying replaces their hashes).
+        /// </summary>
+        public void Initialize<TChar>(ReadOnlySpan<XRecord> hashedRecords, ref XDiffContext<TChar> context, int pass)
+            where TChar : struct, INumberBase<TChar>
+        {
+            this.Records.Clear();
+            this.Records.AddRange(hashedRecords);
+
+            this.Classify(ref context, pass);
+        }
+
+        private void Classify<TChar>(ref XDiffContext<TChar> context, int pass)
+            where TChar : struct, INumberBase<TChar>
+        {
             ref var classifier = ref context.Classifier;
             var flags = context.Flags;
 
-            if (!fileData.IsEmpty)
+            var recordSpan = this.Records.GetSpan();
+            for (int i = 0; i < recordSpan.Length; ++i)
             {
-                var span = fileData;
-
-                XDL.HashLines(span, ref this.Records, flags);
-
-                var recordSpan = this.Records.GetSpan();
-                for (int i = 0; i < recordSpan.Length; ++i)
-                {
-                    classifier.ClassifyLine(ref context, pass, i, ref recordSpan[i]);
-                }
+                classifier.ClassifyLine(ref context, pass, i, ref recordSpan[i]);
             }
 
-            var rchg = new byte[this.Records.Count + 1];
+            // Rented: only rchg needs clearing, the others are written before they are read
+            int length = this.Records.Count + 1;
+            var rchg = Rent<byte>(length);
+            rchg.AsSpan(0, length).Clear();
+
             int[]? rindex = null;
             uint[]? ha = null;
 
             if ((flags & XDL.AlgorithmMask) is not XDiffFlags.PatienceDiff and not XDiffFlags.HistogramDiff)
             {
-                rindex = new int[rchg.Length];
-                ha = new uint[rchg.Length];
+                rindex = Rent<int>(length);
+                ha = Rent<uint>(length);
             }
+
+            this.ReturnArrays();
 
             this.RChange = rchg;
             this.RIndex = rindex;
@@ -2229,6 +2291,26 @@ internal static class XDiff
             this.NReff = 0;
             this.DStart = 0;
             this.DLength = this.Records.Count;
+        }
+
+        private void ReturnArrays()
+        {
+            if (this.RChange is not null)
+            {
+                ReturnNonNull(ref this.RChange);
+            }
+
+            Return(ref this.RIndex);
+            Return(ref this.Ha);
+        }
+
+        /// <summary>
+        /// Returns the rented storage; spans of <see cref="Records"/> mustn't be used after.
+        /// </summary>
+        public void Dispose()
+        {
+            this.ReturnArrays();
+            this.Records.Dispose();
         }
     }
 
@@ -3147,7 +3229,7 @@ internal static class XDiff
 
         public static void HashLines<TChar>(
             ReadOnlySpan<TChar> fileData,
-            ref GitValueList<XRecord> lines,
+            ref PooledList<XRecord> lines,
             XDiffFlags flags)
             where TChar : struct, INumberBase<TChar>
         {
@@ -3189,7 +3271,7 @@ internal static class XDiff
 
         private static void HashLines<TChar, THashImpl>(
             ReadOnlySpan<TChar> fileData,
-            ref GitValueList<XRecord> lineRecords)
+            ref PooledList<XRecord> lineRecords)
             where TChar : struct, INumberBase<TChar>
             where THashImpl : IHashImpl<TChar>
         {
@@ -3453,7 +3535,7 @@ internal static class XDiff
     private struct LineClassifier
     {
         public int[] _hashLookup;
-        private GitValueList<LineClass> _rcrecs;
+        private PooledList<LineClass> _rcrecs;
         public int _hbits;
 
         public LineClassifier(int size)
@@ -3472,17 +3554,36 @@ internal static class XDiff
 
             if (lookup is null || lookup.Length < lookupSize)
             {
-                lookup = new int[lookupSize];
+                if (lookup is not null)
+                {
+                    ArrayPool<int>.Shared.Return(lookup);
+                }
+
+                lookup = Rent<int>(lookupSize);
                 this._hashLookup = lookup;
             }
 
-            Array.Fill(lookup, -1);
+            // Rented: only the buckets in use are filled
+            lookup.AsSpan(0, lookupSize).Fill(-1);
 
             this._rcrecs.Clear();
             this._rcrecs.EnsureCapacity(size);
         }
 
         public ReadOnlySpan<LineClass> RcRecords => this._rcrecs.GetSpan();
+
+        /// <summary>
+        /// Returns the rented storage.
+        /// </summary>
+        public void Dispose()
+        {
+            if (this._hashLookup is not null)
+            {
+                ReturnNonNull(ref this._hashLookup);
+            }
+
+            this._rcrecs.Dispose();
+        }
 
         public void ClassifyLine<TChar>(
             ref XDiffContext<TChar> ctx,
@@ -3560,7 +3661,7 @@ internal static class XDiff
             //rhash[hi] = recIndex;
         }
 
-        private static bool DoLinesMatch<TChar>(ReadOnlySpan<TChar> line1, ReadOnlySpan<TChar> line2, XDiffFlags flags)
+        internal static bool DoLinesMatch<TChar>(ReadOnlySpan<TChar> line1, ReadOnlySpan<TChar> line2, XDiffFlags flags)
             where TChar : struct, INumberBase<TChar>
         {
             if (line1.SequenceEqual(line2))

@@ -77,9 +77,14 @@ public partial class GitRepository
 
         CreateHEAD(gitdir, reference.ReferenceName);
 
-        var wt = Open(worktreeDirectory);
-
-        wt.CheckoutHead(in options.CheckoutOptions);
+        using (var wt = Open(worktreeDirectory))
+        {
+            // A canceled checkout throws, so the catch below removes the directories created so far
+            if (!wt.CheckoutHead(options.CheckoutOptions))
+            {
+                throw new OperationCanceledException("the checkout was canceled by the notify callback");
+            }
+        }
 
         return this.WorktreeLookup(name)!;
     }

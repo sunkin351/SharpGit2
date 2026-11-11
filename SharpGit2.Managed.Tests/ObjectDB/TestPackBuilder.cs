@@ -90,20 +90,45 @@ internal sealed class TestPackBuilder
         return id;
     }
 
+    /// <summary>Compresses data the way the entries of a pack are.</summary>
+    public static byte[] Deflate(ReadOnlySpan<byte> data)
+    {
+        using var output = new MemoryStream();
+
+        using (var zlib = new ZLibStream(output, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            zlib.Write(data);
+        }
+
+        return output.ToArray();
+    }
+
     /// <summary>Adds a blob. <paramref name="declaredSize"/> lets a test lie about the size.</summary>
     public long AddBlob(byte label, ReadOnlySpan<byte> data, long? declaredSize = null)
     {
+        return this.AddCompressedBlob(label, declaredSize ?? data.Length, Deflate(data));
+    }
+
+    /// <summary>Adds a blob whose compressed data is given as is, to make it cut off or corrupt.</summary>
+    public long AddCompressedBlob(byte label, long declaredSize, ReadOnlySpan<byte> compressed)
+    {
         long offset = this.pack.Position;
-        this.WriteHeader(BlobType, declaredSize ?? data.Length);
-        this.WriteDeflated(data);
+        this.WriteHeader(BlobType, declaredSize);
+        this.pack.Write(compressed);
         this.entries.Add((IdOf(label), offset));
         return offset;
     }
 
     public long AddOffsetDelta(byte label, long baseOffset, ReadOnlySpan<byte> delta)
     {
+        return this.AddCompressedOffsetDelta(label, baseOffset, delta.Length, Deflate(delta));
+    }
+
+    /// <summary>Adds an offset delta whose compressed data is given as is, to make it cut off or corrupt.</summary>
+    public long AddCompressedOffsetDelta(byte label, long baseOffset, long declaredSize, ReadOnlySpan<byte> compressed)
+    {
         long offset = this.pack.Position;
-        this.WriteHeader(OfsDeltaType, delta.Length);
+        this.WriteHeader(OfsDeltaType, declaredSize);
 
         long distance = offset - baseOffset;
         Span<byte> encoded = stackalloc byte[10];
@@ -116,7 +141,7 @@ internal sealed class TestPackBuilder
         }
 
         this.pack.Write(encoded[position..]);
-        this.WriteDeflated(delta);
+        this.pack.Write(compressed);
         this.entries.Add((IdOf(label), offset));
         return offset;
     }
@@ -141,23 +166,34 @@ internal sealed class TestPackBuilder
         }
     }
 
-    private void WriteDeflated(ReadOnlySpan<byte> data)
-    {
-        using var zlib = new ZLibStream(this.pack, CompressionLevel.Fastest, leaveOpen: true);
-        zlib.Write(data);
-    }
-
     /// <summary>Writes <paramref name="name"/>.pack and <paramref name="name"/>.idx and returns the path of the index.</summary>
-    public string Save(string directory, string name)
+    /// <param name="appendTrailer">
+    /// If false, no checksum is appended to the pack, and its last bytes stand in for it instead.
+    /// The checksum of a pack isn't verified when it is read, so this puts the end of the last entry at the very end of the pack.
+    /// </param>
+    public string Save(string directory, string name, bool appendTrailer = true)
     {
-        byte[] packChecksum = IdOf(0xAA);
-
         var packBytes = this.pack.ToArray();
         BinaryPrimitives.WriteInt32BigEndian(packBytes.AsSpan(8), this.entries.Count);
 
         using var packFile = new MemoryStream();
         packFile.Write(packBytes);
-        packFile.Write(packChecksum);
+
+        byte[] packChecksum;
+        if (appendTrailer)
+        {
+            packChecksum = IdOf(0xAA);
+            packFile.Write(packChecksum);
+        }
+        else
+        {
+            if (packBytes.Length < 12 + OidSize)
+            {
+                throw new InvalidOperationException("The pack is too short to stand in for its own checksum");
+            }
+
+            packChecksum = packBytes[^OidSize..];
+        }
 
         var sorted = this.entries.OrderBy(x => x.id, Comparer<byte[]>.Create((a, b) => a.AsSpan().SequenceCompareTo(b))).ToList();
 

@@ -1,3 +1,4 @@
+using SharpGit2.Managed.Checkout;
 using SharpGit2.Managed.Index;
 
 namespace SharpGit2.Managed.Tests.Index;
@@ -160,34 +161,66 @@ public class IndexReucTests : SharpGit2RepositoryTestBase
         Assert.Equal(original, File.ReadAllBytes(this.index.Path!));
     }
 
-    [Fact(Skip = "Needs reset (not ported)")]
+    private bool ReucEntryExists() => this.index.GetReucEntry("newfile.txt") != null;
+
+    private static GitCheckoutOptions ForceCheckout => new() { Strategy = GitCheckoutStrategy.Force };
+
+    [Fact]
     public void CleanedOnResetHard()
     {
+        var target = this.Repository!.RevParseSingle("3a34580")!;
+
+        this.Add();
+        this.Repository.Reset(target, GitResetType.Hard);
+        Assert.False(this.ReucEntryExists());
     }
 
-    [Fact(Skip = "Needs reset (not ported)")]
+    [Fact]
     public void CleanedOnResetMixed()
     {
+        var target = this.Repository!.RevParseSingle("3a34580")!;
+
+        this.Add();
+        this.Repository.Reset(target, GitResetType.Mixed);
+        Assert.False(this.ReucEntryExists());
     }
 
-    [Fact(Skip = "Needs reset (not ported)")]
+    [Fact]
     public void RetainedOnResetSoft()
     {
+        var target = this.Repository!.RevParseSingle("3a34580")!;
+
+        this.Repository.Reset(target, GitResetType.Hard);
+
+        this.Add();
+        this.Repository.Reset(target, GitResetType.Soft);
+        Assert.True(this.ReucEntryExists());
     }
 
-    [Fact(Skip = "Needs checkout (not ported)")]
+    [Fact]
     public void CleanedOnCheckoutTree()
     {
+        this.Add();
+
+        var id = this.Repository!.References.NameToId("refs/heads/master");
+        this.Repository.CheckoutTree(this.Repository.Objects.Lookup(in id), ForceCheckout);
+        Assert.False(this.ReucEntryExists());
     }
 
-    [Fact(Skip = "Needs checkout (not ported)")]
+    [Fact]
     public void CleanedOnCheckoutHead()
     {
+        this.Add();
+        this.Repository!.CheckoutHead(ForceCheckout);
+        Assert.False(this.ReucEntryExists());
     }
 
-    [Fact(Skip = "Needs checkout (not ported)")]
+    [Fact]
     public void RetainedOnCheckoutIndex()
     {
+        this.Add();
+        this.Repository!.CheckoutIndex(this.index, ForceCheckout);
+        Assert.True(this.ReucEntryExists());
     }
 }
 
@@ -298,28 +331,54 @@ public class IndexNamesTests : SharpGit2RepositoryTestBase
         Assert.Throws<ArgumentException>(() => this.index.AddName(null, null, "theirs"));
     }
 
-    [Fact(Skip = "Needs reset (not ported)")]
+    private static GitCheckoutOptions ForceUpdateOnly => new()
+    {
+        Strategy = GitCheckoutStrategy.Force | GitCheckoutStrategy.UpdateOnly
+    };
+
+    [Fact]
     public void CleanedOnResetHard()
     {
+        var target = this.Repository!.RevParseSingle("3a34580")!;
+
+        this.Add();
+        this.Repository.Reset(target, GitResetType.Hard);
+        Assert.Equal(0, this.index.NameEntryCount);
     }
 
-    [Fact(Skip = "Needs reset (not ported)")]
+    [Fact]
     public void CleanedOnResetMixed()
     {
+        var target = this.Repository!.RevParseSingle("3a34580")!;
+
+        this.Add();
+        this.Repository.Reset(target, GitResetType.Mixed);
+        Assert.Equal(0, this.index.NameEntryCount);
     }
 
-    [Fact(Skip = "Needs checkout (not ported)")]
+    [Fact]
     public void CleanedOnCheckoutTree()
     {
+        this.Add();
+
+        var id = this.Repository!.References.NameToId("refs/heads/master");
+        this.Repository.CheckoutTree(this.Repository.Objects.Lookup(in id), ForceUpdateOnly);
+        Assert.Equal(0, this.index.NameEntryCount);
     }
 
-    [Fact(Skip = "Needs checkout (not ported)")]
+    [Fact]
     public void CleanedOnCheckoutHead()
     {
+        this.Add();
+        this.Repository!.CheckoutHead(ForceUpdateOnly);
+        Assert.Equal(0, this.index.NameEntryCount);
     }
 
-    [Fact(Skip = "Needs checkout (not ported)")]
+    [Fact]
     public void RetainedOnCheckoutIndex()
     {
+        this.Add();
+        this.Repository!.CheckoutIndex(this.index, ForceUpdateOnly);
+        Assert.True(this.index.NameEntryCount > 0);
     }
 }

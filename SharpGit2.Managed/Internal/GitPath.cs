@@ -343,9 +343,9 @@ internal static class GitPath
     {
         if (name.StartsWith('.')
             && name.Length >= dotgitName.Length
-            && !name.Slice(1).StartsWith(dotgitName, StringComparison.OrdinalIgnoreCase))
+            && name.Slice(1).StartsWith(dotgitName, StringComparison.OrdinalIgnoreCase))
         {
-            return !NTFSEndOfFilename(name.Slice(dotgitName.Length));
+            return !NTFSEndOfFilename(name.Slice(dotgitName.Length + 1));
         }
 
         if (name.Length >= 8 && dotgitName.Length >= 6
@@ -373,7 +373,7 @@ internal static class GitPath
             }
             else if (name[i] == '~')
             {
-                if ((uint)i + 1 >= (uint)name.Length || !char.IsBetween(name[i + 1], '0', '9'))
+                if ((uint)i + 1 >= (uint)name.Length || !char.IsBetween(name[i + 1], '1', '9'))
                 {
                     return true;
                 }
@@ -1901,29 +1901,30 @@ internal static class GitPath
         }
     }
 
+    /// <summary>
+    /// Whether a symbolic link can be made with <paramref name="path"/> as the prefix of its name (a path ending in a
+    /// separator is a directory).
+    /// </summary>
     public static bool SupportsSymlinks(string path)
     {
-        path = Path.GetFullPath(path);
-
-        string file = Path.Combine(path, Path.GetRandomFileName());
-        string symlinkPath = Path.Combine(path, "testing");
+        string link = Path.GetFullPath(path + "_" + Path.GetRandomFileName().Replace(".", ""));
 
         try
         {
-            File.Create(file).Dispose();
+            File.Create(link).Dispose();
+            File.Delete(link);
 
-            var symlink = File.CreateSymbolicLink(symlinkPath, file);
+            File.CreateSymbolicLink(link, "testing");
 
-            return symlink.ResolveLinkTarget(false)?.FullName == file;
+            return FileSystemHelpers.p_lstat(link, out var st) && st.st_mode.IsSymbolicLink;
         }
-        catch
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return false;
         }
         finally
         {
-            File.Delete(file);
-            File.Delete(symlinkPath);
+            FileSystemHelpers.p_unlink(link);
         }
     }
 

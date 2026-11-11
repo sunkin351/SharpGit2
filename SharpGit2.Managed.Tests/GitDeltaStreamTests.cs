@@ -112,8 +112,8 @@ public sealed class GitDeltaStreamTests : SharpGit2BasicTests
         Assert.Equal(Expected(delta), ReadAll(stream));
     }
 
-    [Fact(DisplayName = "A sequential delta reads the base once and no further than it needs")]
-    public void SequentialDeltaDoesNotReadPastWhatItUses()
+    [Fact(DisplayName = "A sequential delta reads the base once, to its end")]
+    public void SequentialDeltaReadsBaseToItsEnd()
     {
         using var merger = new GitDelta.Merger();
         merger.AddDelta(SequentialDelta);
@@ -124,9 +124,26 @@ public sealed class GitDeltaStreamTests : SharpGit2BasicTests
             Assert.Equal(Expected(SequentialDelta), ReadAll(stream));
         }
 
-        // Nothing was copied to memory or a file first, and the unused tail of the base wasn't read.
-        Assert.Equal(500, input.TotalRead);
+        // Nothing was copied to memory or a file first. The unused tail of the base is read too, as that is where a
+        // compressed base finds out whether its data was cut off.
+        Assert.Equal(Base.Length, input.TotalRead);
         Assert.True(input.IsDisposed);
+    }
+
+    [Theory(DisplayName = "A sequential delta rejects a base which isn't the size it expects")]
+    [InlineData(-1)]
+    [InlineData(1)]
+    public void SequentialDeltaChecksBaseSize(int sizeDifference)
+    {
+        using var merger = new GitDelta.Merger();
+        merger.AddDelta(SequentialDelta);
+
+        // Even though the part the delta copies from is all there
+        byte[] wrongBase = sizeDifference < 0 ? Base[..^1] : [.. Base, 0];
+
+        using var stream = merger.OpenReadStream(new OneWayStream(wrongBase, 4096));
+
+        Assert.Throws<GitException>(() => ReadAll(stream));
     }
 
     [Fact(DisplayName = "A delta which goes back in the base is buffered in memory when the base is small")]

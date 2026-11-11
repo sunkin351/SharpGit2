@@ -12,7 +12,14 @@ namespace SharpGit2.Managed.Benchmarks;
 public class HashLineBenchmarks
 {
     private string data = DiffBenchmarkInputs.ProjectFileBefore;
-    private GitValueList<XDiff.XRecord> records = new(48);
+    private XDiff.PooledList<XDiff.XRecord> records = CreateRecords();
+
+    private static XDiff.PooledList<XDiff.XRecord> CreateRecords()
+    {
+        var records = new XDiff.PooledList<XDiff.XRecord>();
+        records.EnsureCapacity(48);
+        return records;
+    }
 
     [Benchmark]
     public void NoOptions()

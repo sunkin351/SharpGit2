@@ -448,6 +448,67 @@ public sealed class GitIndexerTests : IDisposable
         }
     }
 
+    [Theory(DisplayName = "Indexer: a large object which arrives in many pieces is carried on with between appends")]
+    [InlineData(1)]
+    [InlineData(997)]
+    [InlineData(70_000)] // Larger than the inflater reads at once
+    public void LargeObjectInManyPieces(int chunkSize)
+    {
+        var random = new Random(42);
+        byte[] large = new byte[200_000];
+        random.NextBytes(large.AsSpan(0, large.Length / 2)); // Half of it incompressible, so the entry stays large
+
+        byte[] pack = BuildPack(GitObjectIDType.SHA1,
+            (GitObjectType.Blob, "before\n"u8.ToArray()),
+            (GitObjectType.Blob, large),
+            (GitObjectType.Blob, "after\n"u8.ToArray()));
+
+        using var whole = this.NewIndexer(directory: Directory.CreateDirectory(Path.Combine(this.root, "whole")).FullName);
+        Index(whole, pack);
+
+        using var indexer = this.NewIndexer(directory: Directory.CreateDirectory(Path.Combine(this.root, "pieces")).FullName);
+        var stats = new GitIndexerProgress();
+
+        for (int start = 0; start < pack.Length; start += chunkSize)
+        {
+            indexer.Append(pack.AsSpan(start, Math.Min(chunkSize, pack.Length - start)), stats);
+        }
+
+        // Everything is read as it arrives, without waiting for the commit
+        Assert.Equal(3u, stats.IndexedObjects);
+
+        indexer.Commit(stats);
+
+        Assert.Equal(whole.Name, indexer.Name);
+    }
+
+    [Theory(DisplayName = "Indexer: the index of a pack git wrote is the same as git's")]
+    [InlineData(int.MaxValue)]
+    [InlineData(4093)]
+    public void IndexMatchesGit(int chunkSize)
+    {
+        const string name = "a81e489679b7d3418f9ab594bda8ceb37dd4c695";
+        string packDirectory = SharpGit2BasicTests.Fixture("testrepo.git/objects/pack");
+        byte[] pack = File.ReadAllBytes(Path.Combine(packDirectory, $"pack-{name}.pack"));
+
+        // The other objects of the repository aren't there, so what the pack refers to isn't checked
+        using var indexer = this.NewIndexer(verify: false);
+        var stats = new GitIndexerProgress();
+
+        for (int start = 0; start < pack.Length; start += chunkSize)
+        {
+            indexer.Append(pack.AsSpan(start, Math.Min(chunkSize, pack.Length - start)), stats);
+        }
+
+        indexer.Commit(stats);
+
+        // The pack is named after its checksum. The git that wrote it named it after the hash of its object names.
+        Assert.Equal(Convert.ToHexStringLower(pack.AsSpan(^20)), indexer.Name);
+        Assert.Equal(
+            File.ReadAllBytes(Path.Combine(packDirectory, $"pack-{name}.idx")),
+            File.ReadAllBytes(Path.Combine(this.PackDirectory, $"pack-{indexer.Name}.idx")));
+    }
+
     // ---- progress and cancellation ----
 
     [Fact(DisplayName = "Indexer: progress is reported as objects are read and deltas resolved")]

@@ -1,5 +1,7 @@
 using JetBrains.Annotations;
 
+using SharpGit2.Managed.Checkout;
+
 namespace SharpGit2.Managed.Remote;
 
 /// <summary>
@@ -9,13 +11,11 @@ namespace SharpGit2.Managed.Remote;
 public sealed class GitCloneOptions
 {
     /// <summary>
-    /// How to check out the working directory after the fetch. Ignored for bare clones.
+    /// How to check out the working directory after the fetch, or null for the defaults
+    /// (<see cref="GitCheckoutStrategy.Safe"/>). Ignored for bare clones; <see cref="GitCheckoutStrategy.None"/> skips
+    /// the checkout.
     /// </summary>
-    /// <remarks>
-    /// Checkout is not implemented yet, so a non-bare clone of a repository with commits needs
-    /// <see cref="GitCheckoutStrategy.None"/>.
-    /// </remarks>
-    public GitCheckoutOptions CheckoutOptions { get; set; }
+    public GitCheckoutOptions? CheckoutOptions { get; set; }
 
     /// <summary>
     /// Options for the fetch. FETCH_HEAD is never written, and all tags are fetched unless

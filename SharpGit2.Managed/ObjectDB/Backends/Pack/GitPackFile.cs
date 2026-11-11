@@ -8,8 +8,6 @@ using System.IO.Compression;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 
-using Microsoft.Win32.SafeHandles;
-
 using SharpGit2.Managed.Internal;
 
 using ValueCollections;
@@ -429,48 +427,30 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
         var view = this.OpenCore();
 
         ValueStack<PackChainElement> chain = new(64);
-        ZLibStream? baseStream = null;
         GitDelta.Merger? merger = null;
 
         try
         {
-            if (!this.TryPrepareUnpack(view, ref chain, objectOffset, throwIfBaseMissing, pinMapping: false, out type, out long size, out baseStream, out merger))
+            if (!this.TryPrepareUnpack(view, ref chain, objectOffset, throwIfBaseMissing, out type, out long size, out long baseOffset, out merger))
             {
                 return false;
             }
 
             if (merger != null)
             {
+                using var baseStream = OpenCompressedStream(view, baseOffset, size);
+
                 merger.Apply(baseStream, writer);
             }
             else
             {
-                long totalRead = 0;
-                int read;
-                while ((read = baseStream.Read(writer.GetSpan(4096))) > 0)
-                {
-                    totalRead += read;
-                    if (totalRead > size)
-                    {
-                        throw new GitObjectDatabaseException(
-                            "Pack object uncompressed size does not match recorded size! (Potential file corruption)");
-                    }
-
-                    writer.Advance(read);
-                }
-
-                if (totalRead != size)
-                {
-                    throw new GitObjectDatabaseException(
-                        "Pack object uncompressed size does not match recorded size! (Potential file corruption)");
-                }
+                InflateEntry(view, baseOffset, size, writer);
             }
 
             return true;
         }
         finally
         {
-            baseStream?.Dispose();
             chain.Dispose();
 
             if (merger != null)
@@ -498,20 +478,22 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
         var view = this.OpenCore();
 
         ValueStack<PackChainElement> chain = new(64);
-        ZLibStream? baseStream = null;
+        Stream? baseStream = null;
         GitDelta.Merger? merger = null;
 
         try
         {
-            if (!this.TryPrepareUnpack(view, ref chain, objectOffset, true, pinMapping: true, out type, out size, out baseStream, out merger))
+            if (!this.TryPrepareUnpack(view, ref chain, objectOffset, true, out type, out size, out long baseOffset, out merger))
             {
                 stream = null;
                 return false;
             }
 
+            baseStream = OpenCompressedStream(view, baseOffset, size, pinMapping: true);
+
             if (merger == null)
             {
-                stream = new SizeEnforcedReadStream(baseStream, size);
+                stream = baseStream;
                 baseStream = null;
                 return true;
             }
@@ -539,25 +521,24 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
     }
 
     /// <summary>
-    /// Resolves the chain of an object, opens its base object and, if it is a delta, merges the chain into a merger.
+    /// Resolves the chain of an object, finds its base object and, if it is a delta, merges the chain into a merger.
     /// </summary>
     /// <param name="size">The size of the base object. For a delta this is the size the merged deltas expect as input.</param>
-    /// <param name="baseStream">The base object's contents. Owned by the caller, even if this method throws.</param>
+    /// <param name="baseOffset">Where the base object's compressed data starts.</param>
     /// <param name="merger">The merged deltas, or null if the object isn't a delta. Owned by the caller, even if this method throws.</param>
     private bool TryPrepareUnpack(
         MemoryMappedViewAccessor view,
         ref ValueStack<PackChainElement> chain,
         long objectOffset,
         bool throwIfBaseMissing,
-        bool pinMapping,
         out GitObjectType type,
         out long size,
-        out ZLibStream? baseStream,
+        out long baseOffset,
         out GitDelta.Merger? merger)
     {
         type = default;
         size = 0;
-        baseStream = null;
+        baseOffset = 0;
         merger = null;
 
         if (!this.GetPackDependencyChain(view, ref chain, objectOffset))
@@ -580,7 +561,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
             case GitObjectType.Tree:
             case GitObjectType.Blob:
             case GitObjectType.Tag:
-                baseStream = OpenCompressedStream(view, element.Offset, pinMapping);
+                baseOffset = element.Offset;
                 break;
             case Offset_Delta_Object or REF_Delta_Object:
                 throw new GitObjectDatabaseException("Pack Dependency Chain ends in a delta!");
@@ -621,14 +602,98 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
 
     private void AddCompressedDelta(MemoryMappedViewAccessor view, GitDelta.Merger merger, long currentPosition, long elementSize)
     {
-        using var zstream = OpenCompressedStream(view, currentPosition);
+        using var stream = OpenCompressedStream(view, currentPosition, elementSize);
 
-        merger.AddDelta(zstream);
+        merger.AddDelta(stream);
 
+        // The stream enforces the size as well, but only for what is read from it
         if (merger.LastDeltaByteSize != elementSize)
         {
-            throw new GitObjectDatabaseException(
-                "Pack object uncompressed size does not match recorded size! (Potential file corruption)");
+            throw GetSizeMismatchException();
+        }
+    }
+
+    /// <summary>The most output asked for in one step of <see cref="InflateEntry"/>.</summary>
+    private const int InflateChunkSize = 81920;
+
+    /// <summary>
+    /// Inflates the zlib data starting at <paramref name="position"/> straight from the mapping into <paramref name="writer"/>.
+    /// The data must inflate to exactly <paramref name="size"/> bytes, and the zlib stream must end properly, checksum included.
+    /// </summary>
+    /// <remarks>The caller must be inside of the read gate.</remarks>
+    private static unsafe void InflateEntry(MemoryMappedViewAccessor view, long position, long size, IBufferWriter<byte> writer)
+    {
+        // The position comes from the pack data, so it can't be trusted to be inside of the mapping.
+        if ((ulong)position >= (ulong)view.Capacity)
+        {
+            throw GetExceptionForPackError("Object offset is out of bounds");
+        }
+
+        var handle = view.SafeMemoryMappedViewHandle;
+        byte* pointer = null;
+        handle.AcquirePointer(ref pointer);
+
+        try
+        {
+            using var decoder = new ZLibDecoder();
+
+            byte* next = pointer + view.PointerOffset + position;
+            long available = view.Capacity - position;
+            long remaining = size;
+
+            while (true)
+            {
+                // One byte more than is still expected is always asked for. ZLibDecoder doesn't read anything when it has
+                // nowhere to write, not even the checksum at the end, and the spare byte catches data that is too long.
+                int wanted = remaining < InflateChunkSize ? (int)remaining + 1 : InflateChunkSize;
+                Span<byte> destination = writer.GetSpan(wanted);
+                if (destination.Length > wanted)
+                {
+                    destination = destination[..wanted];
+                }
+
+                // Spans can't cover more than int.MaxValue bytes, so a larger rest of the pack is read through a sliding window.
+                var source = new ReadOnlySpan<byte>(next, (int)Math.Min(available, int.MaxValue));
+
+                var status = decoder.Decompress(source, destination, out int consumed, out int written);
+
+                next += consumed;
+                available -= consumed;
+
+                if (written > remaining)
+                {
+                    throw GetSizeMismatchException();
+                }
+
+                writer.Advance(written);
+                remaining -= written;
+
+                switch (status)
+                {
+                    case OperationStatus.Done:
+                        if (remaining != 0)
+                        {
+                            throw GetSizeMismatchException();
+                        }
+
+                        return;
+                    case OperationStatus.DestinationTooSmall:
+                        break;
+                    case OperationStatus.NeedMoreData:
+                        if (available == 0)
+                        {
+                            throw GetExceptionForPackError("Compressed object data ends prematurely");
+                        }
+
+                        break;
+                    default:
+                        throw GetExceptionForPackError("Compressed object data is corrupt");
+                }
+            }
+        }
+        finally
+        {
+            handle.ReleasePointer();
         }
     }
 
@@ -637,14 +702,16 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
         using var lease = this.Enter();
 
         // The stream outlives the lease, so it holds the mapping itself.
-        return OpenCompressedStream(this.OpenCore(), position, pinMapping: true);
+        return OpenCompressedStream(this.OpenCore(), position, -1, pinMapping: true);
     }
 
+    /// <summary>Opens a stream over the contents of the zlib stream at <paramref name="position"/>. See <see cref="GitMappedInflateStream"/>.</summary>
+    /// <param name="size">The size the contents must have, or -1 if it isn't known.</param>
     /// <param name="pinMapping">
     /// Keeps the mapping alive until the stream is disposed, even if the pack is freed meanwhile.
     /// Otherwise the mapping is only held for the duration of each read, which is enough for a read that finishes before the pack is freed.
     /// </param>
-    private static ZLibStream OpenCompressedStream(MemoryMappedViewAccessor view, long position, bool pinMapping = false)
+    private static GitMappedInflateStream OpenCompressedStream(MemoryMappedViewAccessor view, long position, long size, bool pinMapping = false)
     {
         // The position comes from the pack data, so it can't be trusted to be inside of the mapping.
         if ((ulong)position >= (ulong)view.Capacity)
@@ -652,49 +719,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
             throw GetExceptionForPackError("Object offset is out of bounds");
         }
 
-        Stream mappedStream = pinMapping
-            ? new PinnedMappingStream(view, position)
-            : new UnmanagedMemoryStream(view.SafeMemoryMappedViewHandle, position, view.Capacity - position, FileAccess.Read);
-
-        return new ZLibStream(mappedStream, CompressionMode.Decompress);
-    }
-
-    /// <summary>
-    /// Reads a part of a mapped view, holding a reference to the view for as long as it is open.
-    /// </summary>
-    private sealed unsafe class PinnedMappingStream : UnmanagedMemoryStream
-    {
-        private SafeMemoryMappedViewHandle? handle;
-
-        public PinnedMappingStream(MemoryMappedViewAccessor view, long position)
-        {
-            var viewHandle = view.SafeMemoryMappedViewHandle;
-            byte* pointer = null;
-            viewHandle.AcquirePointer(ref pointer);
-
-            try
-            {
-                long length = view.Capacity - position;
-                this.Initialize(pointer + view.PointerOffset + position, length, length, FileAccess.Read);
-            }
-            catch
-            {
-                viewHandle.ReleasePointer();
-                throw;
-            }
-
-            this.handle = viewHandle;
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            base.Dispose(disposing);
-
-            if (disposing)
-            {
-                Interlocked.Exchange(ref this.handle, null)?.ReleasePointer();
-            }
-        }
+        return new GitMappedInflateStream(view, position, view.Capacity, size, pinMapping, GitInflateSource.PackEntry);
     }
 
     public (long size, GitObjectType type) UnpackHeader(ref long currentPosition)
@@ -751,7 +776,7 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
         {
             long baseOffset = this.GetDeltaBase(view, ref currentPosition, type, offset);
 
-            using (var stream = OpenCompressedStream(view, currentPosition))
+            using (var stream = OpenCompressedStream(view, currentPosition, size))
             {
                 (_, resultSize) = GitDelta.ReadHeaderFromStream(stream);
             }
@@ -1449,9 +1474,15 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
         }
     }
 
-    private static Exception GetExceptionForPackError(string message)
+    internal static GitObjectDatabaseException GetExceptionForPackError(string message)
     {
         return new GitObjectDatabaseException($"Invalid pack file - {message}!");
+    }
+
+    internal static GitObjectDatabaseException GetSizeMismatchException()
+    {
+        return new GitObjectDatabaseException(
+            "Pack object uncompressed size does not match recorded size! (Potential file corruption)");
     }
 
     private struct PackIndexHeader

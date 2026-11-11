@@ -55,6 +55,15 @@ internal static class Constants
 
     public const UnixFileMode DefaultFileMode = FileModeReadWritePermissions;
 
+    /// <summary>0755, the permissions of a directory.</summary>
+    public const UnixFileMode DirectoryMode = (UnixFileMode)(7 * 64 + 5 * 8 + 5);
+
+    /// <summary>0644, the permissions of a blob file.</summary>
+    public const UnixFileMode BlobFileMode = (UnixFileMode)(6 * 64 + 4 * 8 + 4);
+
+    /// <summary>0755, the permissions of an executable blob file.</summary>
+    public const UnixFileMode ExecutableBlobFileMode = (UnixFileMode)(7 * 64 + 5 * 8 + 5);
+
     public const string GitDefaultBranch = "master";
 
     public const int GitAbbrevDefault = 7;

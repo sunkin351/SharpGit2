@@ -492,9 +492,9 @@ public sealed class GitPathspec
     /// <summary>
     /// The common leading part of the patterns, or null if there is none.
     /// </summary>
-    private static string? GetPrefix(string[] paths)
+    internal static string? GetPrefix(IReadOnlyList<string?>? paths)
     {
-        if (paths.Length == 0)
+        if (paths == null || paths.Count == 0)
         {
             return null;
         }
@@ -502,7 +502,7 @@ public sealed class GitPathspec
         // Start from the first path, then shorten the prefix to what all the paths share
         ReadOnlySpan<char> prefix = paths[0] ?? "";
 
-        for (int i = 1; i < paths.Length && !prefix.IsEmpty; i++)
+        for (int i = 1; i < paths.Count && !prefix.IsEmpty; i++)
         {
             prefix = prefix[..prefix.CommonPrefixLength(paths[i] ?? "")];
         }

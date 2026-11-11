@@ -1,3 +1,4 @@
+using SharpGit2.Managed.Checkout;
 using SharpGit2.Managed.RefSpec;
 using SharpGit2.Managed.Remote;
 using SharpGit2.Managed.Tests.Network.Remote;
@@ -8,10 +9,6 @@ namespace SharpGit2.Managed.Tests.Network.Clone;
 /// Clone tests over HTTP. The subclasses run them against <c>git http-backend</c> and the Forgejo test server.
 /// The authentication, header, certificate and redirect tests are done as fetches in SmartHttpTests and OnlineFetchTests.
 /// </summary>
-/// <remarks>
-/// Checkout is not implemented yet, so the non-bare clones use <see cref="GitCheckoutStrategy.None"/>. The test that
-/// checks out a cloned repository is not written yet.
-/// </remarks>
 public abstract class CloneOverHttpTestsBase : SharpGit2RepositoryTestBase
 {
     private string? root;
@@ -65,7 +62,7 @@ public abstract class CloneOverHttpTestsBase : SharpGit2RepositoryTestBase
 
     protected GitCloneOptions Options(RemoteCallbacks? callbacks = null) => new()
     {
-        CheckoutOptions = new GitCheckoutOptions { Strategy = GitCheckoutStrategy.None },
+        CheckoutOptions = new GitCheckoutOptions(),
         FetchOptions = new GitFetchOptions { Callbacks = callbacks ?? this.CreateCallbacks() }
     };
 
@@ -89,6 +86,36 @@ public abstract class CloneOverHttpTestsBase : SharpGit2RepositoryTestBase
         var remoteHead = this.Repository.References.Lookup("refs/remotes/origin/HEAD");
         Assert.Equal(GitReferenceType.Symbolic, remoteHead.ReferenceType);
         Assert.Equal("refs/remotes/origin/master", remoteHead.SymbolicTarget);
+    }
+
+    [Fact]
+    public async Task CanCheckoutAClonedRepo()
+    {
+        this.Setup();
+
+        bool checkoutProgressCalled = false, fetchProgressCalled = false;
+
+        var callbacks = this.CreateCallbacks();
+        callbacks.transferProgress = _ => fetchProgressCalled = true;
+
+        var options = this.Options(callbacks);
+        options.CheckoutOptions!.Progress = (_, _, _) => checkoutProgressCalled = true;
+
+        this.Repository = await GitRepository.CloneAsync(this.RepoUrl, this.Foo, options);
+
+        // testrepo's master has README, so that's the file the test checks for.
+        Assert.True(File.Exists(Path.Combine(this.Repository.WorkingDirectory!, "README")));
+
+        var head = this.Repository.References.Lookup("HEAD");
+        Assert.Equal(GitReferenceType.Symbolic, head.ReferenceType);
+        Assert.Equal("refs/heads/master", head.SymbolicTarget);
+
+        var remoteHead = this.Repository.References.Lookup("refs/remotes/origin/HEAD");
+        Assert.Equal(GitReferenceType.Symbolic, remoteHead.ReferenceType);
+        Assert.Equal("refs/remotes/origin/master", remoteHead.SymbolicTarget);
+
+        Assert.True(checkoutProgressCalled);
+        Assert.True(fetchProgressCalled);
     }
 
     [Fact]

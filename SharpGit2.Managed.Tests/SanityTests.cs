@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.IO.Compression;
 using System.IO.MemoryMappedFiles;
@@ -61,11 +62,101 @@ public class SanityTests
 
             Assert.Equal(array2, array); // Assert that the data has not changed
 
-            // Had to come up with something special to account for the fact that the stream can read past the useful data
-            // without resetting the base stream to just after the useful data.
-            // Yes, I expect this to break sometime in the future, as reliant on implementation details as it is.
-            Assert.Equal(endPosition, stream1.Position - Utilities.GetExcessRead(compressor));
+            // Up to .NET 10 the base stream was left wherever reading ahead had taken it, past the end of the compressed data.
+            // Since .NET 11 a seekable base stream is moved back to just after the compressed data once it has ended.
+            Assert.Equal(endPosition, stream1.Position);
         }
+    }
+
+    private static byte[] ZLibDecode(ZLibDecoder decoder, ReadOnlySpan<byte> source, int destinationSize, out OperationStatus status, out int consumed)
+    {
+        byte[] destination = new byte[destinationSize];
+        status = decoder.Decompress(source, destination, out consumed, out int written);
+        return destination[..written];
+    }
+
+    /// <summary>
+    /// ZLibDecoder only reports a stream as done once its checksum has been read and checked, and it doesn't consume
+    /// anything which follows the stream. Unlike <see cref="ZLibStream"/>, it tells apart a stream which has ended from one which was cut off.
+    /// </summary>
+    [Fact]
+    public void ZLibDecoderFindsTheEndOfTheStream()
+    {
+        byte[] compressed = ZLibCompress(ZLibSampleData);
+        using var decoder = new ZLibDecoder();
+
+        byte[] result = ZLibDecode(decoder, [.. compressed, 5, 4, 3, 2], ZLibSampleData.Length + 1, out var status, out int consumed);
+
+        Assert.Equal(OperationStatus.Done, status);
+        Assert.Equal(compressed.Length, consumed); // The bytes after the stream are left alone
+        Assert.Equal(ZLibSampleData, result);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)] // The entire checksum
+    public void ZLibDecoderNeedsTheChecksum(int bytesMissing)
+    {
+        byte[] compressed = ZLibCompress(ZLibSampleData);
+        using var decoder = new ZLibDecoder();
+
+        byte[] result = ZLibDecode(decoder, compressed[..^bytesMissing], ZLibSampleData.Length + 1, out var status, out int consumed);
+
+        Assert.Equal(OperationStatus.NeedMoreData, status);
+        Assert.Equal(compressed.Length - bytesMissing, consumed); // Wanting more, it takes everything it is given
+        Assert.Equal(ZLibSampleData, result);
+
+        // The rest of the stream can be given in a later call
+        ZLibDecode(decoder, compressed.AsSpan(^bytesMissing), 1, out status, out consumed);
+
+        Assert.Equal(OperationStatus.Done, status);
+        Assert.Equal(bytesMissing, consumed);
+    }
+
+    [Fact]
+    public void ZLibDecoderChecksTheChecksum()
+    {
+        byte[] compressed = ZLibCompress(ZLibSampleData);
+        compressed[^1] ^= 1;
+        using var decoder = new ZLibDecoder();
+
+        ZLibDecode(decoder, compressed, ZLibSampleData.Length + 1, out var status, out _);
+
+        Assert.Equal(OperationStatus.InvalidData, status);
+    }
+
+    /// <summary>
+    /// With no room for output, ZLibDecoder reads nothing at all, even when all that is left of the stream is its checksum,
+    /// or when the stream holds no data at all. Callers always have to offer at least one byte of output.
+    /// </summary>
+    [Fact]
+    public void ZLibDecoderNeedsRoomForOutput()
+    {
+        byte[] empty = ZLibCompress([]);
+        using var decoder = new ZLibDecoder();
+
+        ZLibDecode(decoder, empty, 0, out var status, out int consumed);
+        Assert.Equal(OperationStatus.DestinationTooSmall, status);
+        Assert.Equal(0, consumed);
+
+        ZLibDecode(decoder, empty, 1, out status, out consumed);
+        Assert.Equal(OperationStatus.Done, status);
+        Assert.Equal(empty.Length, consumed);
+
+        // All of the data fits exactly, but the checksum arrives later, as happens with data that comes in pieces
+        byte[] compressed = ZLibCompress(ZLibSampleData);
+        decoder.Reset();
+
+        ZLibDecode(decoder, compressed[..^4], ZLibSampleData.Length, out status, out consumed);
+        Assert.Equal(OperationStatus.DestinationTooSmall, status); // Not NeedMoreData, as the output is full
+        Assert.Equal(compressed.Length - 4, consumed);
+
+        ZLibDecode(decoder, compressed.AsSpan(consumed), 0, out status, out int noneConsumed);
+        Assert.Equal(OperationStatus.DestinationTooSmall, status);
+        Assert.Equal(0, noneConsumed);
+
+        ZLibDecode(decoder, compressed.AsSpan(consumed), 1, out status, out _);
+        Assert.Equal(OperationStatus.Done, status);
     }
 
     // A zlib stream is a 2 byte header, the deflate data, then a 4 byte Adler-32 checksum of the uncompressed data.

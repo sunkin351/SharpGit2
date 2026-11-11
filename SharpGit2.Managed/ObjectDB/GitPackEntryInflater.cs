@@ -1,91 +1,164 @@
 using System.Buffers;
 using System.IO.Compression;
+using System.IO.Hashing;
 using System.Security.Cryptography;
-
-using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.ObjectDB;
 
 internal enum GitPackEntryInflateResult
 {
-    /// <summary>The entry's compressed data ends within the data that is available.</summary>
+    /// <summary>The entry's zlib stream has ended, checksum included.</summary>
     Complete,
 
-    /// <summary>The data available ended before the end of the entry. More data is needed to know where the entry ends.</summary>
+    /// <summary>All of the data available has been used, and the entry hasn't ended yet. Continue once more data has arrived.</summary>
     Incomplete
 }
 
 /// <summary>
-/// Inflates the zlib data of a single entry in a pack file, finding out where that data ends.
-/// This is the only part of <see cref="GitIndexer"/> that depends on how the compressed data is read,
-/// so that it can be replaced as a whole by the .NET 11 compression primitives.
+/// Inflates the zlib data of the entries of a pack which is still arriving, one entry at a time.
+/// An entry cut off where the data ends so far continues when more data arrives, using the stream kept between appends.
 /// </summary>
 /// <remarks>
-/// The pack entries do not state how long they are, so the end of the entry is the end of its zlib stream.
-/// <see cref="ZLibStream"/> neither reports data that ends early nor how much of the input it consumed, which is
-/// worked around here: a zlib stream that isn't finished consumes <i>all</i> of the input it is given,
-/// whereas a finished one leaves behind any bytes that follow it. So if the stream stops short of the data that is available,
-/// the entry is complete. If it uses up everything, then the entry might have been cut off, and it is
-/// reported as incomplete, as there is no telling whether the checksum at the end of the stream is yet to come.
+/// The entries of a pack do not state how long they are, so an entry ends where its zlib stream does.
+/// The data is read back from the pack file, which only ever grows, so data read ahead stays valid between calls.
 /// </remarks>
-internal static class GitPackEntryInflater
+internal sealed class GitPackEntryInflater : IDisposable
 {
+    private const int InputBufferSize = 16 * 1024;
+
+    private readonly ZLibDecoder decoder = new();
+    private readonly Crc32 crc = new();
+    private readonly byte[] input = new byte[InputBufferSize];
+
+    // input[inputStart..inputEnd] holds the data just before filePosition which the decoder hasn't consumed yet.
+    private int inputStart, inputEnd;
+    private long filePosition;
+    private long remaining;
+
+    /// <summary>Whether an entry has been started and hasn't ended yet.</summary>
+    public bool IsActive { get; private set; }
+
+    /// <summary>The position just past the end of the entry, once it is complete.</summary>
+    public long EndPosition { get; private set; }
+
+    /// <summary>The CRC-32 of the whole entry, its header included, once it is complete.</summary>
+    public uint Crc32 { get; private set; }
+
+    public void Dispose()
+    {
+        this.decoder.Dispose();
+    }
+
     /// <summary>
-    /// Inflates the entry whose compressed data begins at <paramref name="dataStart"/>.
+    /// Starts on the entry at <paramref name="entryStart"/>, whose zlib data begins at <paramref name="dataStart"/>.
+    /// </summary>
+    /// <param name="pack">The (partial) pack file, which must hold everything up to <paramref name="dataStart"/>.</param>
+    /// <param name="declaredSize">The inflated size the entry's header states.</param>
+    public void Begin(FileStream pack, long entryStart, long dataStart, long declaredSize)
+    {
+        this.decoder.Reset();
+        this.crc.Reset();
+
+        // The entry's header goes into its CRC as well.
+        Span<byte> header = stackalloc byte[64];
+        int headerLength = checked((int)(dataStart - entryStart));
+        header = header[..headerLength];
+
+        pack.Position = entryStart;
+        pack.ReadExactly(header);
+        this.crc.Append(header);
+
+        this.inputStart = this.inputEnd = 0;
+        this.filePosition = dataStart;
+        this.remaining = declaredSize;
+        this.EndPosition = 0;
+        this.Crc32 = 0;
+        this.IsActive = true;
+    }
+
+    /// <summary>
+    /// Inflates as much of the entry as the data available allows.
     /// </summary>
     /// <param name="pack">The (partial) pack file.</param>
-    /// <param name="dataStart">The position of the start of the entry's zlib data</param>
-    /// <param name="declaredSize">The inflated size the entry's header states</param>
-    /// <param name="buffer">Scratch space</param>
-    /// <param name="hash">If not null, receives the inflated data</param>
-    /// <param name="capture">If not null, receives the inflated data</param>
-    /// <param name="endPosition">The position just past the end of the entry. Only meaningful if the result is <see cref="GitPackEntryInflateResult.Complete"/>.</param>
+    /// <param name="buffer">Scratch space for the inflated data. Must not be empty.</param>
+    /// <param name="hash">If not null, receives the inflated data.</param>
+    /// <param name="capture">If not null, receives the inflated data.</param>
     /// <exception cref="InvalidDataException">The compressed data is corrupt, or does not inflate to the declared size.</exception>
-    public static GitPackEntryInflateResult Inflate(
-        FileStream pack,
-        long dataStart,
-        long declaredSize,
-        Span<byte> buffer,
-        IncrementalHash? hash,
-        IBufferWriter<byte>? capture,
-        out long endPosition)
+    public GitPackEntryInflateResult Continue(FileStream pack, Span<byte> buffer, IncrementalHash? hash, IBufferWriter<byte>? capture)
     {
-        long available = pack.Length;
-
-        pack.Position = dataStart;
-
-        using var zstream = new ZLibStream(pack, CompressionMode.Decompress, leaveOpen: true);
-
-        long produced = 0;
-        int read;
-        while ((read = zstream.Read(buffer)) > 0)
+        if (!this.IsActive)
         {
-            produced += read;
+            throw new InvalidOperationException("No entry has been started!");
+        }
 
-            if (produced > declaredSize)
+        while (true)
+        {
+            if (this.inputStart == this.inputEnd && this.filePosition < pack.Length)
+            {
+                pack.Position = this.filePosition;
+                int read = pack.Read(this.input);
+
+                this.inputStart = 0;
+                this.inputEnd = read;
+                this.filePosition += read;
+            }
+
+            var source = this.input.AsSpan(this.inputStart, this.inputEnd - this.inputStart);
+
+            // One byte more than is still expected is always offered. ZLibDecoder doesn't read anything when it has
+            // nowhere to write, not even the checksum at the end, and the spare byte catches data that is too long.
+            var destination = this.remaining < buffer.Length ? buffer[..((int)this.remaining + 1)] : buffer;
+
+            var status = this.decoder.Decompress(source, destination, out int consumed, out int written);
+
+            this.crc.Append(source[..consumed]);
+            this.inputStart += consumed;
+
+            if (written > this.remaining)
             {
                 throw new InvalidDataException("Decompressed object size does not match expected size!");
             }
 
-            var chunk = buffer[..read];
+            this.remaining -= written;
 
-            hash?.AppendData(chunk);
-            capture?.Write(chunk);
+            if (written > 0)
+            {
+                var chunk = destination[..written];
+
+                hash?.AppendData(chunk);
+                capture?.Write(chunk);
+            }
+
+            switch (status)
+            {
+                case OperationStatus.Done:
+                    if (this.remaining != 0)
+                    {
+                        throw new InvalidDataException("Decompressed object size does not match expected size!");
+                    }
+
+                    this.EndPosition = this.filePosition - (this.inputEnd - this.inputStart);
+                    this.Crc32 = this.crc.GetCurrentHashAsUInt32();
+                    this.IsActive = false;
+                    return GitPackEntryInflateResult.Complete;
+                case OperationStatus.DestinationTooSmall:
+                    break;
+                case OperationStatus.NeedMoreData:
+                    if (this.inputStart == this.inputEnd && this.filePosition >= pack.Length)
+                    {
+                        return GitPackEntryInflateResult.Incomplete;
+                    }
+
+                    break;
+                default:
+                    throw new InvalidDataException("Pack entry has corrupt compressed data!");
+            }
+
+            // Both input and room for output were given, so the decoder has to do something with them.
+            if (consumed == 0 && written == 0 && !source.IsEmpty)
+            {
+                throw new InvalidDataException("Pack entry has corrupt compressed data!");
+            }
         }
-
-        endPosition = pack.Position - Utilities.GetExcessRead(zstream);
-
-        if (endPosition >= available)
-        {
-            return GitPackEntryInflateResult.Incomplete;
-        }
-
-        // The stream finished, with data left over. If it didn't amount to the declared size, nothing more can change that.
-        if (produced != declaredSize)
-        {
-            throw new InvalidDataException("Decompressed object size does not match expected size!");
-        }
-
-        return GitPackEntryInflateResult.Complete;
     }
 }

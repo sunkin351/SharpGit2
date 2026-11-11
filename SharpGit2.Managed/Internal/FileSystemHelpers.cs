@@ -102,29 +102,6 @@ internal static partial class FileSystemHelpers
         }
     }
 
-    public static void CreateDirectoryRelative(
-        string basePath,
-        string relative,
-        UnixFileMode mode,
-        DirectoryCreateOptions options = DirectoryCreateOptions.Default)
-    {
-        if (!Path.Exists(basePath))
-        {
-            throw new DirectoryNotFoundException("Base path does not exist!");
-        }
-
-        string path = Path.GetFullPath(relative, basePath);
-
-        if (OperatingSystem.IsWindows())
-        {
-            CreateDirectoryInternal<Win32FileSystem>(path, mode, options);
-        }
-        else
-        {
-            CreateDirectoryInternal<UnixFileSystem>(path, mode, options);
-        }
-    }
-
     private static void CreateDirectoryInternal<TFileSystem>(
         string path,
         UnixFileMode mode,
@@ -288,7 +265,7 @@ internal static partial class FileSystemHelpers
         if (((terminalPath && (options & DirectoryCreateOptions.ChangeMode) != 0)
              || (options & DirectoryCreateOptions.ChangeModePath) != 0) && stat.st_mode.Permissions != mode)
         {
-            if (chmod(path, mode) < 0)
+            if (!p_chmod(path, mode))
             {
                 throw new GitOSException($"Failed to set permissions on '{path}'")
                 {
@@ -296,6 +273,22 @@ internal static partial class FileSystemHelpers
                 };
             }
         }
+    }
+
+    /// <summary>
+    /// Changes the mode of a file; does nothing on Windows, which has no Unix modes.
+    /// </summary>
+    /// <returns>False when it failed; the error is in <see cref="Marshal.GetLastSystemError"/>.</returns>
+    internal static bool p_chmod(string path, UnixFileMode mode)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return true;
+        }
+
+        GitMetrics.ChangeModeCalls.Add(1);
+
+        return chmod(path, mode) == 0;
 
         [DllImport("libc", EntryPoint = "chmod", SetLastError = true, ExactSpelling = true)]
         static extern int chmod([MarshalAs(UnmanagedType.LPUTF8Str)] string path, UnixFileMode mode);
@@ -1155,7 +1148,9 @@ internal static partial class FileSystemHelpers
         AccessDenied,
         NotDirectory,
         NameTooLong,
-        BufferTooSmall
+        BufferTooSmall,
+        NotEmpty,
+        Busy
     }
 
     private interface IFileSystem
@@ -1180,6 +1175,8 @@ internal static partial class FileSystemHelpers
     {
         public static FileSystemResult CreateDirectory(string path, UnixFileMode mode)
         {
+            GitMetrics.MakeDirectoryCalls.Add(1);
+
             fixed (char* pPath = path)
             {
                 if (Windows.CreateDirectoryW(pPath, null))
@@ -1261,6 +1258,8 @@ internal static partial class FileSystemHelpers
 
         public static FileSystemResult QueryStat(string path, out Stat stat)
         {
+            GitMetrics.StatCalls.Add(1);
+
             var result = Win32_LStat(path, out stat, out string? linkTarget, false);
 
             if (result != FileSystemResult.Success || !stat.st_mode.IsSymbolicLink)
@@ -1313,6 +1312,8 @@ internal static partial class FileSystemHelpers
 
         public static FileSystemResult QueryLinkStat(string path, out Stat stat, bool posixlyCorrect)
         {
+            GitMetrics.StatCalls.Add(1);
+
             return Win32_LStat(path, out stat, out _, posixlyCorrect);
         }
 
@@ -1437,8 +1438,6 @@ internal static partial class FileSystemHelpers
             out string? linkTarget,
             bool posixNotDirectory)
         {
-            GitMetrics.StatCalls.Add(1);
-
             fileStatus = default;
             linkTarget = null;
 
@@ -1611,6 +1610,8 @@ internal static partial class FileSystemHelpers
     {
         public static FileSystemResult CreateDirectory(string path, UnixFileMode mode)
         {
+            GitMetrics.MakeDirectoryCalls.Add(1);
+
             if (UnixSyscall.mkdir(path, (FilePermissions)mode) == 0)
             {
                 return FileSystemResult.Success;
@@ -1648,6 +1649,8 @@ internal static partial class FileSystemHelpers
 
         public static FileSystemResult QueryStat(string path, out Stat stat)
         {
+            GitMetrics.StatCalls.Add(1);
+
             if (UnixSyscall.stat(path, out stat) == 0)
             {
                 return FileSystemResult.Success;
@@ -1666,6 +1669,8 @@ internal static partial class FileSystemHelpers
 
         public static FileSystemResult QueryLinkStat(string path, out Stat stat, bool posixly)
         {
+            GitMetrics.StatCalls.Add(1);
+
             if (UnixSyscall.lstat(path, out stat) == 0)
             {
                 return FileSystemResult.Success;
