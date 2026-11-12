@@ -65,15 +65,20 @@ public struct GitRawObject
 [PublicAPI]
 public sealed class GitObjectDatabase : IDisposable
 {
-    public GitRepository Repository
+    /// <summary>
+    /// The repository using this database, if any.
+    /// </summary>
+    /// <remarks>
+    /// Set by <see cref="GitRepository.SetObjectDatabase"/> (or when the repository creates the database itself),
+    /// and cleared when the repository stops using it.
+    /// </remarks>
+    public GitRepository? Repository
     {
         get;
         internal set
         {
-            ArgumentNullException.ThrowIfNull(value);
-
-            if (field != null)
-                throw new InvalidOperationException("Repository has already been set for this object!");
+            if (value != null && field != null && !ReferenceEquals(field, value))
+                throw new InvalidOperationException("The object database already belongs to another repository!");
 
             field = value;
         }
@@ -143,7 +148,7 @@ public sealed class GitObjectDatabase : IDisposable
         {
             var repo = this.Repository;
 
-            if (repo == null!)
+            if (repo == null)
             {
                 throw new GitObjectDatabaseException("Cannot access repository to set ODB Capabilities!");
             }

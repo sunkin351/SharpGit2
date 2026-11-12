@@ -209,6 +209,13 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         {
             string searchRootPath = pathPrefix != null ? Path.Combine(rootPath, pathPrefix) : rootPath;
 
+            // The directory of the per-worktree refs need not exist (worktrees made by older git may have none),
+            // and neither does the directory a glob narrows to.
+            if ((worktree || this.Glob != null) && !Directory.Exists(searchRootPath))
+            {
+                return;
+            }
+
             foreach (string path in Directory.EnumerateFiles(searchRootPath, "*", SearchOption.AllDirectories))
             {
                 if (path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
@@ -1684,7 +1691,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         }
     }
 
-    private static bool IsPerWorktreeRef(ReadOnlySpan<char> referenceName)
+    internal static bool IsPerWorktreeRef(ReadOnlySpan<char> referenceName)
     {
         return !referenceName.StartsWith("refs/")
                || referenceName.StartsWith("refs/bisect/")

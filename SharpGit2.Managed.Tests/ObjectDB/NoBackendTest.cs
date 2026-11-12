@@ -12,9 +12,9 @@ public class NoBackendTest
     {
         this.repository = new GitRepository(GitObjectIDType.SHA1);
 
-        this.repository.Config = new GitConfig();
-        this.repository.ObjectDatabase = new GitObjectDatabase(GitObjectIDType.SHA1);
-        this.repository.ReferenceDatabase = new GitReferenceDatabase(this.repository);
+        this.repository.SetConfig(new GitConfig(), repositoryOwns: true);
+        this.repository.SetObjectDatabase(new GitObjectDatabase(GitObjectIDType.SHA1), repositoryOwns: true);
+        this.repository.SetReferenceDatabase(new GitReferenceDatabase(this.repository), repositoryOwns: true);
     }
 
     [Fact]

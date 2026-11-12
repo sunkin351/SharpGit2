@@ -181,7 +181,7 @@ public sealed partial class GitRepository : IDisposable
 
         repo.IsWorktree = repo.RepositoryIsWorktree();
 
-        var config = repo.ObtainConfigAndSetOIDType();
+        repo.ReadRepositoryFormat();
 
         repo.LoadGrafts();
 
@@ -189,10 +189,15 @@ public sealed partial class GitRepository : IDisposable
         {
             repo.IsBare = true;
         }
-        else if (config != null)
+        else
         {
-            repo.LoadConfigData(config);
-            repo.LoadWorkDirectory(config, paths.WorkDirectory);
+            using var config = repo.GetConfigSnapshot();
+
+            if (config != null)
+            {
+                repo.LoadConfigData(config);
+                repo.LoadWorkDirectory(config, paths.WorkDirectory);
+            }
         }
 
         repo.LoadNamespace();
@@ -221,18 +226,27 @@ public sealed partial class GitRepository : IDisposable
             IsBare = true
         };
 
-        _ = repo.ObtainConfigAndSetOIDType();
+        repo.ReadRepositoryFormat();
 
         return repo;
     }
 
+    /// <summary>
+    /// Opens the repository of the linked worktree <paramref name="worktree"/>, through the ".git" file of its working
+    /// directory.
+    /// </summary>
+    /// <exception cref="GitWorktreeException">The worktree's "gitdir" file doesn't point to a ".git" file.</exception>
+    /// <exception cref="GitException">The worktree can't be opened (its files or the parent repository are missing).</exception>
     public static GitRepository OpenFromWorktree(GitWorktree worktree)
     {
+        ArgumentNullException.ThrowIfNull(worktree);
+
         string path = worktree.GitLinkPath;
 
-        if (!path.EndsWith(Constants.DotGit, StringComparison.OrdinalIgnoreCase))
+        // The gitdir file of the worktree must point to the ".git" file of its working directory
+        if (path.Length <= Constants.DotGit.Length || !path.EndsWith(Constants.DotGit, StringComparison.OrdinalIgnoreCase))
         {
-            throw new GitException("Internal error!");
+            throw new GitWorktreeException($"Worktree gitlink '{path}' does not point to a '.git' file!");
         }
 
         return Open(path[..^4]);
@@ -317,9 +331,14 @@ public sealed partial class GitRepository : IDisposable
     }
 
     public bool IsBare { get; private set; }
+    /// <summary>
+    /// Whether the repository is a linked worktree (its git directory is in <c>.git/worktrees/</c> of another
+    /// repository).
+    /// </summary>
     public bool IsWorktree { get; private set; }
 
-    private string GitLink { get; set; }
+    /// <summary>The ".git" file pointing to the git directory, if the repository was opened through one.</summary>
+    internal string? GitLink { get; private set; }
 
     public string? WorkingDirectory { get; private set; }
 
@@ -332,10 +351,23 @@ public sealed partial class GitRepository : IDisposable
             return;
         }
 
-        Interlocked.Exchange(ref this._configField, null)?.Dispose();
-        Interlocked.Exchange(ref this._refdbField, null)?.Dispose();
+        // Only what the repository owns is disposed (see SetObjectDatabase, SetReferenceDatabase and SetConfig)
+        if (this.SwapConfig(null, false) is { } config)
+        {
+            this.ReleaseConfig(config);
+        }
+
+        if (this.SwapReferenceDatabase(null, false) is { } refdb)
+        {
+            ReleaseOwned(refdb);
+        }
+
         Interlocked.Exchange(ref this._indexField, null);
-        Interlocked.Exchange(ref this._odbField, null)?.Dispose();
+
+        if (this.SwapObjectDatabase(null, false) is { } odb)
+        {
+            this.ReleaseObjectDatabase(odb);
+        }
     }
 
     public void SetWorkingDirectory(string workingDirectory, bool updateGitLink)
@@ -415,9 +447,60 @@ public sealed partial class GitRepository : IDisposable
 
     public bool IsHeadUnborn => this.GetHead() == null; // TODO: Optimize this to be cheaper (`this.GetHead()` allocates, among other things)
 
+    /// <summary>
+    /// Retrieves and resolves HEAD of the linked worktree <paramref name="worktreeName"/>.
+    /// </summary>
+    /// <returns>
+    /// <see langword="null"/> when the worktree's HEAD points to a branch without commits. A branch (shared by all
+    /// worktrees) is returned as a reference of this repository; a detached HEAD, or a worktree-specific reference, is
+    /// returned without a repository (a snapshot: <see cref="GitReference.Repository"/> throws), as the worktree's
+    /// repository isn't kept open.
+    /// </returns>
+    /// <exception cref="GitWorktreeException">There's no valid worktree named <paramref name="worktreeName"/>.</exception>
     public GitReference? GetHeadForWorktree(string worktreeName)
     {
-        throw new NotImplementedException();
+        (var head, var resolved) = this.LookupHeadForWorktree(worktreeName);
+
+        if (resolved == null)
+        {
+            return null;
+        }
+
+        var database = resolved.ReferenceType == GitReferenceType.Direct
+                       && head.ReferenceType == GitReferenceType.Symbolic
+                       && !GitReferenceDatabaseFileSystemBackend.IsPerWorktreeRef(resolved.ReferenceName)
+            ? this.ReferenceDatabase
+            : null;
+
+        return new GitReference(resolved.ReferenceName, resolved.DirectTarget, resolved.peel, database);
+    }
+
+    /// <summary>
+    /// Whether HEAD of the linked worktree <paramref name="worktreeName"/> points directly at a commit instead of at a
+    /// branch.
+    /// </summary>
+    /// <exception cref="GitWorktreeException">There's no valid worktree named <paramref name="worktreeName"/>.</exception>
+    public bool IsHeadDetachedForWorktree(string worktreeName)
+    {
+        return this.LookupHeadForWorktree(worktreeName).Head.ReferenceType != GitReferenceType.Symbolic;
+    }
+
+    private (GitReference Head, GitReference? Resolved) LookupHeadForWorktree(string worktreeName)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(worktreeName);
+
+        var worktree = this.WorktreeLookup(worktreeName)
+                       ?? throw new GitWorktreeException($"Worktree '{worktreeName}' not found!");
+
+        using var repo = OpenFromWorktree(worktree);
+
+        var head = repo.References.Lookup(Constants.GitHeadFile);
+
+        var resolved = head.ReferenceType == GitReferenceType.Direct
+            ? head
+            : repo.References.LookupResolved(head.SymbolicTarget!, -1);
+
+        return (head, resolved);
     }
 
     public string GetItemPath(GitRepositoryItemType item)
@@ -986,24 +1069,55 @@ public sealed partial class GitRepository : IDisposable
         IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
     }
 
+    /// <summary>
+    /// The linked worktrees of the repository: the ones of its parent repository when it's a worktree itself.
+    /// </summary>
     public WorktreeCollection Worktrees => new(this);
 
+    /// <summary>
+    /// The linked worktrees of a repository (see <see cref="Worktrees"/>).
+    /// </summary>
     [PublicAPI]
     public readonly struct WorktreeCollection(GitRepository parentRepository)
     {
+        /// <summary>
+        /// The names of the worktrees: the directories of <c>.git/worktrees/</c> that look like worktrees (with
+        /// "commondir", "gitdir" and "HEAD" files). The main working directory isn't one.
+        /// </summary>
         public IEnumerable<string> EnumerateNames()
         {
             return parentRepository.WorktreeEnumerateNames();
         }
 
+        /// <summary>
+        /// The worktree named <paramref name="name"/>.
+        /// </summary>
+        /// <returns><see langword="null"/> if there's no worktree with that name.</returns>
+        /// <exception cref="ArgumentException"><paramref name="name"/> isn't a single valid path component.</exception>
+        /// <exception cref="GitWorktreeException">The worktree's directory exists, but isn't a valid worktree.</exception>
         public GitWorktree? Lookup(string name)
         {
             return parentRepository.WorktreeLookup(name);
         }
 
-        public GitWorktree Add(string name, string path, in GitWorktreeAddOptions options)
+        /// <summary>
+        /// Creates the worktree <paramref name="name"/> with its working directory at <paramref name="path"/>, which
+        /// must not exist, and checks out its branch there.
+        /// </summary>
+        /// <param name="name">The name of the worktree, a single path component (like git, which names it after the last
+        /// component of the path).</param>
+        /// <param name="path">The working directory to create.</param>
+        /// <param name="options">What to check out and how, or <see langword="null"/> for the defaults: a new branch named
+        /// <paramref name="name"/> at the commit of HEAD.</param>
+        /// <exception cref="ArgumentException"><paramref name="name"/> isn't a single valid path component.</exception>
+        /// <exception cref="GitWorktreeException">
+        /// <see cref="GitWorktreeAddOptions.Reference"/> isn't a branch, the branch is checked out in another worktree,
+        /// or HEAD has no commit to create the branch at.
+        /// </exception>
+        /// <exception cref="OperationCanceledException">The checkout notify callback canceled the checkout.</exception>
+        public GitWorktree Add(string name, string path, GitWorktreeAddOptions? options = null)
         {
-            return parentRepository.WorktreeAdd(name, path, in options);
+            return parentRepository.WorktreeAdd(name, path, options);
         }
     }
 

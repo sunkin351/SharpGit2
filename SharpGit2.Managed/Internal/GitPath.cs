@@ -614,6 +614,181 @@ internal static class GitPath
         return string.Join('/', parts);
     }
 
+    /// <summary>
+    /// Joins <paramref name="relative"/> to <paramref name="basePath"/> (which may be a URL) and resolves the <c>.</c>
+    /// and <c>..</c> components with <see cref="ResolveRelativeRooted"/>.
+    /// </summary>
+    internal static string ApplyRelative(string basePath, string relative)
+    {
+        string joined;
+
+        // Joins the two with a single '/' between them
+        if (basePath.Length == 0)
+        {
+            joined = relative;
+        }
+        else if (relative.Length == 0)
+        {
+            joined = basePath;
+        }
+        else
+        {
+            bool baseSlash = basePath[^1] == '/';
+            bool relativeSlash = relative[0] == '/';
+
+            joined = (baseSlash, relativeSlash) switch
+            {
+                (true, true) => string.Concat(basePath, relative.AsSpan(1)),
+                (false, false) => string.Concat(basePath, "/", relative),
+                _ => basePath + relative
+            };
+        }
+
+        return ResolveRelativeRooted(joined);
+    }
+
+    /// <summary>
+    /// Drops <c>.</c> components and resolves <c>..</c> ones, with no ceiling, keeping separators (a trailing one too).
+    /// A root (<c>/</c>, a drive) or a URL prefix (<c>scheme://</c>) can't be backed over; a relative path keeps its
+    /// leading <c>..</c> components.
+    /// </summary>
+    /// <exception cref="ArgumentException">A <c>..</c> would remove the root or the URL prefix.</exception>
+    internal static string ResolveRelativeRooted(string path)
+    {
+        char[] buffer = path.ToCharArray();
+        int length = buffer.Length;
+
+        // Drive prefixes and the like can't be backed over
+        int ceiling = RootOffset(path) + 1;
+
+        // URL prefixes can't be backed over
+        if (ceiling == 0)
+        {
+            int next = 0;
+            while (next < length && char.IsAsciiLetter(buffer[next]))
+            {
+                next++;
+            }
+
+            if (next + 2 < length && buffer[next] == ':' && buffer[next + 1] == '/' && buffer[next + 2] == '/')
+            {
+                ceiling = next + 3;
+            }
+        }
+
+        int @base = ceiling, to = ceiling, from = ceiling;
+
+        while (from < length)
+        {
+            int next = from;
+            while (next < length && buffer[next] != '/')
+            {
+                next++;
+            }
+
+            int len = next - from;
+
+            if (len == 1 && buffer[from] == '.')
+            {
+                // do nothing with singleton dot
+            }
+            else if (len == 2 && buffer[from] == '.' && buffer[from + 1] == '.')
+            {
+                // Going up from a root is an error
+                if (to == @base && ceiling != 0)
+                {
+                    throw new ArgumentException($"Cannot strip root component off url '{path}'", nameof(path));
+                }
+
+                if (to == @base)
+                {
+                    // Nothing is left to strip, so '../' becomes the new base
+                    if (next < length)
+                    {
+                        len++;
+                    }
+
+                    if (to != from)
+                    {
+                        Array.Copy(buffer, from, buffer, to, len);
+                    }
+
+                    to += len;
+                    // This is now the base: a relative prefix can't be backed over
+                    @base = to;
+                }
+                else
+                {
+                    // back up a path segment
+                    while (to > @base && buffer[to - 1] == '/')
+                    {
+                        to--;
+                    }
+
+                    while (to > @base && buffer[to - 1] != '/')
+                    {
+                        to--;
+                    }
+                }
+            }
+            else
+            {
+                if (next < length && len > 0)
+                {
+                    len++;
+                }
+
+                if (to != from)
+                {
+                    Array.Copy(buffer, from, buffer, to, len);
+                }
+
+                to += len;
+            }
+
+            from += len;
+
+            while (from < length && buffer[from] == '/')
+            {
+                from++;
+            }
+        }
+
+        return new string(buffer, 0, to);
+    }
+
+    /// <summary>The offset of the root separator, or -1 for a relative path.</summary>
+    private static int RootOffset(ReadOnlySpan<char> path)
+    {
+        int offset = 0;
+
+        // Is the root of the path a Windows drive?
+        if (path.Length >= 2 && char.IsAscii(path[0]) && path[1] == ':')
+        {
+            offset = 2;
+        }
+        else if (OperatingSystem.IsWindows()
+                 && path.Length >= 3
+                 && ((path[0] == '/' && path[1] == '/' && path[2] != '/')
+                     || (path[0] == '\\' && path[1] == '\\' && path[2] != '\\')))
+        {
+            // a windows network path: skip the computer name segment
+            offset = 2;
+
+            while (offset < path.Length && path[offset] != '/' && path[offset] != '\\')
+            {
+                offset++;
+            }
+        }
+
+        if (OperatingSystem.IsWindows() && offset < path.Length && path[offset] == '\\')
+        {
+            return offset;
+        }
+
+        return offset < path.Length && path[offset] == '/' ? offset : -1;
+    }
+
     internal static bool IsDirectorySeparator(char c)
     {
         return c == '/' || (OperatingSystem.IsWindows() && c == '\\');

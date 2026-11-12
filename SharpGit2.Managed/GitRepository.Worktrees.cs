@@ -5,11 +5,41 @@ namespace SharpGit2.Managed;
 
 public partial class GitRepository
 {
-    internal GitWorktree? WorktreeLookup(string name)
+    /// <summary>
+    /// A worktree name is the name of its directory in ".git/worktrees/": it is joined to the path as it is, so a
+    /// name with separators or "." components would point elsewhere. Like the names git derives (from the last
+    /// component of the path), it must be a single component that's valid in a reference name.
+    /// </summary>
+    private static void ThrowIfInvalidWorktreeName(string name)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
 
-        string path = Path.Combine(this.CommonDirectory!, Constants.WorktreesDir, name);
+        if (name.Contains('/') || name.Contains('\\') || name.StartsWith('.'))
+        {
+            throw new ArgumentException($"Invalid worktree name '{name}': it must be a single path component.", nameof(name));
+        }
+
+        try
+        {
+            GitReference.ThrowIfInvalidReferenceName($"refs/worktree/{name}", GitReferenceFormat.Normal);
+        }
+        catch (GitInvalidReferenceNameException e)
+        {
+            throw new ArgumentException($"Invalid worktree name '{name}'.", nameof(name), e);
+        }
+    }
+
+    internal GitWorktree? WorktreeLookup(string name)
+    {
+        ThrowIfInvalidWorktreeName(name);
+
+        // No common directory (a repository wrapping a bare object database) means no linked worktrees
+        if (this.CommonDirectory == null)
+        {
+            return null;
+        }
+
+        string path = Path.Combine(this.CommonDirectory, Constants.WorktreesDir, name);
 
         if (!Directory.Exists(path))
         {
@@ -19,9 +49,17 @@ public partial class GitRepository
         return new GitWorktree(this.WorkingDirectory!, path, name);
     }
 
-    internal GitWorktree WorktreeAdd(string name, string path, in GitWorktreeAddOptions options)
+    internal GitWorktree WorktreeAdd(string name, string path, GitWorktreeAddOptions? options)
     {
-        var worktreeOptions = options;
+        ThrowIfInvalidWorktreeName(name);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+
+        options ??= new GitWorktreeAddOptions();
+
+        if (this.CommonDirectory == null)
+        {
+            throw new GitWorktreeException("Cannot add a worktree to a repository without a common directory!");
+        }
 
         var reference = options.Reference;
         if (reference != null)
@@ -31,7 +69,7 @@ public partial class GitRepository
                 throw new GitWorktreeException("Reference is not a branch!");
             }
         }
-        else if (!worktreeOptions.CheckoutExisting
+        else if (!options.CheckoutExisting
                  || (reference = this.BranchLookup(name, GitBranchType.Local)) == null)
         {
             var headRef = this.GetHead()
@@ -69,13 +107,17 @@ public partial class GitRepository
             FileSystemHelpers.CreateEmptyFile(Path.Combine(gitdir, Constants.WorktreeLockFile), _644);
         }
 
-        File.WriteAllText(Path.Combine(worktreeDirectory, ".git"), $"gitdir: {gitdir}\n");
+        // These files are created exclusively: an existing file is an error
+        WriteWorktreeFile(worktreeDirectory, Constants.DotGit, $"gitdir: {gitdir}\n");
 
-        File.WriteAllText(Path.Combine(gitdir, "commondir"), PrettifyPath_Directory(this.CommonDirectory, null) + "\n");
+        WriteWorktreeFile(gitdir, Constants.CommonDirFile, PrettifyPath_Directory(this.CommonDirectory, null) + "\n");
 
-        File.WriteAllText(Path.Combine(gitdir, "gitdir"), GitPath.PosixJoin(worktreeDirectory, ".git") + "\n");
+        WriteWorktreeFile(gitdir, Constants.GitDirFile, GitPath.PosixJoin(worktreeDirectory, Constants.DotGit) + "\n");
 
         CreateHEAD(gitdir, reference.ReferenceName);
+
+        // The ref skeleton that makes the directory look like a git directory, whatever the ref format
+        FileSystemHelpers.CreateDirectory(Path.Combine(gitdir, Constants.RefsDir), _755, DirectoryCreateOptions.Exclusive);
 
         using (var wt = Open(worktreeDirectory))
         {
@@ -89,6 +131,20 @@ public partial class GitRepository
         return this.WorktreeLookup(name)!;
     }
 
+    private static readonly FileStreamOptions _worktreeFileOptions = new()
+    {
+        Mode = FileMode.CreateNew,
+        Access = FileAccess.Write,
+        Share = FileShare.None
+    };
+
+    // Creates a file in a worktree directory, failing if it already exists
+    private static void WriteWorktreeFile(string directory, string file, string content)
+    {
+        using var writer = new StreamWriter(Path.Combine(directory, file), Constants.UTF8NoBOM, _worktreeFileOptions);
+        writer.Write(content);
+    }
+
     internal IEnumerable<string> WorktreeEnumerateNames()
     {
         string? worktreesDir = this.CommonDirectory;
@@ -97,13 +153,16 @@ public partial class GitRepository
             return [];
         }
 
-        worktreesDir = Path.Combine(worktreesDir, "worktrees");
+        worktreesDir = Path.Combine(worktreesDir, Constants.WorktreesDir);
 
         if (!Directory.Exists(worktreesDir))
         {
             return [];
         }
 
-        return Directory.EnumerateDirectories(worktreesDir).Select(path => Path.GetFileName(path));
+        // Directories that aren't a worktree (missing commondir, gitdir or HEAD) are skipped
+        return Directory.EnumerateDirectories(worktreesDir)
+            .Where(GitWorktree.IsWorktreeDirectory)
+            .Select(path => Path.GetFileName(path));
     }
 }

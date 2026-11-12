@@ -43,6 +43,22 @@ public sealed class GitReferenceLog
         this.ObjectIdType = objectIdType;
     }
 
+    /// <summary>
+    /// Adds an entry moving the reference from the current value of the newest entry (or the zero id) to
+    /// <paramref name="newId"/>. It's only written by WriteReferenceLog.
+    /// </summary>
+    internal void Append(in GitObjectID newId, GitSignature committer, string? message)
+    {
+        GitReferenceLogEntry entry = default;
+        entry.Committer = committer;
+        // Newlines would break the one-entry-per-line format, so they're replaced with spaces
+        entry.Message = message?.Replace('\n', ' ');
+        entry.ObjectID_Old = this.Entries.Count == 0 ? new GitObjectID(this.ObjectIdType) : this.Entries[^1].ObjectID_Current;
+        entry.ObjectID_Current = newId;
+
+        this.Entries.Add(entry);
+    }
+
     internal GitReferenceLog Duplicate()
     {
         var newObj = new GitReferenceLog()

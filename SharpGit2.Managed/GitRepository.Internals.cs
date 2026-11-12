@@ -183,18 +183,21 @@ public sealed partial class GitRepository
         return true;
     }
 
+    // Ownership of the object database, reference database and configuration. The repository disposes what it owns:
+    // the ones it creates itself, and the ones handed to it with repositoryOwns = true. A "borrowed" flag is only true
+    // while its field holds an object the caller still owns, so a field that is null always has the flag cleared; the
+    // lazy initializers rely on that and publish their (owned) object with a plain CompareExchange. Replacing and
+    // releasing take the lock.
+    private readonly Lock _ownershipLock = new();
+    private bool _odbBorrowed, _refdbBorrowed, _configBorrowed;
+
     private volatile GitObjectDatabase? _odbField;
 
-    public GitObjectDatabase ObjectDatabase
-    {
-        get => this._odbField ?? this.ObjectDatabaseLazyInit();
-        internal set
-        {
-            Debug.Assert(value != null);
-
-            this._odbField = value;
-        }
-    }
+    /// <summary>
+    /// The object database of the repository, loaded on first use.
+    /// </summary>
+    /// <seealso cref="SetObjectDatabase"/>
+    public GitObjectDatabase ObjectDatabase => this._odbField ?? this.ObjectDatabaseLazyInit();
 
     [MethodImpl(MethodImplOptions.NoInlining)] // This is the code path that shouldn't be executed often, don't inline it.
     private GitObjectDatabase ObjectDatabaseLazyInit()
@@ -208,42 +211,198 @@ public sealed partial class GitRepository
         odb.SetCaps(GitObjectDatabaseCapabilities.FromOwner);
         odb.AddDefaultBackends(odb_path, false, 0);
 
-        return Interlocked.CompareExchange(ref this._odbField, odb, null) ?? odb;
+        if (Interlocked.CompareExchange(ref this._odbField, odb, null) is { } existing)
+        {
+            odb.Dispose();
+            return existing;
+        }
+
+        return odb;
+    }
+
+    /// <summary>
+    /// Replaces the object database of the repository.
+    /// </summary>
+    /// <remarks>
+    /// This is how a caller supplies the storage for an extension it supports (see <see cref="SetUserExtensions"/>):
+    /// open the repository, then set a database with its own backends. The previous database is disposed if the
+    /// repository owned it.
+    /// </remarks>
+    /// <param name="objectDatabase">The new object database; it must use the object ID type of the repository.</param>
+    /// <param name="repositoryOwns">
+    /// <see langword="true"/> gives the repository sole ownership of <paramref name="objectDatabase"/>: it is disposed
+    /// when it is replaced or the repository is disposed. <see langword="false"/> leaves the ownership with the caller,
+    /// who is responsible for disposing it, after the repository stops using it.
+    /// </param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="objectDatabase"/> uses a different object ID type, or belongs to another repository.
+    /// </exception>
+    public void SetObjectDatabase(GitObjectDatabase objectDatabase, bool repositoryOwns)
+    {
+        ArgumentNullException.ThrowIfNull(objectDatabase);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
+        if (objectDatabase.Options_OID_Type != this.ObjectIdType)
+        {
+            throw new ArgumentException(
+                $"The object database uses {objectDatabase.Options_OID_Type} object IDs, but the repository uses {this.ObjectIdType}.",
+                nameof(objectDatabase));
+        }
+
+        if (objectDatabase.Repository is { } owner && !ReferenceEquals(owner, this))
+        {
+            throw new ArgumentException("The object database belongs to another repository.", nameof(objectDatabase));
+        }
+
+        objectDatabase.Repository = this;
+
+        if (this.SwapObjectDatabase(objectDatabase, repositoryOwns) is { } previous)
+        {
+            ReleaseObjectDatabase(previous);
+        }
+    }
+
+    private (GitObjectDatabase Database, bool Owned)? SwapObjectDatabase(GitObjectDatabase? value, bool repositoryOwns)
+    {
+#pragma warning disable CS0420 // Exchanged under the lock with Interlocked, which keeps the volatile semantics
+        return this.Swap(ref this._odbField, ref this._odbBorrowed, value, repositoryOwns) is { } previous
+            ? (previous.Value, previous.Owned)
+            : null;
+#pragma warning restore CS0420
+    }
+
+    private void ReleaseObjectDatabase((GitObjectDatabase Database, bool Owned) previous)
+    {
+        var (database, owned) = previous;
+
+        if (ReferenceEquals(database, this._odbField))
+        {
+            return;
+        }
+
+        if (ReferenceEquals(database.Repository, this))
+        {
+            database.Repository = null;
+        }
+
+        if (owned)
+        {
+            database.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Exchanges an owned field. Returns the previous value with whether the repository owned it, unless it's
+    /// <paramref name="value"/> itself (then only the ownership changes).
+    /// </summary>
+    private (T Value, bool Owned)? Swap<T>(ref T? field, ref bool borrowed, T? value, bool repositoryOwns)
+        where T : class
+    {
+        T? previous;
+        bool previousBorrowed;
+
+        lock (this._ownershipLock)
+        {
+            // Checked under the lock: Dispose sets the flag before it releases the fields (value = null)
+            if (value != null)
+            {
+                ObjectDisposedException.ThrowIf(this._disposed, this);
+            }
+
+            // A null field always has the flag cleared, so a lazily created (owned) object published in the
+            // meantime is still seen as owned.
+            previousBorrowed = borrowed;
+            previous = Interlocked.Exchange(ref field, value);
+            borrowed = value != null && !repositoryOwns;
+        }
+
+        if (previous == null || ReferenceEquals(previous, value))
+        {
+            return null;
+        }
+
+        return (previous, !previousBorrowed);
     }
 
     private volatile GitReferenceDatabase? _refdbField;
 
-    public GitReferenceDatabase ReferenceDatabase
-    {
-        get => this._refdbField ?? this.ReferenceDatabaseLazyInit();
-        internal set
-        {
-            Debug.Assert(value != null);
-
-            this._refdbField = value;
-        }
-    }
+    /// <summary>
+    /// The reference database of the repository, loaded on first use.
+    /// </summary>
+    /// <seealso cref="SetReferenceDatabase"/>
+    public GitReferenceDatabase ReferenceDatabase => this._refdbField ?? this.ReferenceDatabaseLazyInit();
 
     [MethodImpl(MethodImplOptions.NoInlining)] // This is the code path that shouldn't be executed often, don't inline it.
     private GitReferenceDatabase ReferenceDatabaseLazyInit()
     {
         var db = GitReferenceDatabase.Open(this);
 
-        return Interlocked.CompareExchange(ref this._refdbField, db, null) ?? db;
+        if (Interlocked.CompareExchange(ref this._refdbField, db, null) is { } existing)
+        {
+            db.Dispose();
+            return existing;
+        }
+
+        return db;
+    }
+
+    /// <summary>
+    /// Replaces the reference database of the repository.
+    /// </summary>
+    /// <remarks>
+    /// This is how a caller supplies the storage for an extension it supports (see <see cref="SetUserExtensions"/>):
+    /// open the repository, then set a database with its own <see cref="GitReferenceDatabase.Backend"/>. The previous
+    /// database is disposed if the repository owned it.
+    /// </remarks>
+    /// <param name="referenceDatabase">
+    /// The new reference database; it must have been created for this repository
+    /// (<see cref="GitReferenceDatabase(GitRepository)"/>).
+    /// </param>
+    /// <param name="repositoryOwns">
+    /// <see langword="true"/> gives the repository sole ownership of <paramref name="referenceDatabase"/>: it is
+    /// disposed when it is replaced or the repository is disposed. <see langword="false"/> leaves the ownership with
+    /// the caller, who is responsible for disposing it, after the repository stops using it.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="referenceDatabase"/> was created for another repository.</exception>
+    public void SetReferenceDatabase(GitReferenceDatabase referenceDatabase, bool repositoryOwns)
+    {
+        ArgumentNullException.ThrowIfNull(referenceDatabase);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
+        // A reference database is bound to its repository when it's created.
+        if (!ReferenceEquals(referenceDatabase.Repository, this))
+        {
+            throw new ArgumentException("The reference database was created for another repository.", nameof(referenceDatabase));
+        }
+
+        if (this.SwapReferenceDatabase(referenceDatabase, repositoryOwns) is { } previous)
+        {
+            ReleaseOwned(previous);
+        }
+    }
+
+    private (GitReferenceDatabase Database, bool Owned)? SwapReferenceDatabase(GitReferenceDatabase? value, bool repositoryOwns)
+    {
+#pragma warning disable CS0420 // Exchanged under the lock with Interlocked, which keeps the volatile semantics
+        return this.Swap(ref this._refdbField, ref this._refdbBorrowed, value, repositoryOwns);
+#pragma warning restore CS0420
+    }
+
+    private static void ReleaseOwned<T>((T Value, bool Owned) previous) where T : IDisposable
+    {
+        if (previous.Owned)
+        {
+            previous.Value.Dispose();
+        }
     }
 
     private volatile GitConfig? _configField;
 
-    public GitConfig Config
-    {
-        get => this._configField ?? this.ConfigLazyInit();
-        internal set
-        {
-            Debug.Assert(value != null);
-
-            this._configField = value;
-        }
-    }
+    /// <summary>
+    /// The configuration of the repository, loaded on first use.
+    /// </summary>
+    /// <seealso cref="SetConfig"/>
+    public GitConfig Config => this._configField ?? this.ConfigLazyInit();
 
     [MethodImpl(MethodImplOptions.NoInlining)] // This is the code path that shouldn't be executed often, don't inline it.
     private GitConfig ConfigLazyInit()
@@ -265,7 +424,76 @@ public sealed partial class GitRepository
             string.IsNullOrEmpty(system) ? null : system,
             string.IsNullOrEmpty(programData) ? null : programData);
 
-        return Interlocked.CompareExchange(ref this._configField, config, null) ?? config;
+        config.ParentRepository = this;
+
+        if (Interlocked.CompareExchange(ref this._configField, config, null) is { } existing)
+        {
+            config.ParentRepository = null;
+            config.Dispose();
+            return existing;
+        }
+
+        return config;
+    }
+
+    /// <summary>
+    /// Replaces the configuration of the repository.
+    /// </summary>
+    /// <remarks>The previous configuration is disposed if the repository owned it.</remarks>
+    /// <param name="config">The new configuration.</param>
+    /// <param name="repositoryOwns">
+    /// <see langword="true"/> gives the repository sole ownership of <paramref name="config"/>: it is disposed when it
+    /// is replaced or the repository is disposed. <see langword="false"/> leaves the ownership with the caller, who is
+    /// responsible for disposing it, after the repository stops using it.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="config"/> belongs to another repository.</exception>
+    public void SetConfig(GitConfig config, bool repositoryOwns)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
+        if (config.ParentRepository is { } owner && !ReferenceEquals(owner, this))
+        {
+            throw new ArgumentException("The configuration belongs to another repository.", nameof(config));
+        }
+
+        config.ParentRepository = this;
+
+        var previous = this.SwapConfig(config, repositoryOwns);
+
+        this.ConfigMapLookupCacheClear();
+
+        if (previous is { } released)
+        {
+            ReleaseConfig(released);
+        }
+    }
+
+    private (GitConfig Config, bool Owned)? SwapConfig(GitConfig? value, bool repositoryOwns)
+    {
+#pragma warning disable CS0420 // Exchanged under the lock with Interlocked, which keeps the volatile semantics
+        return this.Swap(ref this._configField, ref this._configBorrowed, value, repositoryOwns);
+#pragma warning restore CS0420
+    }
+
+    private void ReleaseConfig((GitConfig Config, bool Owned) previous)
+    {
+        var (config, owned) = previous;
+
+        if (ReferenceEquals(config, this._configField))
+        {
+            return;
+        }
+
+        if (ReferenceEquals(config.ParentRepository, this))
+        {
+            config.ParentRepository = null;
+        }
+
+        if (owned)
+        {
+            config.Dispose();
+        }
     }
 
     private volatile GitIndex? _indexField;
@@ -608,7 +836,8 @@ public sealed partial class GitRepository
             input.Replace(output, '\\', '/');
         });
 
-        return PrettifyPath_Directory(result, null);
+        // A relative gitdir is relative to the directory of the ".git" file, not the current directory
+        return PrettifyPath_Directory(result, Path.GetDirectoryName(Path.GetFullPath(filePath)));
     }
 
     private class ValidateOwnershipData
@@ -970,28 +1199,42 @@ public sealed partial class GitRepository
         FindRepositoryTraverse(ref @out, startPath, ceilingDirectories, flags);
     }
 
-    private GitConfig? ObtainConfigAndSetOIDType()
+    private void ReadRepositoryFormat()
     {
-        var config = this.GetConfigSnapshot();
-        int version = 0;
+        // Only the repository's own configuration is read here, and a missing file is fine. Conditional includes can't
+        // be evaluated yet: they may depend on the format that is being read (for example "onbranch" conditions), so
+        // OpenOnDisk passes no repository and they are skipped (plain includes are still read).
+        string configPath = this.GetItemPath(GitRepositoryItemType.Config);
+        GitConfig? config;
 
-        if (config != null)
+        try
         {
-            version = CheckRepositoryFormatVersion(config) ?? 0;
-
-            CheckExtensions(config, version);
+            config = GitConfig.OpenOnDisk(configPath);
+        }
+        catch (GitConfigNotFoundException)
+        {
+            config = null;
         }
 
-        if (version > 0)
+        using (config)
         {
-            this.LoadObjectFormat(config!);
-        }
-        else
-        {
-            this.ObjectIdType = GitObjectIDType.Default;
-        }
+            int version = config != null ? CheckRepositoryFormatVersion(config) ?? 0 : 0;
 
-        return config;
+            if (config != null)
+            {
+                CheckExtensions(config, version);
+            }
+
+            if (version > 0)
+            {
+                this.LoadObjectFormat(config!);
+                LoadRefStorageFormat(config!);
+            }
+            else
+            {
+                this.ObjectIdType = GitObjectIDType.Default;
+            }
+        }
     }
 
     private static bool HasConfigWorktree(GitConfig config)
@@ -1104,7 +1347,8 @@ public sealed partial class GitRepository
 
     private bool RepositoryIsWorktree()
     {
-        if (this.CommonDirectory != null && this.GitDirectory != null && this.CommonDirectory != this.GitDirectory)
+        // Worktrees cannot have the same commondir and gitdir
+        if (this.CommonDirectory != null && this.GitDirectory != null && this.CommonDirectory == this.GitDirectory)
         {
             return false;
         }
@@ -1118,7 +1362,12 @@ public sealed partial class GitRepository
     {
         Debug.Assert(Enum.IsDefined(odb.Options_OID_Type));
 
-        return new GitRepository { ObjectIdType = odb.Options_OID_Type, ObjectDatabase = odb };
+        var repo = new GitRepository { ObjectIdType = odb.Options_OID_Type };
+
+        // Wrapping the object database leaves the caller its own reference; the internal callers hand theirs over.
+        repo.SetObjectDatabase(odb, repositoryOwns: true);
+
+        return repo;
     }
 
     private static int? CheckRepositoryFormatVersion(GitConfig config)
@@ -1148,10 +1397,91 @@ public sealed partial class GitRepository
         "noop",
         "objectformat",
         "worktreeconfig",
-        "preciousobjects"
+        "preciousobjects",
+        // Only "files" is accepted (LoadRefStorageFormat); "reftable" is refused until a reftable backend exists.
+        "refstorage",
+        // Worktree link files with relative paths (git worktree add --relative-paths); GitWorktree.ReadLink and
+        // ReadGitFile resolve them.
+        "relativeworktrees"
     ];
 
-    private static readonly HashSet<string> UserExtensions = [];
+    // Sorted (ordinal) and without duplicates or builtin names. Replaced as a whole, so a check reads one consistent
+    // list without a lock.
+    private static ImmutableArray<string> s_userExtensions = [];
+
+    /// <summary>
+    /// The repository extensions that repositories may use: the ones supported by the library, minus the ones negated
+    /// with <see cref="SetUserExtensions"/>, plus the ones added with it. Sorted by ordinal.
+    /// </summary>
+    /// <remarks>
+    /// A repository at format version 1 that has an <c>extensions.&lt;name&gt;</c> entry in its configuration for an
+    /// extension that isn't in this list can't be opened.
+    /// </remarks>
+    public static ImmutableArray<string> SupportedExtensions
+    {
+        get
+        {
+            var user = s_userExtensions;
+            var builder = ImmutableArray.CreateBuilder<string>(BuiltinExtensions.Length + user.Length);
+
+            foreach (string builtin in BuiltinExtensions)
+            {
+                if (!user.Contains('!' + builtin))
+                {
+                    builder.Add(builtin);
+                }
+            }
+
+            foreach (string extension in user)
+            {
+                if (!extension.StartsWith('!'))
+                {
+                    builder.Add(extension);
+                }
+            }
+
+            builder.Sort(StringComparer.Ordinal);
+
+            return builder.DrainToImmutable();
+        }
+    }
+
+    /// <summary>
+    /// Sets the repository extensions the caller supports, replacing the ones set before. This is process wide.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Git refuses to work with a repository that uses an extension it doesn't understand. Adding a name here doesn't
+    /// implement anything: it declares that the caller takes responsibility for the extension, so repositories using
+    /// it can be opened. The caller then handles what the extension means itself, for example by only doing
+    /// operations the extension doesn't affect, or by supplying its own storage with
+    /// <see cref="SetObjectDatabase"/> or <see cref="SetReferenceDatabase"/> after opening the repository.
+    /// </para>
+    /// <para>
+    /// A name prefixed with <c>!</c> negates an extension the library supports, so repositories using it are refused,
+    /// e.g. <c>["!noop", "newext"]</c>. Names of supported extensions are ignored, as are duplicates. Names are
+    /// compared with the configuration's lowercase keys, so they have to be lowercase to match.
+    /// </para>
+    /// </remarks>
+    /// <param name="extensions">The extension names; an empty list restores the defaults.</param>
+    public static void SetUserExtensions(IEnumerable<string> extensions)
+    {
+        ArgumentNullException.ThrowIfNull(extensions);
+
+        var set = new SortedSet<string>(StringComparer.Ordinal);
+
+        foreach (string extension in extensions)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(extension, nameof(extensions));
+
+            if (!BuiltinExtensions.Contains(extension))
+            {
+                set.Add(extension);
+            }
+        }
+
+        ImmutableInterlocked.InterlockedExchange(ref s_userExtensions, [.. set]);
+    }
 
     private static void CheckExtensions(GitConfig config, int version)
     {
@@ -1160,41 +1490,35 @@ public sealed partial class GitRepository
             return;
         }
 
+        var user = s_userExtensions;
+
+        // Every entry has to be valid: the scan stops at the first error.
         foreach (var entry in config.EnumerateRegex(@"^extensions\."))
         {
-            const string extensionPrefix = "extensions.";
-            Debug.Assert(entry.Name.StartsWith(extensionPrefix));
-
-            var configExtension = entry.Name.AsSpan(extensionPrefix.Length);
-
-            foreach (var extension in UserExtensions)
+            if (!IsValidExtension(entry.Name, user))
             {
-                var extensionSpan = extension.AsSpan();
-                bool reject = extensionSpan.StartsWith('!');
-                if (reject)
-                {
-                    extensionSpan = extensionSpan[1..];
-                }
-
-                if (configExtension.SequenceEqual(extensionSpan))
-                {
-                    if (reject)
-                    {
-                        throw new GitException($"Unsupported extension name {entry.Name}");
-                    }
-
-                    return;
-                }
-            }
-
-            foreach (var extension in BuiltinExtensions)
-            {
-                if (entry.Name == $"extensions.{extension}")
-                {
-                    return;
-                }
+                throw new GitException($"unsupported extension name {entry.Name}");
             }
         }
+    }
+
+    private static bool IsValidExtension(string entryName, ImmutableArray<string> userExtensions)
+    {
+        const string extensionPrefix = "extensions.";
+        Debug.Assert(entryName.StartsWith(extensionPrefix, StringComparison.Ordinal));
+
+        // Names are compared as stored: the section and the key are lowercase.
+        string extension = entryName[extensionPrefix.Length..];
+
+        // A '!' prefix explicitly disables an extension.
+        // The sorted list is scanned, and the first entry that matches once its '!' is ignored decides. "!name" sorts
+        // before "name", so a rejection wins when both are set.
+        if (userExtensions.Contains('!' + extension))
+        {
+            return false;
+        }
+
+        return userExtensions.Contains(extension) || BuiltinExtensions.Contains(extension);
     }
 
     private void LoadObjectFormat(GitConfig config)
@@ -1205,12 +1529,63 @@ public sealed partial class GitRepository
             return;
         }
 
-        if (!Enum.TryParse<GitObjectIDType>(entry.Value, true, out var type))
+        // A bare "objectformat" key has no value. It is reported as a missing value, the way git reports it.
+        if (entry.Value == null)
         {
-            throw new GitException($"Unknown object format '{entry.Value}'");
+            throw new GitException("missing value for 'extensions.objectformat'");
+        }
+
+        if (!TryParseObjectFormat(entry.Value, out var type))
+        {
+            throw new GitException($"unknown object format '{entry.Value}'");
         }
 
         this.ObjectIdType = type;
+    }
+
+    // Exact, case sensitive names only
+    private static bool TryParseObjectFormat(string name, out GitObjectIDType type)
+    {
+        switch (name)
+        {
+            case "sha1":
+                type = GitObjectIDType.SHA1;
+                return true;
+            case "sha256":
+                type = GitObjectIDType.SHA256;
+                return true;
+            default:
+                type = default;
+                return false;
+        }
+    }
+
+    private static string GetObjectFormatName(GitObjectIDType type) => type switch
+    {
+        GitObjectIDType.SHA1 => "sha1",
+        GitObjectIDType.SHA256 => "sha256",
+        _ => throw new ArgumentOutOfRangeException(nameof(type))
+    };
+
+    private static void LoadRefStorageFormat(GitConfig config)
+    {
+        // Only the files backend is implemented, so there is no refdb type to keep; "files" is the default.
+        if (!config.TryGetEntry("extensions.refstorage", out var entry))
+        {
+            return;
+        }
+
+        switch (entry.Value)
+        {
+            case "files":
+                return;
+            case "reftable":
+                throw new GitException("unsupported refstorage format 'reftable'; only the files backend is supported");
+            case null:
+                throw new GitException("missing value for 'extensions.refstorage'");
+            default:
+                throw new GitException($"unknown refstorage format '{entry.Value}'");
+        }
     }
 
     private static GitConfig LoadGlobalConfig(bool useEnv)
@@ -1271,34 +1646,28 @@ public sealed partial class GitRepository
         var config = this.Config;
 
         config.Set("core.repositoryformatversion", 1);
-        config.Set("extensions.objectformat", type.ToString().ToLowerInvariant());
+        config.Set("extensions.objectformat", GetObjectFormatName(type));
 
         // During repo init, some backends may be created with the default object ID type. Clear them so that they're
         // created again with the proper type.
         if (this.ObjectIdType != type)
         {
             this.ObjectIdType = type;
-            this._indexField = null;
-            this._odbField = null;
-            this._refdbField = null;
-        }
-    }
 
-    internal static IEnumerable<string> Extensions => BuiltinExtensions.Concat(UserExtensions).Distinct().Order();
-
-    internal static void SetExtensions(IEnumerable<string> extensions)
-    {
-        var userExtensions = UserExtensions;
-        userExtensions.Clear();
-
-        foreach (string ext in extensions)
-        {
-            if (BuiltinExtensions.Contains(ext))
+            if (Interlocked.Exchange(ref this._indexField, null) is { } index)
             {
-                continue;
+                index.Owner = null;
             }
 
-            userExtensions.Add(ext);
+            if (this.SwapObjectDatabase(null, false) is { } odb)
+            {
+                ReleaseObjectDatabase(odb);
+            }
+
+            if (this.SwapReferenceDatabase(null, false) is { } refdb)
+            {
+                ReleaseOwned(refdb);
+            }
         }
     }
 
@@ -1489,7 +1858,7 @@ public sealed partial class GitRepository
         if (type != GitObjectIDType.Default)
         {
             config.Set("core.repositoryformatversion", 1);
-            config.Set("extensions.objectformat", type.ToString().ToLowerInvariant());
+            config.Set("extensions.objectformat", GetObjectFormatName(type));
         }
     }
 
@@ -1887,7 +2256,7 @@ public sealed partial class GitRepository
 
     internal void ConfigMapLookupCacheClear()
     {
-        throw new NotImplementedException();
+        Array.Clear(this.configmap_cache);
     }
 
     internal bool IsValidObjectId(in GitObjectID oid, GitObjectType type)

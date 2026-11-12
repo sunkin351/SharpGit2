@@ -17,7 +17,7 @@ public sealed class GitReferenceDatabase : IDisposable
     /// Creates a new reference database with no backends.
     /// </summary>
     /// <remarks>
-    /// Before the reference database can be used for reading or writing, a backend must be set by setting
+    /// Before the reference database can be used for reading and writing, a backend must be set via
     /// <see cref="GitReferenceDatabase.Backend"/>.
     /// </remarks>
     /// <param name="repository"></param>

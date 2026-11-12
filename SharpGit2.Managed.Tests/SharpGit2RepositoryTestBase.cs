@@ -394,8 +394,12 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
 
         IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
 
+        /// <summary>Whether the backend was disposed (its database disposes it).</summary>
+        public bool Disposed { get; private set; }
+
         public void Dispose()
         {
+            this.Disposed = true;
         }
 
         public GitObjectDatabase Database { get; set; }
