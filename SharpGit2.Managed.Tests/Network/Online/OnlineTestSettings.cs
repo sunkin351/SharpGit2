@@ -14,12 +14,13 @@ namespace SharpGit2.Managed.Tests.Network.Online;
 /// its password and a personal access token with repository read/write scope.</item>
 /// <item><c>SHARPGIT2_TEST_HTTPS_URL</c> (optional): the same server over HTTPS with a self-signed certificate. When
 /// not set, the tests start their own HTTPS front end for <c>SHARPGIT2_TEST_URL</c> (see <see cref="TlsForwarder"/>).</item>
-/// <item><c>SHARPGIT2_TEST_PUBLIC_REPO</c>, <c>SHARPGIT2_TEST_PRIVATE_REPO</c>, <c>SHARPGIT2_TEST_PUSH_REPO</c>
-/// (optional): repository names under the test user; default <c>public-repo</c>, <c>private-repo</c> and
-/// <c>push-target</c>.</item>
+/// <item><c>SHARPGIT2_TEST_PUBLIC_REPO</c>, <c>SHARPGIT2_TEST_PRIVATE_REPO</c>, <c>SHARPGIT2_TEST_PUSH_REPO</c>,
+/// <c>SHARPGIT2_TEST_SHA256_REPO</c> (optional): repository names under the test user; default <c>public-repo</c>,
+/// <c>private-repo</c>, <c>push-target</c> and <c>sha256-repo</c>.</item>
 /// </list>
 /// The public and private repositories hold <c>TestingResources/testrepo.git</c> without its <c>haacked</c> branch
-/// (Forgejo rejects that branch's malformed commit).
+/// (Forgejo rejects that branch's malformed commit). The SHA-256 repository (created with the SHA-256 object format)
+/// holds the branches and tags of <c>TestingResources/testrepo_256.git</c>, again without <c>haacked</c>.
 /// </remarks>
 internal static class OnlineTestSettings
 {
@@ -44,6 +45,8 @@ internal static class OnlineTestSettings
     public static string PrivateRepo => Get("SHARPGIT2_TEST_PRIVATE_REPO") ?? "private-repo";
 
     public static string PushRepo => Get("SHARPGIT2_TEST_PUSH_REPO") ?? "push-target";
+
+    public static string Sha256Repo => Get("SHARPGIT2_TEST_SHA256_REPO") ?? "sha256-repo";
 
     /// <summary>
     /// The HTTP URL of a repository under the test user.

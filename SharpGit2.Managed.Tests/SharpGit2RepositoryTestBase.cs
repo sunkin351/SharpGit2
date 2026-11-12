@@ -77,10 +77,51 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
         this.InitSandbox(sandbox);
     }
 
+    /// <summary>
+    /// The ref format sandboxes are made with, from the <c>SHARPGIT2_REF_FORMAT</c> environment variable: "files"
+    /// (the default) or "reftable".
+    /// </summary>
+    public static string RefFormat { get; } = Environment.GetEnvironmentVariable("SHARPGIT2_REF_FORMAT") is { Length: > 0 } format
+        ? format
+        : "files";
+
+    /// <summary>Whether the repository uses the given ref format.</summary>
+    protected static bool RepositoryHasRefFormat(GitRepository repository, string format)
+    {
+        using var config = repository.GetConfigSnapshot();
+        string configured = config?.TryGetEntry("extensions.refStorage", out var entry) == true && entry.Value != null ? entry.Value : "files";
+
+        return configured == format;
+    }
+
     [MemberNotNull(nameof(Repository))]
     protected void InitSandbox(string sandbox, params ReadOnlySpan<string> additionalSandboxes)
     {
-        this.FixtureSandbox(sandbox, additionalSandboxes);
+        // In reftable mode the repository comes from its reftable seed, under the requested name;
+        // additional fixtures stay as they are
+        switch (RefFormat)
+        {
+            case "files":
+                this.FixtureSandbox(sandbox, additionalSandboxes);
+                break;
+            case "reftable":
+                string seed = Fixture(Path.Combine("reftable", sandbox));
+
+                Assert.True(Directory.Exists(seed), $"no seed for reftable repository '{sandbox}'");
+
+                FileSystemCopy(seed, Path.Combine(this.SandboxPath, sandbox));
+
+                foreach (string additional in additionalSandboxes)
+                {
+                    FileSystemCopy(Fixture(additional), Path.Combine(this.SandboxPath, additional));
+                }
+
+                this.TestSandboxPath = Path.Combine(this.SandboxPath, sandbox);
+                break;
+            default:
+                Assert.Fail($"Unexpected ref format '{RefFormat}'");
+                break;
+        }
 
         string sourcePath = Path.Combine(this.TestSandboxPath, ".gitted");
         if (Path.Exists(sourcePath))

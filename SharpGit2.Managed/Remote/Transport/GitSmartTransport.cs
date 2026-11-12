@@ -39,7 +39,7 @@ public sealed class GitSmartTransport : GitTransport
     private List<GitPacket> references = new(16);
     private GitValueList<GitRemoteHead> heads = new(16);
     private GitValueList<GitPacketAck> common;
-    private GitValueList<GitObjectID> shallowRoots;
+    private GitValueList<GitObjectID> shallowRoots = new();
     private int cancelled;
     private Action<long>? packetSizeCallback;
     private bool rpc;
@@ -282,7 +282,7 @@ public sealed class GitSmartTransport : GitTransport
 
         packbuilder_payload.stream = this.GetPushStream();
 
-        GenPacketLine(packetLine, push);
+        GenPacketLine(packetLine, push, this.capabilities.ObjectFormat != null);
 
         packbuilder_payload.stream.Write(packetLine.WrittenSpan);
 
@@ -314,7 +314,7 @@ public sealed class GitSmartTransport : GitTransport
 
         return;
 
-        static void GenPacketLine(IBufferWriter<byte> writer, GitPush push)
+        static void GenPacketLine(IBufferWriter<byte> writer, GitPush push, bool sendObjectFormat)
         {
             using var buffer = new ArrayPoolBufferWriter<byte>();
 
@@ -346,6 +346,14 @@ public sealed class GitSmartTransport : GitTransport
                     }
 
                     builder.Write(" side-band-64k"u8);
+
+                    // The object format is sent whenever the server advertised one: git's receive-pack assumes SHA-1
+                    // unless told otherwise, and refuses the push of a SHA-256 repository.
+                    if (sendObjectFormat)
+                    {
+                        builder.Write(" object-format="u8);
+                        builder.Write(GitRepository.GetObjectFormatName(push.Repository.ObjectIdType));
+                    }
                 }
 
                 builder.Write('\n');
@@ -617,6 +625,9 @@ public sealed class GitSmartTransport : GitTransport
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
         ArgumentNullException.ThrowIfNull(repository);
+
+        // The repository's object format is read now, not when connecting: a clone only sets it after connecting
+        this.parseData = new PacketParseData { OidType = repository.ObjectIdType, SeenCapabilities = true };
 
         this.SetupCapabilities(in fetchData);
         this.SetupShallowRoots(in fetchData);
@@ -1383,7 +1394,11 @@ public sealed class GitSmartTransport : GitTransport
                 }
             }
 
-            using var writer = repository.ObjectDatabase.WritePack(callbacks == null ? null : callbacks.TransferProgress);
+            // A shallow pack lacks the parents of its shallow commits on purpose, so it can't pass the connectivity check
+            // (git skips it for shallow fetches too)
+            using var writer = repository.ObjectDatabase.WritePack(
+                callbacks == null ? null : callbacks.TransferProgress,
+                verifyConnectivity: this.shallowRoots.Count == 0);
 
             if (this.capabilities is { SideBand: false, SideBand64k: false })
             {
@@ -1751,10 +1766,11 @@ public sealed class GitSmartTransport : GitTransport
             this.Url = null;
 
             this.wrapped.Close();
-        }
 
-        this.capabilities.Agent = null;
-        this.capabilities.ObjectFormat = null;
+            // The capabilities stay known across the requests of a stateless (HTTP) connection
+            this.capabilities.ObjectFormat = null;
+            this.capabilities.Agent = null;
+        }
     }
 
     internal struct SmartCapabilities

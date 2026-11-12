@@ -32,6 +32,18 @@ public abstract class CloneOverHttpTestsBase : SharpGit2RepositoryTestBase
     /// </summary>
     protected abstract string? EmptyRepoUrl { get; }
 
+    /// <summary>
+    /// The URL of a SHA-256 repository with the content of testrepo_256.git (HEAD at master; the haacked branch
+    /// may be missing), or null when the server has none.
+    /// </summary>
+    protected abstract string? Sha256RepoUrl { get; }
+
+    /// <summary>
+    /// The master branch of testrepo.git and of testrepo_256.git.
+    /// </summary>
+    private const string MasterId = "a65fedf39aefe402d3bb6e24df4d4f5fe4547750";
+    private const string Sha256MasterId = "decaff3051968d1f3a2defd3d4a80ced03101555e1fd8913b3544026c0717d4f";
+
     protected virtual void PrepareServer()
     {
     }
@@ -186,6 +198,83 @@ public abstract class CloneOverHttpTestsBase : SharpGit2RepositoryTestBase
         this.Repository = await GitRepository.CloneAsync(this.RepoUrl, this.Foo, this.Options(callbacks));
 
         Assert.True(callCount > 0);
+    }
+
+    [Fact]
+    public async Task Sha256()
+    {
+        // Clones the SHA-256 repository from Sha256RepoUrl.
+        this.Setup();
+        Assert.SkipWhen(this.Sha256RepoUrl == null, "The server has no SHA-256 repository");
+
+        this.Repository = await GitRepository.CloneAsync(this.Sha256RepoUrl!, this.Foo, this.Options());
+
+        var head = this.Repository.References.Lookup("HEAD");
+        Assert.Equal(GitReferenceType.Symbolic, head.ReferenceType);
+
+        // Checks that the clone really is a SHA-256 repository with the expected content.
+        Assert.Equal(GitObjectIDType.SHA256, this.Repository.ObjectIdType);
+        Assert.Equal("refs/heads/master", head.SymbolicTarget);
+        Assert.Equal(Sha256MasterId, this.Repository.References.NameToId("refs/remotes/origin/master").ToString());
+        Assert.True(this.Repository.References.TryLookup("refs/tags/test", out _));
+        Assert.True(File.Exists(Path.Combine(this.Repository.WorkingDirectory!, "README")));
+    }
+
+    /// <summary>
+    /// The commits reachable from HEAD, which stops at the shallow roots.
+    /// </summary>
+    private static int CountCommits(GitRepository repository)
+    {
+        var walk = new GitRevWalk(repository);
+        walk.PushHead();
+
+        int count = 0;
+        while (walk.Next(out _))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    private static string[] ReadShallowFile(GitRepository repository)
+    {
+        return File.ReadAllLines(Path.Combine(repository.RepositoryPath, "shallow"));
+    }
+
+    [Fact]
+    public async Task ShallowClone()
+    {
+        // A depth-one clone, against testrepo.
+        this.Setup();
+
+        var options = this.Options();
+        options.FetchOptions!.Depth = 1;
+
+        this.Repository = await GitRepository.CloneAsync(this.RepoUrl, this.Foo, options);
+
+        Assert.True(this.Repository.IsShallow());
+        // Every fetched branch gets a shallow root; HEAD's is master's
+        Assert.Contains(MasterId, ReadShallowFile(this.Repository));
+        Assert.Equal(1, CountCommits(this.Repository));
+        Assert.True(File.Exists(Path.Combine(this.Repository.WorkingDirectory!, "README")));
+    }
+
+    [Fact]
+    public async Task Sha256ShallowClone()
+    {
+        this.Setup();
+        Assert.SkipWhen(this.Sha256RepoUrl == null, "The server has no SHA-256 repository");
+
+        var options = this.Options();
+        options.FetchOptions!.Depth = 1;
+
+        this.Repository = await GitRepository.CloneAsync(this.Sha256RepoUrl!, this.Foo, options);
+
+        Assert.Equal(GitObjectIDType.SHA256, this.Repository.ObjectIdType);
+        Assert.True(this.Repository.IsShallow());
+        Assert.Contains(Sha256MasterId, ReadShallowFile(this.Repository));
+        Assert.Equal(1, CountCommits(this.Repository));
     }
 
     private sealed class CancelledException : Exception;

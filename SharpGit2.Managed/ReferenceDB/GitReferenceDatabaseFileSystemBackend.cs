@@ -1731,6 +1731,33 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         return true;
     }
 
+    /// <summary>
+    /// Reads a loose reference file from <paramref name="directory"/>, whatever the repository's ref format;
+    /// null when there is none. Pseudorefs are read this way.
+    /// </summary>
+    internal static GitReference? LookupLoose(string directory, string referenceName, GitObjectIDType oidType)
+    {
+        using var fileContentBuffer = new ArrayPoolBufferWriter<char>();
+
+        try
+        {
+            LooseReadBuffer(fileContentBuffer, directory, referenceName);
+        }
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+
+        var fileContent = fileContentBuffer.WrittenSpan;
+
+        if (fileContent.StartsWith(Constants.GitSymRef))
+        {
+            return new GitReference(referenceName, LooseParseSymbolic(fileContent.TrimEnd(), referenceName).ToString());
+        }
+
+        return new GitReference(referenceName, LooseParseObjectID(referenceName, fileContent.TrimEnd('\n'), oidType), null);
+    }
+
     private GitReference? LooseLookup(string referenceName)
     {
         string referenceDir = IsPerWorktreeRef(referenceName) ? this._gitPath! : this._commonPath;

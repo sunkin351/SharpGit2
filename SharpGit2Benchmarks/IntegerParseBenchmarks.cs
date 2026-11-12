@@ -4,7 +4,6 @@ using System.Text;
 
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
-using BenchmarkDotNet.Jobs;
 
 using SharpGit2.Managed;
 
@@ -17,8 +16,7 @@ namespace SharpGit2Benchmarks;
 /// </summary>
 [MemoryDiagnoser]
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByParams)]
-[SimpleJob(RuntimeMoniker.Net10_0, baseline: true)]
-[SimpleJob(RuntimeMoniker.Net11_0)]
+[SimpleJob]
 public class IntegerParseBenchmarks
 {
     [Params("7", "1048576", "-42", "0x7fffffff", "9223372036854775807", "-9223372036854775808", "99999999999999999999")]

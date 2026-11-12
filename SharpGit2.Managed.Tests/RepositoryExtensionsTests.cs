@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 
 using SharpGit2.Managed.ObjectDB;
+using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.Managed.ReferenceDB.RefTable;
 using SharpGit2.Managed.Tests.Config;
 
 namespace SharpGit2.Managed.Tests;
@@ -380,19 +382,31 @@ public class RepositoryExtensionsTests : SharpGit2RepositoryTestBase
     }
 
     [Fact]
-    public void RefStorageReftableIsUnsupported()
+    public void RefStorageReftableSelectsTheReftableBackend()
     {
-        // Opened with the reftable backend; this test only covers the files backend.
         this.Repository!.Config.Set("extensions.refStorage", "reftable");
 
-        var e = Assert.ThrowsAny<GitException>(this.OpenRepository);
+        using var other = this.OpenRepository();
 
-        Assert.StartsWith("unsupported refstorage format 'reftable'", e.Message);
+        Assert.Equal(GitReferenceDatabaseType.Reftable, other.ReferenceDatabaseType);
+        Assert.IsType<GitReferenceDatabaseReftableBackend>(other.ReferenceDatabase.Backend);
+    }
+
+    [Fact]
+    public void RefStorageFilesSelectsTheFilesBackend()
+    {
+        this.Repository!.Config.Set("extensions.refStorage", "files");
+
+        using var other = this.OpenRepository();
+
+        Assert.Equal(GitReferenceDatabaseType.Files, other.ReferenceDatabaseType);
+        Assert.IsType<GitReferenceDatabaseFileSystemBackend>(other.ReferenceDatabase.Backend);
     }
 
     [Theory]
     [InlineData("Files")]
     [InlineData("FILES")]
+    [InlineData("Reftable")]
     public void RefStorageNamesAreExact(string value)
     {
         this.Repository!.Config.Set("extensions.refStorage", value);

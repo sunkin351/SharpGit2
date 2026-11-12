@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
+using SharpGit2.Managed.ReferenceDB;
+
 namespace SharpGit2.Managed;
 
 public partial class GitRepository
@@ -54,12 +56,42 @@ public partial class GitRepository
 
     internal GitReference ReferenceLookup(string referenceName)
     {
+        if (IsPseudoReference(referenceName))
+        {
+            return this.LookupPseudoReference(referenceName)
+                ?? throw new GitReferenceNotFoundException($"The reference '{referenceName}' could not be found!");
+        }
+
         return this.ReferenceDatabase.Lookup(referenceName);
     }
 
     internal bool ReferenceTryLookup(string referenceName, out GitReference? reference)
     {
+        if (IsPseudoReference(referenceName))
+        {
+            reference = this.LookupPseudoReference(referenceName);
+            return reference != null;
+        }
+
         return this.ReferenceDatabase.TryLookup(referenceName, out reference);
+    }
+
+    internal static bool IsPseudoReference(string referenceName) => referenceName is "MERGE_HEAD" or "FETCH_HEAD";
+
+    /// <summary>
+    /// Pseudorefs aren't stored by the reference backend, as they may hold data that doesn't follow the reference
+    /// format; they are read as loose files from the git directory.
+    /// </summary>
+    private GitReference? LookupPseudoReference(string referenceName)
+    {
+        var reference = GitReferenceDatabaseFileSystemBackend.LookupLoose(this.GitDirectory, referenceName, this.ObjectIdType);
+
+        if (reference != null)
+        {
+            reference.Database = this.ReferenceDatabase;
+        }
+
+        return reference;
     }
 
     private static readonly (string?, string?)[] _dwimformatters = [
@@ -119,6 +151,11 @@ public partial class GitRepository
 
     internal GitReference? ReferenceLookupResolved(string referenceName, int maxDereference = -1)
     {
+        if (IsPseudoReference(referenceName))
+        {
+            return this.LookupPseudoReference(referenceName);
+        }
+
         referenceName = GitReference.ReferenceNormalizeForRepo(this, referenceName, true);
 
         var reference = this.ReferenceDatabase.Resolve(referenceName, maxDereference, false);

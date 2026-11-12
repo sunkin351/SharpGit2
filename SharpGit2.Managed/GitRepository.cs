@@ -8,6 +8,7 @@ using JetBrains.Annotations;
 using Microsoft.IO;
 
 using SharpGit2.Managed.Config;
+using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.ReferenceDB;
 using SharpGit2.Managed.Remote;
 using SharpGit2.Managed.Submodule;
@@ -143,6 +144,9 @@ public struct GitRepositoryInitOptions
     public string? OriginUrl { get; set; }
 
     public GitObjectIDType ObjectIDType { get; set; }
+
+    /// <summary>The reference storage of a new repository; 0 means the default, <see cref="GitReferenceDatabaseType.Files"/>.</summary>
+    public GitReferenceDatabaseType ReferenceDatabaseType { get; set; }
 }
 
 [PublicAPI]
@@ -292,6 +296,10 @@ public sealed partial class GitRepository : IDisposable
             oid_type = options.ObjectIDType;
 #endif
 
+        var refdbType = options.ReferenceDatabaseType != 0 ? options.ReferenceDatabaseType : GitReferenceDatabaseType.Files;
+        string? initialHead = null;
+        var refdbInitFlags = (ReferenceDatabaseBackendInitFlags)0;
+
         InitDirectories(path, ref options, out string repoPath, out string? workdirpath);
 
         if ((options.Flags & GitRepositoryInitFlags.Bare) != 0)
@@ -311,16 +319,44 @@ public sealed partial class GitRepository : IDisposable
 
             options.Flags |= InitFlags_IsReinit;
 
-            InitConfig(repoPath, workdirpath, options.Flags, useEnvironment, options.Mode, oid_type);
+            InitConfig(repoPath, workdirpath, options.Flags, useEnvironment, options.Mode, oid_type, refdbType);
+
+            // Reinitializing only resets HEAD when a new target is given
+            if (options.InitialHead != null)
+            {
+                initialHead = GetInitialHead(options.InitialHead, ref refdbInitFlags);
+            }
         }
         else
         {
             InitStructure(repoPath, workdirpath, ref options);
-            InitConfig(repoPath, workdirpath, options.Flags, useEnvironment, options.Mode, oid_type);
-            InitHead(repoPath, options.InitialHead);
+            InitConfig(repoPath, workdirpath, options.Flags, useEnvironment, options.Mode, oid_type, refdbType);
+
+            // HEAD and "refs/" must exist whatever the ref format, or the directory isn't recognized as a repository.
+            // A HEAD from the template stays; the invalid one written here is for the backend to overwrite.
+            if (!File.Exists(Path.Combine(repoPath, Constants.GitHeadFile)))
+            {
+                CreateInvalidHead(repoPath);
+                refdbInitFlags |= ReferenceDatabaseBackendInitFlags.ForceHead;
+            }
+
+            FileSystemHelpers.CreateDirectory(Path.Combine(repoPath, Constants.RefsDir), PickDirMode(options));
+
+            // Computed even with a HEAD file, which e.g. reftables don't use: the backend checks for an existing HEAD
+            initialHead = GetInitialHead(options.InitialHead, ref refdbInitFlags);
         }
 
         var repo = Open(repoPath);
+
+        try
+        {
+            repo.ReferenceDatabase.Initialize(initialHead, options.Mode, refdbInitFlags);
+        }
+        catch
+        {
+            repo.Dispose();
+            throw;
+        }
 
         if (options.OriginUrl != null)
         {
@@ -419,6 +455,9 @@ public sealed partial class GitRepository : IDisposable
     }
 
     internal GitObjectIDType ObjectIdType { get; private set; } = GitObjectIDType.Default;
+
+    /// <summary>How the repository stores its references, from <c>extensions.refStorage</c>.</summary>
+    internal GitReferenceDatabaseType ReferenceDatabaseType { get; private set; } = GitReferenceDatabaseType.Files;
 
     /// <summary>
     /// Retrieves and resolves the reference HEAD points to.

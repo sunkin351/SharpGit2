@@ -22,6 +22,8 @@ public class OnlineCloneTests : CloneOverHttpTestsBase
     // The test server has no repository that is guaranteed to stay empty
     protected override string? EmptyRepoUrl => null;
 
+    protected override string? Sha256RepoUrl => OnlineTestSettings.RepoUrl(OnlineTestSettings.Sha256Repo);
+
     [Fact]
     public async Task Credentials()
     {

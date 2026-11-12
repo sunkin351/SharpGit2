@@ -1,12 +1,14 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 
 using SharpGit2.Managed.Config;
+using SharpGit2.Managed.ReferenceDB.RefTable;
 
 namespace SharpGit2.Managed.ReferenceDB;
 
 public enum GitReferenceDatabaseType
 {
-    Files = 1
+    Files = 1,
+    Reftable = 2,
 }
 
 public sealed class GitReferenceDatabase : IDisposable
@@ -32,12 +34,14 @@ public sealed class GitReferenceDatabase : IDisposable
 
     public IGitReferenceDatabaseBackend? Backend
     {
-        get => Volatile.Read(ref field);
+        get => this._backend;
         set
         {
             ObjectDisposedException.ThrowIf(this._disposed, this);
 
-            Interlocked.Exchange(ref field, value)?.Dispose();
+#pragma warning disable CS0420 // Interlocked accesses the volatile field atomically
+            Interlocked.Exchange(ref this._backend, value)?.Dispose();
+#pragma warning restore CS0420
         }
     }
 
@@ -54,7 +58,7 @@ public sealed class GitReferenceDatabase : IDisposable
         this.ThrowIfBackendNotSet().Compress();
     }
 
-    internal void Initialize(string headTarget, UnixFileMode mode, ReferenceDatabaseBackendInitFlags flags)
+    internal void Initialize(string? headTarget, UnixFileMode mode, ReferenceDatabaseBackendInitFlags flags)
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
 
@@ -386,8 +390,10 @@ public sealed class GitReferenceDatabase : IDisposable
             return;
         }
 
-        this._backend?.Dispose();
-        this._backend = null;
+        // The backend used to live in the property's own backing field, so it was never disposed here
+#pragma warning disable CS0420
+        Interlocked.Exchange(ref this._backend, null)?.Dispose();
+#pragma warning restore CS0420
     }
 
     private IGitReferenceDatabaseBackend ThrowIfBackendNotSet()
@@ -396,17 +402,21 @@ public sealed class GitReferenceDatabase : IDisposable
     }
 
     /// <summary>
-    /// Creates a new reference database and automatically adds the default backends:
-    /// <br/>
-    /// - the directory backend: reads and writes loose and packed refs on disk, using the repository directory as the folder.
+    /// Create a new reference database with the backend of the repository's ref format: loose and packed refs, or
+    /// reftables.
     /// </summary>
     /// <param name="repo">The repository</param>
     /// <returns>The created reference database</returns>
     public static GitReferenceDatabase Open(GitRepository repo)
     {
+        // The backend for the repository's ref format.
         return new GitReferenceDatabase(repo)
         {
-            Backend = new GitReferenceDatabaseFileSystemBackend(repo)
+            Backend = repo.ReferenceDatabaseType switch
+            {
+                GitReferenceDatabaseType.Reftable => new GitReferenceDatabaseReftableBackend(repo),
+                _ => new GitReferenceDatabaseFileSystemBackend(repo),
+            }
         };
     }
 }

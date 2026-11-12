@@ -354,6 +354,20 @@ public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFor
         static bool IsAsciiSpace(char c) => c is ' ' or '\t' or '\n' or '\v' or '\f' or '\r';
     }
 
+    /// <summary>
+    /// A signature from stored parts without the checks for new signatures, like <see cref="TryParseStored"/>: an
+    /// offset beyond what <see cref="DateTimeOffset"/> holds is treated as <c>+0000</c>.
+    /// </summary>
+    internal static GitSignature FromStored(string name, string email, long seconds, int offsetMinutes)
+    {
+        if (Math.Abs(offsetMinutes) > MaxOffsetMinutes)
+        {
+            offsetMinutes = 0;
+        }
+
+        return new GitSignature(name, email, ToDateTimeOffset(seconds, offsetMinutes), false);
+    }
+
     private static DateTimeOffset ToDateTimeOffset(long seconds, int offsetMinutes)
     {
         const long MinSeconds = -62_135_596_800; // 0001-01-01T00:00:00Z

@@ -9,6 +9,8 @@ using ManagedRepository = SharpGit2.Managed.GitRepository;
 
 using static SharpGit2Benchmarks.LibGit2.GitNativeApi;
 
+using GitRepositoryOpenFlags = SharpGit2.Managed.GitRepositoryOpenFlags;
+
 namespace SharpGit2Benchmarks;
 
 [SimpleJob]
@@ -27,8 +29,8 @@ public unsafe class ReferenceEnumerationBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        const string repoPath = "/mnt/CodeStorage/Independent-Repositories/libgit2";
-        this.ManagedRepository = ManagedRepository.Open(repoPath);
+        string repoPath = Path.GetFullPath("../../../../TestingResources/testrepo.git");
+        this.ManagedRepository = ManagedRepository.Open(repoPath, GitRepositoryOpenFlags.Bare | GitRepositoryOpenFlags.NoSearch);
 
         NativeRepository* repo = null;
         ThrowIfError(git_repository_open(&repo, repoPath));

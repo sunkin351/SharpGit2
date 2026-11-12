@@ -956,6 +956,16 @@ public sealed class GitObjectDatabase : IDisposable
     }
 
     public IGitObjectDatabaseWritePack WritePack(GitIndexerProgressCallback? progressCallback)
+        => this.WritePack(progressCallback, true);
+
+    /// <summary>
+    /// Starts writing a pack into the first backend that can.
+    /// </summary>
+    /// <param name="progressCallback">Receives the indexing progress, or null.</param>
+    /// <param name="verifyConnectivity">Whether the pack must hold, or the object database already have, every
+    /// object its objects refer to. Pass false for a shallow fetch, whose pack lacks the parents of its shallow
+    /// commits.</param>
+    public IGitObjectDatabaseWritePack WritePack(GitIndexerProgressCallback? progressCallback, bool verifyConnectivity)
     {
         List<Exception>? exceptions = null;
 
@@ -970,7 +980,7 @@ public sealed class GitObjectDatabase : IDisposable
             {
                 try
                 {
-                    return backend.Backend.WritePack(this, progressCallback);
+                    return backend.Backend.WritePack(this, progressCallback, verifyConnectivity);
                 }
                 catch (Exception e)
                 {

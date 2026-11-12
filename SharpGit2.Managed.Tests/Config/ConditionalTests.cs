@@ -56,9 +56,10 @@ public class ConditionalTests : ConfigTestBase
         Assert.True(cfg.DeleteEntry(key));
     }
 
+    // Sets HEAD through the reference database, since with reftable HEAD is not a file
     private void SetHead(string name)
     {
-        File.WriteAllText(Path.Combine(this.GitDirectory, "HEAD"), $"ref: {name}\n");
+        this.Repository!.References.Create("HEAD", name, true);
     }
 
     [Fact]
@@ -172,9 +173,12 @@ public class ConditionalTests : ConfigTestBase
     [Fact]
     public void OnBranchOnDetachedHeadDoesNotMatch()
     {
-        File.WriteAllText(
-            Path.Combine(this.GitDirectory, "HEAD"),
-            "a65fedf39aefe402d3bb6e24df4d4f5fe4547750\n");
+        // The fixture has no objects, so write past the object check
+        this.Repository!.ReferenceDatabase.Write(
+            new GitReference("HEAD", GitObjectID.Parse("a65fedf39aefe402d3bb6e24df4d4f5fe4547750"), null),
+            true,
+            new GitSignature("Some One", "some@one.example"),
+            null);
 
         this.AssertConditionIncludes("onbranch", "*", false);
     }

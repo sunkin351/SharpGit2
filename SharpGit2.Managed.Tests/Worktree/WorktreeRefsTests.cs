@@ -146,6 +146,10 @@ public class WorktreeRefsTests : WorktreeTestBase
         var lookup = this.Worktree.Branches.Lookup("testbranch", GitBranchType.Local)!;
 
         Assert.Equal(0, branch.CompareTo(lookup));
-        Assert.True(Path.Exists(refpath));
+
+        if (RepositoryHasRefFormat(this.Worktree, "files"))
+        {
+            Assert.True(Path.Exists(refpath));
+        }
     }
 }

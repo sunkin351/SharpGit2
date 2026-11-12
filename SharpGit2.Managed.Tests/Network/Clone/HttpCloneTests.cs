@@ -20,9 +20,12 @@ public class HttpCloneTests : CloneOverHttpTestsBase
 
     protected override string? EmptyRepoUrl => "http://git.test/empty.git";
 
+    protected override string? Sha256RepoUrl => "http://git.test/testrepo_256.git";
+
     protected override void PrepareServer()
     {
         FileSystemCopy(Fixture("testrepo.git"), Path.Combine(this.Root, "testrepo.git"));
+        FileSystemCopy(Fixture("testrepo_256.git"), Path.Combine(this.Root, "testrepo_256.git"));
         GitRepository.InitRepository(Path.Combine(this.Root, "empty.git"), true).Dispose();
 
         this.handler = new GitHttpBackendHandler(this.Root);

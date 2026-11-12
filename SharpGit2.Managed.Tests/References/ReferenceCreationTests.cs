@@ -29,7 +29,11 @@ public class ReferenceCreationTests : SharpGit2RepositoryTestBase
 
         Assert.NotNull(lookedUpReference);
         Assert.Equal(GitReferenceType.Symbolic, lookedUpReference.ReferenceType);
-        Assert.False(IsPackedReference(lookedUpReference));
+        // Only the files backend has loose reference files
+        if (RepositoryHasRefFormat(this.Repository!, "files"))
+        {
+            Assert.False(IsPackedReference(lookedUpReference));
+        }
         Assert.Equal(newHeadTracker, lookedUpReference.ReferenceName);
 
         var resolvedRef = lookedUpReference.Resolve();
@@ -81,7 +85,11 @@ public class ReferenceCreationTests : SharpGit2RepositoryTestBase
             Assert.Equal(GitReferenceType.Symbolic, newReference.ReferenceType);
             Assert.Equal(GitReferenceType.Symbolic, lookedUpReference.ReferenceType);
 
-            Assert.False(IsPackedReference(lookedUpReference));
+            // Only the files backend has loose reference files
+            if (RepositoryHasRefFormat(this.Repository!, "files"))
+            {
+                Assert.False(IsPackedReference(lookedUpReference));
+            }
 
             Assert.Equal(newHeadTracker, lookedUpReference.ReferenceName);
 
@@ -92,7 +100,11 @@ public class ReferenceCreationTests : SharpGit2RepositoryTestBase
 
             lookedUpReference = repo2.References.Lookup(newHeadTracker);
             Assert.Equal(GitReferenceType.Symbolic, lookedUpReference.ReferenceType);
-            Assert.False(IsPackedReference(lookedUpReference));
+            // Only the files backend has loose reference files
+            if (RepositoryHasRefFormat(this.Repository!, "files"))
+            {
+                Assert.False(IsPackedReference(lookedUpReference));
+            }
             Assert.Equal(newHeadTracker, lookedUpReference.ReferenceName);
             Assert.Equal(arbitraryData, lookedUpReference.SymbolicTarget);
         }
@@ -143,7 +155,11 @@ public class ReferenceCreationTests : SharpGit2RepositoryTestBase
         Assert.Equal(newHead, lookedUpReference.ReferenceName);
         Assert.Equal(GitReferenceType.Direct, lookedUpReference.ReferenceType);
         Assert.Equal(id, lookedUpReference.DirectTarget);
-        Assert.False(IsPackedReference(lookedUpReference));
+        // Only the files backend has loose reference files
+        if (RepositoryHasRefFormat(this.Repository!, "files"))
+        {
+            Assert.False(IsPackedReference(lookedUpReference));
+        }
 
         using var repo2 = GitRepository.Open(repository.RepositoryPath);
 
@@ -151,7 +167,11 @@ public class ReferenceCreationTests : SharpGit2RepositoryTestBase
 
         Assert.NotNull(lookedUpReference);
         Assert.Equal(GitReferenceType.Direct, lookedUpReference.ReferenceType);
-        Assert.False(IsPackedReference(lookedUpReference));
+        // Only the files backend has loose reference files
+        if (RepositoryHasRefFormat(this.Repository!, "files"))
+        {
+            Assert.False(IsPackedReference(lookedUpReference));
+        }
         Assert.Equal(newHead, lookedUpReference.ReferenceName);
         Assert.Equal(id, lookedUpReference.DirectTarget);
     }

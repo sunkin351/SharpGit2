@@ -10,6 +10,8 @@ using System.Text.RegularExpressions;
 using CommunityToolkit.HighPerformance.Buffers;
 
 using SharpGit2.Managed.Internal;
+using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.Managed.ReferenceDB.RefTable;
 
 // ReSharper disable InconsistentlySynchronizedField
 
@@ -927,10 +929,30 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         {
             // Don't use GitRepository.GetHead() here: looking up HEAD creates the ODB, which reads the repo's config (for keys
             // like core.precomposeUnicode). Parsing the config right now would then recurse endlessly.
-            string headPath = Path.Join(repo.RepositoryPath, Constants.GitHeadFile);
-            var reference = File.ReadAllText(headPath).AsSpan().TrimEnd();
+            ReadOnlySpan<char> reference;
+            string expectedPrefix;
 
-            const string expectedPrefix = Constants.GitSymRef + Constants.RefsHeadsDir;
+            if (repo.ReferenceDatabaseType == GitReferenceDatabaseType.Reftable)
+            {
+                // Ask the reference database: a reftable's HEAD file is only a stub. The reftable backend
+                // reads no config, unlike the files backend's constructor, so this doesn't recurse.
+                using var backend = new GitReferenceDatabaseReftableBackend(repo);
+                var head = backend.Lookup(Constants.GitHeadFile);
+
+                if (head?.ReferenceType != GitReferenceType.Symbolic)
+                {
+                    return false;
+                }
+
+                reference = head.SymbolicTarget;
+                expectedPrefix = Constants.RefsHeadsDir;
+            }
+            else
+            {
+                string headPath = Path.Join(repo.RepositoryPath, Constants.GitHeadFile);
+                reference = File.ReadAllText(headPath).AsSpan().TrimEnd();
+                expectedPrefix = Constants.GitSymRef + Constants.RefsHeadsDir;
+            }
 
             if (!reference.StartsWith(expectedPrefix))
             {

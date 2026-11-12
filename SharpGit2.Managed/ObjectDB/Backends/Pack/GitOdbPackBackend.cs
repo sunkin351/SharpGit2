@@ -651,6 +651,9 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     }
 
     public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback? progressCallback)
+        => this.WritePack(objectDatabase, progressCallback, true);
+
+    public IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback? progressCallback, bool verifyConnectivity)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
@@ -662,7 +665,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
         ArgumentNullException.ThrowIfNull(objectDatabase);
 
         // The pack is indexed with the backend's object format
-        var indexer = new GitIndexer(this.packFolder, 0, objectDatabase, progressCallback, oidType: this.options.ObjectIdType);
+        var indexer = new GitIndexer(this.packFolder, 0, objectDatabase, progressCallback, verifyConnectivity, this.options.ObjectIdType);
 
         return new WritePackObject(this, indexer);
     }

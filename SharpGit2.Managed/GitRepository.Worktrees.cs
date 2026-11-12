@@ -1,4 +1,5 @@
 using SharpGit2.Managed.Internal;
+using SharpGit2.Managed.ReferenceDB;
 using SharpGit2.Managed.Worktree;
 
 namespace SharpGit2.Managed;
@@ -114,13 +115,16 @@ public partial class GitRepository
 
         WriteWorktreeFile(gitdir, Constants.GitDirFile, GitPath.PosixJoin(worktreeDirectory, Constants.DotGit) + "\n");
 
-        CreateHEAD(gitdir, reference.ReferenceName);
-
         // The ref skeleton that makes the directory look like a git directory, whatever the ref format
+        CreateInvalidHead(gitdir);
         FileSystemHelpers.CreateDirectory(Path.Combine(gitdir, Constants.RefsDir), _755, DirectoryCreateOptions.Exclusive);
 
         using (var wt = Open(worktreeDirectory))
         {
+            // The worktree's reference database sets up HEAD (a reftable worktree gets its own stack)
+            wt.ReferenceDatabase.Initialize(reference.ReferenceName, Constants.FileModeAllPermissions,
+                ReferenceDatabaseBackendInitFlags.IsWorktree | ReferenceDatabaseBackendInitFlags.ForceHead);
+
             // A canceled checkout throws, so the catch below removes the directories created so far
             if (!wt.CheckoutHead(options.CheckoutOptions))
             {

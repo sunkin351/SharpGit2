@@ -352,9 +352,14 @@ public class IteratorWorkDirTests : SharpGit2RepositoryTestBase
             "symref", "tags/e90810b", "tags/foo/bar", "tags/foo/foo/bar", "tags/point_to_blob", "tags/test"
         ];
 
-        this.Sandbox("testrepo");
+        string[] expectReftable = ["heads"];
 
-        ExpectItems(GitIterator.ForFileSystem(this.Sandboxed(".git/refs"), default), expectFiles.Length, expectFiles, expectFiles.Length, expectFiles);
+        var repository = this.Sandbox("testrepo");
+
+        // A reftable repository's refs/ only holds the stub that keeps old gits away
+        string[] expected = RepositoryHasRefFormat(repository, "files") ? expectFiles : expectReftable;
+
+        ExpectItems(GitIterator.ForFileSystem(this.Sandboxed(".git/refs"), default), expected.Length, expected, expected.Length, expected);
     }
 
     [Fact(Skip = "Invasive speed test (GITTEST_INVASIVE_SPEED in libgit2)")]

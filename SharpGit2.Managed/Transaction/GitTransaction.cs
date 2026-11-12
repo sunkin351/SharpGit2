@@ -35,6 +35,9 @@ public sealed class GitTransaction : IDisposable
     internal readonly object? ConfigData;
 
     internal readonly Dictionary<string, GitTransactionNode>? Locks;
+
+    // The backend's own transaction, for backends that apply a transaction at once (reftable)
+    private readonly IGitReferenceTransaction? _backendTransaction;
     private bool _committed = false;
     private bool _disposed = false;
 
@@ -51,6 +54,11 @@ public sealed class GitTransaction : IDisposable
         this.Repo = repo;
         this.RefDB = repo.ReferenceDatabase;
         this.Locks = new Dictionary<string, GitTransactionNode>();
+
+        if (this.RefDB.Backend is IGitReferenceTransactionBackend backend)
+        {
+            this._backendTransaction = backend.BeginTransaction();
+        }
     }
 
     internal void LockRef(string refname)
@@ -62,6 +70,18 @@ public sealed class GitTransaction : IDisposable
         if (this.RefDB == null || this.Locks == null)
         {
             throw new InvalidOperationException();
+        }
+
+        if (this._backendTransaction != null)
+        {
+            if (this.Locks.ContainsKey(refname))
+            {
+                throw new ArgumentException($"The reference '{refname}' is already locked by this transaction.", nameof(refname));
+            }
+
+            this._backendTransaction.Lock(refname);
+            this.Locks.Add(refname, new GitTransactionNode { Name = refname, Payload = null! });
+            return;
         }
 
         var node = new GitTransactionNode
@@ -109,6 +129,13 @@ public sealed class GitTransaction : IDisposable
 
         Debug.Assert(this.Locks != null);
         Debug.Assert(this.RefDB != null);
+
+        if (this._backendTransaction != null)
+        {
+            // Aborts unless committed
+            this._backendTransaction.Dispose();
+            return;
+        }
 
         // Release the locks that were never committed, including those left behind by a commit that failed halfway.
         foreach (var node in this.Locks.Values)
@@ -284,6 +311,32 @@ public sealed class GitTransaction : IDisposable
         Debug.Assert(this.Type == GitTransationType.Refs);
         Debug.Assert(this.Locks != null);
         Debug.Assert(this.RefDB != null);
+
+        if (this._backendTransaction != null)
+        {
+            var updates = new List<GitReferenceUpdate>(this.Locks.Count);
+
+            foreach (var node in this.Locks.Values)
+            {
+                node.Committed = true;
+                updates.Add(new GitReferenceUpdate(node.Name)
+                {
+                    NewValue = node.Remove ? null : node.RefType switch
+                    {
+                        GitReferenceType.Direct => new GitReference(node.Name, node.Target_ID, null),
+                        GitReferenceType.Symbolic => new GitReference(node.Name, node.Target_Symbolic!),
+                        _ => null,
+                    },
+                    Delete = node.Remove,
+                    Reflog = node.RefLog,
+                    Signature = node.Signature ?? default,
+                    Message = node.Message,
+                });
+            }
+
+            this._backendTransaction.Commit(updates);
+            return;
+        }
 
         foreach (var node in this.Locks.Values)
         {

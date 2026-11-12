@@ -162,6 +162,14 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback? progressCallback);
 
     /// <summary>
+    /// Like <see cref="WritePack(GitObjectDatabase, GitIndexerProgressCallback?)"/>, but lets the caller skip the
+    /// check that the pack's objects have everything they refer to (needed for shallow fetches). Backends that
+    /// don't check connectivity can leave the default, which ignores <paramref name="verifyConnectivity"/>.
+    /// </summary>
+    IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback? progressCallback, bool verifyConnectivity)
+        => this.WritePack(objectDatabase, progressCallback);
+
+    /// <summary>
     /// If the backend supports pack files, it can create a `multi-pack-index` file that indexes all objects
     /// across all the `.pack` files.
     /// </summary>

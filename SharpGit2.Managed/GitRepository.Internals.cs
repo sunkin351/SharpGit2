@@ -756,26 +756,6 @@ public sealed partial class GitRepository
         }
     }
 
-    private static void CreateHEAD(string gitDir, string refname)
-    {
-        ArgumentNullException.ThrowIfNull(gitDir);
-        ArgumentNullException.ThrowIfNull(refname);
-
-        using var stream = new FileStream(Path.Combine(gitDir, Constants.GitHeadFile), FileMode.Create, FileAccess.Write, FileShare.None);
-        using var writer = new StreamWriter(stream, Constants.UTF8NoBOM);
-
-        writer.Write("ref: ");
-
-        // A short name is a branch.
-        if (!refname.StartsWith(Constants.RefsDir, StringComparison.Ordinal))
-        {
-            writer.Write(Constants.RefsHeadsDir);
-        }
-
-        writer.Write(refname);
-        writer.Write('\n');
-    }
-
     private static int FindCeilingDirOffset(string path, ReadOnlySpan<char> ceilingDirectories)
     {
         int minLen = Path.GetPathRoot(path.AsSpan()).Length;
@@ -1228,11 +1208,12 @@ public sealed partial class GitRepository
             if (version > 0)
             {
                 this.LoadObjectFormat(config!);
-                LoadRefStorageFormat(config!);
+                this.ReferenceDatabaseType = LoadRefStorageFormat(config!);
             }
             else
             {
                 this.ObjectIdType = GitObjectIDType.Default;
+                this.ReferenceDatabaseType = GitReferenceDatabaseType.Files;
             }
         }
     }
@@ -1398,7 +1379,7 @@ public sealed partial class GitRepository
         "objectformat",
         "worktreeconfig",
         "preciousobjects",
-        // Only "files" is accepted (LoadRefStorageFormat); "reftable" is refused until a reftable backend exists.
+        // "files" or "reftable" (LoadRefStorageFormat)
         "refstorage",
         // Worktree link files with relative paths (git worktree add --relative-paths); GitWorktree.ReadLink and
         // ReadGitFile resolve them.
@@ -1560,33 +1541,50 @@ public sealed partial class GitRepository
         }
     }
 
-    private static string GetObjectFormatName(GitObjectIDType type) => type switch
+    internal static string GetObjectFormatName(GitObjectIDType type) => type switch
     {
         GitObjectIDType.SHA1 => "sha1",
         GitObjectIDType.SHA256 => "sha256",
         _ => throw new ArgumentOutOfRangeException(nameof(type))
     };
 
-    private static void LoadRefStorageFormat(GitConfig config)
+    // "files" is the default refstorage format
+    private static GitReferenceDatabaseType LoadRefStorageFormat(GitConfig config)
     {
-        // Only the files backend is implemented, so there is no refdb type to keep; "files" is the default.
         if (!config.TryGetEntry("extensions.refstorage", out var entry))
         {
-            return;
+            return GitReferenceDatabaseType.Files;
         }
 
-        switch (entry.Value)
+        if (entry.Value is null)
         {
-            case "files":
-                return;
-            case "reftable":
-                throw new GitException("unsupported refstorage format 'reftable'; only the files backend is supported");
-            case null:
-                throw new GitException("missing value for 'extensions.refstorage'");
-            default:
-                throw new GitException($"unknown refstorage format '{entry.Value}'");
+            throw new GitException("missing value for 'extensions.refstorage'");
         }
+
+        return TryParseRefStorageFormat(entry.Value, out var type)
+            ? type
+            : throw new GitException($"unknown refstorage format '{entry.Value}'");
     }
+
+    // Exact names only
+    internal static bool TryParseRefStorageFormat(string name, out GitReferenceDatabaseType type)
+    {
+        type = name switch
+        {
+            "files" => GitReferenceDatabaseType.Files,
+            "reftable" => GitReferenceDatabaseType.Reftable,
+            _ => 0,
+        };
+
+        return type != 0;
+    }
+
+    internal static string GetRefStorageFormatName(GitReferenceDatabaseType type) => type switch
+    {
+        GitReferenceDatabaseType.Files => "files",
+        GitReferenceDatabaseType.Reftable => "reftable",
+        _ => throw new ArgumentOutOfRangeException(nameof(type)),
+    };
 
     private static GitConfig LoadGlobalConfig(bool useEnv)
     {
@@ -1668,6 +1666,11 @@ public sealed partial class GitRepository
             {
                 ReleaseOwned(refdb);
             }
+
+            // The grafts and shallow roots parse ids of the repository's type, so they are reloaded with the new one (a shallow
+            // SHA-256 clone writes its shallow file after this)
+            this._grafts = null;
+            this.shallowGrafts = null;
         }
     }
 
@@ -1800,7 +1803,8 @@ public sealed partial class GitRepository
         GitRepositoryInitFlags flags,
         bool useEnv,
         UnixFileMode mode,
-        GitObjectIDType type)
+        GitObjectIDType type,
+        GitReferenceDatabaseType refdbType)
     {
         bool isBare = (flags & GitRepositoryInitFlags.Bare) != 0;
         int version = Constants.RepositoryVersionDefault;
@@ -1859,6 +1863,12 @@ public sealed partial class GitRepository
         {
             config.Set("core.repositoryformatversion", 1);
             config.Set("extensions.objectformat", GetObjectFormatName(type));
+        }
+
+        if (refdbType != GitReferenceDatabaseType.Files)
+        {
+            config.Set("core.repositoryformatversion", 1);
+            config.Set("extensions.refstorage", GetRefStorageFormatName(refdbType));
         }
     }
 
@@ -2216,17 +2226,16 @@ public sealed partial class GitRepository
         }
     }
 
-    private static void InitHead(string repoDir, string? given)
+    // The given HEAD is forced; otherwise init.defaultbranch, or the default branch, is used. Short names are branches.
+    private static string GetInitialHead(string? given, ref ReferenceDatabaseBackendInitFlags flags)
     {
-        string headPath = Path.Combine(repoDir, Constants.GitHeadFile);
-        if (File.Exists(headPath) && given == null)
-        {
-            return;
-        }
-
         string? initialHead = given;
 
-        if (initialHead == null)
+        if (initialHead != null)
+        {
+            flags |= ReferenceDatabaseBackendInitFlags.ForceHead;
+        }
+        else
         {
             // Falls back to the default branch if the default config can't be opened or read
             try
@@ -2246,7 +2255,16 @@ public sealed partial class GitRepository
 
         initialHead ??= Constants.GitDefaultBranch;
 
-        CreateHEAD(repoDir, initialHead);
+        return initialHead.StartsWith(Constants.RefsDir, StringComparison.Ordinal) ? initialHead : Constants.RefsHeadsDir + initialHead;
+    }
+
+    /// <summary>
+    /// Writes the HEAD that marks a directory as a git directory before its reference database is set up: HEAD and
+    /// "refs/" must exist whatever the ref format.
+    /// </summary>
+    private static void CreateInvalidHead(string gitDir)
+    {
+        File.WriteAllText(Path.Combine(gitDir, Constants.GitHeadFile), $"{Constants.GitSymRef}{GitReferenceDatabase.InvalidHead}");
     }
 
     private static void InitCreateOrigin(GitRepository repository, string url)

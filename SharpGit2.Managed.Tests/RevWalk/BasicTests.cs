@@ -110,6 +110,9 @@ public class BasicTests : SharpGit2RepositoryTestBase
     {
         this.SetupWalk("testrepo");
 
+        // A garbage loose reference file is only meaningful to the files backend
+        Assert.SkipUnless(RepositoryHasRefFormat(this.Repository!, "files"), "only the files backend has loose references");
+
         File.WriteAllText(Path.Combine(this.Repository!.RepositoryPath, "refs/heads/garbage"), "not-a-ref");
 
         this.walk.PushGlob("heads");
