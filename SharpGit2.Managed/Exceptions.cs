@@ -504,3 +504,32 @@ public class GitRepositoryNotFoundException : GitException
     {
     }
 }
+
+/// <summary>
+/// A merge failed, or the merge state of the repository (MERGE_HEAD, ...) is invalid.
+/// </summary>
+public class GitMergeException : GitException
+{
+    public GitMergeException(string message) : base(message)
+    {
+    }
+
+    public GitMergeException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// A merge has conflicts, and the operation asked to stop on them
+/// (like <see cref="Merge.GitMergeFlags.FailOnConflict"/>).
+/// </summary>
+public class GitMergeConflictException : GitMergeException
+{
+    public GitMergeConflictException(string message) : base(message)
+    {
+    }
+
+    public GitMergeConflictException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}

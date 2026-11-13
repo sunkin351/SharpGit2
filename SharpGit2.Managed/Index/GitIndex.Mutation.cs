@@ -260,6 +260,34 @@ public sealed partial class GitIndex
     }
 
     /// <summary>
+    /// Adds <paramref name="sourceEntries"/> as they are (no replacing, no object checks), then sorts the index.
+    /// </summary>
+    internal void Fill(List<GitIndexEntry> sourceEntries)
+    {
+        if (sourceEntries.Count == 0)
+        {
+            return;
+        }
+
+        this.ReserveEntries(this.count + sourceEntries.Count);
+
+        foreach (var sourceEntry in sourceEntries)
+        {
+            var entry = this.CopyEntry(in sourceEntry);
+
+            AdjustNameMask(ref entry);
+            entry.ExtendedFlags |= GitIndexEntryExtendedFlags.UpToDate;
+            entry.Mode = GitIndexEntry.CreateMode(entry.Mode);
+
+            this.InsertUnchecked(in entry);
+
+            this.IsDirty = true;
+        }
+
+        this.EnsureSorted();
+    }
+
+    /// <summary>
     /// Validates the path of an entry and copies it.
     /// </summary>
     private GitIndexEntry CopyEntry(in GitIndexEntry entry)

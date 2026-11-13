@@ -27,16 +27,30 @@ public sealed class GitAnnotatedCommit
 
     // virtual commit
     internal GitIndex? Index;
-    internal GitObjectID[] Parents;
+    internal GitObjectID[] Parents = [];
 
     // How this commit was looked up
-    internal string Description, ReferenceName, RemoteUrl;
+    internal string Description = null!;
+    internal string? RemoteUrl;
 
     internal readonly char[] IdString = new char[GitObjectID.MaxHexSize];
 
-    internal static GitAnnotatedCommit GetFromCommit(GitCommit commit)
+    /// <summary>
+    /// The id of the commit.
+    /// </summary>
+    public GitObjectID Id => this.Commit!.Oid;
+
+    /// <summary>
+    /// The name of the reference the commit was looked up from, or null when it wasn't looked up from one.
+    /// </summary>
+    public string? ReferenceName { get; internal set; }
+
+    /// <summary>
+    /// A real annotated commit described by its id.
+    /// </summary>
+    internal static GitAnnotatedCommit FromCommit(GitCommit commit)
     {
-        throw new NotImplementedException();
+        return Init(commit, null);
     }
 
     /// <summary>
@@ -45,20 +59,43 @@ public sealed class GitAnnotatedCommit
     /// </summary>
     internal static GitAnnotatedCommit Init(GitCommit commit, string? description)
     {
+        ArgumentNullException.ThrowIfNull(commit);
+
         var annotated = new GitAnnotatedCommit
         {
             Type = GitAnnotatedCommitType.Real,
-            Commit = commit,
-            Parents = [],
-            ReferenceName = null!,
-            RemoteUrl = null!
+            Commit = commit
         };
 
-        string id = commit.ObjectID.ToString();
+        string id = commit.Oid.ToString();
         id.CopyTo(annotated.IdString);
 
         annotated.Description = description ?? id;
 
         return annotated;
+    }
+
+    /// <summary>
+    /// A virtual commit: the merge of <paramref name="parents"/> held in <paramref name="index"/>, which acts as
+    /// a merge base.
+    /// </summary>
+    internal static GitAnnotatedCommit CreateVirtual(GitIndex index, GitObjectID[] parents)
+    {
+        return new GitAnnotatedCommit
+        {
+            Type = GitAnnotatedCommitType.Virtual,
+            Index = index,
+            Parents = parents
+        };
+    }
+
+    /// <summary>
+    /// An annotated commit made from a commit id.
+    /// </summary>
+    internal static GitAnnotatedCommit InitFromId(GitRepository repository, in GitObjectID id, string? description)
+    {
+        var commit = repository.Objects.LookupCommit(in id);
+
+        return Init(commit, description);
     }
 }

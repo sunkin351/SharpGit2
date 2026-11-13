@@ -1,7 +1,7 @@
 namespace SharpGit2.Managed.Tests;
 
 /// <summary>
-/// Tests of the graph queries: descendant-of and reachable-from-any.
+/// Tests of the graph queries: descendant-of, reachable-from-any and ahead/behind.
 /// </summary>
 public class GraphTests : SharpGit2RepositoryTestBase
 {
@@ -15,17 +15,17 @@ public class GraphTests : SharpGit2RepositoryTestBase
 
         var commit = repo.Objects.LookupCommit(Oid("be3563ae3f795b2b4353bcce3a527ad0a4f7f644"));
 
-        Assert.False(GitGraph.IsDescendantOf(repo, commit.Oid, commit.Oid));
+        Assert.False(repo.IsDescendantOf(commit.Oid, commit.Oid));
 
         var other = commit.NthGenerationAncestor(1);
 
-        Assert.True(GitGraph.IsDescendantOf(repo, commit.Oid, other.Oid));
-        Assert.False(GitGraph.IsDescendantOf(repo, other.Oid, commit.Oid));
+        Assert.True(repo.IsDescendantOf(commit.Oid, other.Oid));
+        Assert.False(repo.IsDescendantOf(other.Oid, commit.Oid));
 
         other = commit.NthGenerationAncestor(3);
 
-        Assert.True(GitGraph.IsDescendantOf(repo, commit.Oid, other.Oid));
-        Assert.False(GitGraph.IsDescendantOf(repo, other.Oid, commit.Oid));
+        Assert.True(repo.IsDescendantOf(commit.Oid, other.Oid));
+        Assert.False(repo.IsDescendantOf(other.Oid, commit.Oid));
     }
 
     [Fact]
@@ -33,8 +33,7 @@ public class GraphTests : SharpGit2RepositoryTestBase
     {
         this.InitSandbox(nameof(GraphTests), null, "testrepo.git");
 
-        Assert.False(GitGraph.IsDescendantOf(
-            this.Repository, Oid("be3563ae3f795b2b4353bcce3a527ad0a4f7f644"), Oid("e90810b8df3e80c413d903f631643c716887138d")));
+        Assert.False(this.Repository.IsDescendantOf(Oid("be3563ae3f795b2b4353bcce3a527ad0a4f7f644"), Oid("e90810b8df3e80c413d903f631643c716887138d")));
     }
 
     private GitObjectID Rev(string spec) => GitRevParse.RevParseSingle(this.Repository!, spec).Oid;
@@ -53,13 +52,13 @@ public class GraphTests : SharpGit2RepositoryTestBase
         var branchH1 = this.Rev("branchH-1");
         var branchH2 = this.Rev("branchH-2");
 
-        Assert.False(GitGraph.IsReachableFromAny(this.Repository!, in branchH1, [branchA1]));
-        Assert.False(GitGraph.IsReachableFromAny(this.Repository!, in branchH1, [branchA2]));
+        Assert.False(this.Repository!.IsReachableFromAny(in branchH1, [branchA1]));
+        Assert.False(this.Repository!.IsReachableFromAny(in branchH1, [branchA2]));
 
         GitObjectID[] descendants = [branchA1, branchA2, branchB1, branchB2, branchC1, branchC2, branchH2];
 
-        Assert.False(GitGraph.IsReachableFromAny(this.Repository!, in branchH2, descendants.AsSpan(0, 6)));
-        Assert.True(GitGraph.IsReachableFromAny(this.Repository!, in branchH2, descendants));
+        Assert.False(this.Repository!.IsReachableFromAny(in branchH2, descendants.AsSpan(0, 6)));
+        Assert.True(this.Repository!.IsReachableFromAny(in branchH2, descendants));
     }
 
     [Fact]
@@ -140,11 +139,42 @@ public class GraphTests : SharpGit2RepositoryTestBase
                     descendants[d] = list[child];
                 }
 
-                bool actual = GitGraph.IsReachableFromAny(repo, list[parent], descendants.AsSpan(0, n));
+                bool actual = repo.IsReachableFromAny(list[parent], descendants.AsSpan(0, n));
 
                 Assert.True(expected == actual,
                     $"IsReachableFromAny({list[parent]}, {{{string.Join(" ", descendants.Take(n))}}}) was {actual}, expected {expected}");
             }
         }
+    }
+
+    [Fact]
+    public void AheadBehind_ReturnsCorrectResult()
+    {
+        this.InitSandbox(nameof(GraphTests), null, "testrepo.git");
+        var repo = this.Repository;
+
+        var commit = repo.Objects.LookupCommit(Oid("be3563ae3f795b2b4353bcce3a527ad0a4f7f644"));
+
+        repo.GetAheadBehind(Oid("e90810b8df3e80c413d903f631643c716887138d"), Oid("be3563ae3f795b2b4353bcce3a527ad0a4f7f644"),
+            out int ahead, out int behind);
+        Assert.Equal(2, ahead);
+        Assert.Equal(6, behind);
+
+        repo.GetAheadBehind(commit.Oid, commit.Oid, out ahead, out behind);
+        Assert.Equal(ahead, behind);
+
+        var other = commit.NthGenerationAncestor(1);
+
+        repo.GetAheadBehind(commit.Oid, other.Oid, out ahead, out behind);
+        Assert.Equal(ahead, behind + 2);
+        repo.GetAheadBehind(other.Oid, commit.Oid, out ahead, out behind);
+        Assert.Equal(ahead + 2, behind);
+
+        other = commit.NthGenerationAncestor(3);
+
+        repo.GetAheadBehind(commit.Oid, other.Oid, out ahead, out behind);
+        Assert.Equal(ahead, behind + 4);
+        repo.GetAheadBehind(other.Oid, commit.Oid, out ahead, out behind);
+        Assert.Equal(ahead + 4, behind);
     }
 }

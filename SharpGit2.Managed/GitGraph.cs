@@ -1,5 +1,3 @@
-using JetBrains.Annotations;
-
 using SharpGit2.Managed.CommitGraph;
 using SharpGit2.Managed.Internal;
 
@@ -8,10 +6,10 @@ using static SharpGit2.Managed.CommitGraph.GitCommitListNode;
 namespace SharpGit2.Managed;
 
 /// <summary>
-/// Commit graph queries, with the merge-base search they rely on.
+/// Commit graph queries, with the merge-base search they rely on. The public API is on <see cref="GitRepository"/>
+/// (GitRepository.Graph.cs and GitRepository.Merge.cs).
 /// </summary>
-[PublicAPI]
-public static class GitGraph
+internal static class GitGraph
 {
     private const FlagsEnum AllFlags = FlagsEnum.Parent1 | FlagsEnum.Parent2 | FlagsEnum.Stale | FlagsEnum.Result;
 
@@ -19,7 +17,7 @@ public static class GitGraph
     /// Whether <paramref name="commit"/> is a descendant of <paramref name="ancestor"/>. A commit is not its own
     /// descendant.
     /// </summary>
-    public static bool IsDescendantOf(GitRepository repository, in GitObjectID commit, in GitObjectID ancestor)
+    internal static bool IsDescendantOf(GitRepository repository, in GitObjectID commit, in GitObjectID ancestor)
     {
         ArgumentNullException.ThrowIfNull(repository);
 
@@ -35,7 +33,7 @@ public static class GitGraph
     /// Whether <paramref name="commit"/> is reachable from (an ancestor of, or one of) any of
     /// <paramref name="descendants"/>.
     /// </summary>
-    public static bool IsReachableFromAny(GitRepository repository, in GitObjectID commit, ReadOnlySpan<GitObjectID> descendants)
+    internal static bool IsReachableFromAny(GitRepository repository, in GitObjectID commit, ReadOnlySpan<GitObjectID> descendants)
     {
         ArgumentNullException.ThrowIfNull(repository);
 
@@ -81,19 +79,15 @@ public static class GitGraph
     }
 
     /// <summary>
-    /// The best common ancestor of two commits.
+    /// The best common ancestor of two commits; public as
+    /// <see cref="GitRepository.TryFindMergeBase(in GitObjectID, in GitObjectID, out GitObjectID)"/>.
     /// </summary>
     /// <returns>False when the commits have no common ancestor.</returns>
-    public static bool TryGetMergeBase(GitRepository repository, in GitObjectID one, in GitObjectID two, out GitObjectID mergeBase)
+    internal static bool TryGetMergeBase(GitRepository repository, in GitObjectID one, in GitObjectID two, out GitObjectID mergeBase)
     {
         ArgumentNullException.ThrowIfNull(repository);
 
-        var walk = new GitRevWalk(repository);
-
-        var twoNode = walk.CommitLookup(in two);
-        var oneNode = walk.CommitLookup(in one);
-
-        var result = MergeBasesMany(walk, oneNode, [twoNode], 0);
+        var result = MergeBases(new GitRevWalk(repository), in one, in two);
 
         if (result == null)
         {
@@ -103,6 +97,205 @@ public static class GitGraph
 
         mergeBase = result.Item.Oid;
         return true;
+    }
+
+    /// <summary>
+    /// The number of commits <paramref name="local"/> has that <paramref name="upstream"/> doesn't
+    /// (<paramref name="ahead"/>), and the other way around (<paramref name="behind"/>).
+    /// </summary>
+    internal static void GetAheadBehind(GitRepository repository, in GitObjectID local, in GitObjectID upstream, out int ahead, out int behind)
+    {
+        ArgumentNullException.ThrowIfNull(repository);
+
+        var walk = new GitRevWalk(repository);
+
+        var commitUpstream = walk.CommitLookup(in upstream);
+        var commitLocal = walk.CommitLookup(in local);
+
+        MarkParents(walk, commitLocal, commitUpstream);
+        AheadBehind(commitLocal, commitUpstream, out ahead, out behind);
+    }
+
+    /// <summary>
+    /// Whether the queue or the roots still hold a commit that is not stale.
+    /// </summary>
+    private static bool Interesting(GitPriorityQueue<GitCommitListNode> list, GitCommitList? roots)
+    {
+        if (Interesting(list))
+        {
+            return true;
+        }
+
+        for (; roots != null; roots = roots.Next)
+        {
+            if ((roots.Item.Flags & FlagsEnum.Stale) == 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Marks the commits reachable from the two commits, recording which side reaches each one.
+    /// </summary>
+    private static void MarkParents(GitRevWalk walk, GitCommitListNode one, GitCommitListNode two)
+    {
+        // If the commit is repeated, we have our merge base already
+        if (one == two)
+        {
+            one.Flags |= FlagsEnum.Parent1 | FlagsEnum.Parent2 | FlagsEnum.Result;
+            return;
+        }
+
+        GitCommitList? roots = null;
+        var list = new GitPriorityQueue<GitCommitListNode>(GenerationCompare, 2);
+
+        GitCommitList.Parse(walk, one);
+        one.Flags |= FlagsEnum.Parent1;
+        list.Insert(one);
+
+        GitCommitList.Parse(walk, two);
+        two.Flags |= FlagsEnum.Parent2;
+        list.Insert(two);
+
+        // Continue while there are commits that are not stale
+        while (Interesting(list, roots))
+        {
+            var commit = list.Pop();
+
+            if (commit == null)
+            {
+                break;
+            }
+
+            var flags = commit.Flags & (FlagsEnum.Parent1 | FlagsEnum.Parent2 | FlagsEnum.Stale);
+
+            if (flags == (FlagsEnum.Parent1 | FlagsEnum.Parent2))
+            {
+                commit.Flags |= FlagsEnum.Result;
+
+                // The parents of a merge are marked stale too
+                flags |= FlagsEnum.Stale;
+            }
+
+            for (int i = 0; i < commit.OutDegree; i++)
+            {
+                var p = commit.Parents![i];
+
+                if ((p.Flags & flags) == flags)
+                {
+                    continue;
+                }
+
+                GitCommitList.Parse(walk, p);
+
+                p.Flags |= flags;
+                list.Insert(p);
+            }
+
+            // Remember root commits, so their paths still get marked
+            if (commit.OutDegree == 0)
+            {
+                GitCommitList.Insert(commit, ref roots);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Counts the commits reachable from only one of the two commits.
+    /// </summary>
+    private static void AheadBehind(GitCommitListNode one, GitCommitListNode two, out int ahead, out int behind)
+    {
+        ahead = 0;
+        behind = 0;
+
+        var pq = new GitPriorityQueue<GitCommitListNode>(TimeCompare, 2);
+
+        pq.Insert(one);
+        pq.Insert(two);
+
+        while (pq.Pop() is { } commit)
+        {
+            if ((commit.Flags & FlagsEnum.Result) != 0 ||
+                (commit.Flags & (FlagsEnum.Parent1 | FlagsEnum.Parent2)) == (FlagsEnum.Parent1 | FlagsEnum.Parent2))
+            {
+                continue;
+            }
+            else if ((commit.Flags & FlagsEnum.Parent1) != 0)
+            {
+                ahead++;
+            }
+            else if ((commit.Flags & FlagsEnum.Parent2) != 0)
+            {
+                behind++;
+            }
+
+            for (int i = 0; i < commit.OutDegree; i++)
+            {
+                pq.Insert(commit.Parents![i]);
+            }
+
+            commit.Flags |= FlagsEnum.Result;
+        }
+    }
+
+    /// <summary>
+    /// The merge bases of two commits, newest first, or null when they have none.
+    /// </summary>
+    internal static GitCommitList? MergeBases(GitRevWalk walk, in GitObjectID one, in GitObjectID two)
+    {
+        var twoNode = walk.CommitLookup(in two);
+        var oneNode = walk.CommitLookup(in one);
+
+        return MergeBasesMany(walk, oneNode, [twoNode], 0);
+    }
+
+    /// <summary>
+    /// The merge bases of the first commit and all the others, newest first, or null when there are none.
+    /// </summary>
+    /// <exception cref="ArgumentException">Fewer than two commits.</exception>
+    internal static GitCommitList? MergeBasesMany(GitRevWalk walk, ReadOnlySpan<GitObjectID> input)
+    {
+        if (input.Length < 2)
+        {
+            throw new ArgumentException("at least two commits are required to find an ancestor", nameof(input));
+        }
+
+        var list = new List<GitCommitListNode>(input.Length - 1);
+
+        for (int i = 1; i < input.Length; i++)
+        {
+            list.Add(walk.CommitLookup(in input[i]));
+        }
+
+        var commit = walk.CommitLookup(in input[0]);
+
+        return MergeBasesMany(walk, commit, list, 0);
+    }
+
+    /// <summary>
+    /// The ids in a merge-base list, in order.
+    /// </summary>
+    internal static GitObjectID[] ToArray(GitCommitList? list)
+    {
+        int count = 0;
+
+        for (var l = list; l != null; l = l.Next)
+        {
+            count++;
+        }
+
+        var result = new GitObjectID[count];
+        count = 0;
+
+        for (var l = list; l != null; l = l.Next)
+        {
+            result[count++] = l.Item.Oid;
+        }
+
+        return result;
     }
 
     /// <summary>

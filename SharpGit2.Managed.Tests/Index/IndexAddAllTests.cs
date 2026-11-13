@@ -9,8 +9,7 @@ namespace SharpGit2.Managed.Tests.Index;
 /// Tests of adding all matching paths to the index.
 /// </summary>
 /// <remarks>
-/// The status is computed from a HEAD-to-index and an index-to-workdir diff, walked together. The tests that need
-/// a merge to create their conflicts are replaced by tests that make the conflict directly.
+/// The status is computed from a HEAD-to-index and an index-to-workdir diff, walked together.
 /// </remarks>
 public class IndexAddAllTests : SharpGit2RepositoryTestBase
 {
@@ -445,31 +444,19 @@ public class IndexAddAllTests : SharpGit2RepositoryTestBase
         Assert.True(repo.Index.TryGetByPath("file.foo", 0, out _));
     }
 
-    // Commits a.txt and conflicting.txt, then conflicts conflicting.txt in the index (the state a merge leaves)
-    private GitRepository CreateConflictedRepo()
+    // Start of the conflict tests: the merge-resolve fixture, with the branch merged into it
+    private GitRepository MergeBranchIntoMergeResolve()
     {
-        var repo = this.SandboxInitNew();
+        this.InitSandbox(nameof(IndexAddAllTests), null, "merge-resolve");
 
-        this.WriteFile("a.txt", "a\n");
-        this.WriteFile("conflicting.txt", "base\n");
+        var repo = this.Repository!;
 
-        var index = repo.Index;
-        index.AddAll();
-        index.Write();
-        CommitFromIndex(repo, "initial");
+        CheckStatus(repo, 0, 0, 0, 0, 0, 0, 0, 0);
 
-        var ancestor = repo.CreateBlob("base\n"u8);
-        var ours = repo.CreateBlob("ours\n"u8);
-        var theirs = repo.CreateBlob("theirs\n"u8);
+        var annotated = repo.GetAnnotatedCommit(repo.References.Lookup("refs/heads/branch"));
 
-        GitIndexEntry Entry(in GitObjectID id) => new() { Path = "conflicting.txt", Mode = (uint)GitFileMode.Blob, Id = id };
-
-        index.AddConflict(Entry(in ancestor), Entry(in ours), Entry(in theirs));
-        index.Write();
-
-        this.WriteFile("conflicting.txt", "<<<<<<< ours\nours\n=======\ntheirs\n>>>>>>> theirs\n");
-
-        CheckStatus(repo, 0, 0, 0, 0, 0, 0, 0, 1);
+        repo.Merge([annotated]);
+        CheckStatus(repo, 0, 1, 2, 0, 0, 0, 0, 1);
 
         return repo;
     }
@@ -477,33 +464,25 @@ public class IndexAddAllTests : SharpGit2RepositoryTestBase
     [Fact]
     public void AddsConflicts()
     {
-        var repo = this.CreateConflictedRepo();
+        var repo = this.MergeBranchIntoMergeResolve();
         var index = repo.Index;
 
         index.AddAll();
         index.Write();
-
-        // The conflict is resolved with the file's contents
-        Assert.False(index.HasConflicts());
-        Assert.True(index.TryGetByPath("conflicting.txt", 0, out _));
-        CheckStatus(repo, 0, 0, 1, 0, 0, 0, 0, 0);
+        CheckStatus(repo, 0, 1, 3, 0, 0, 0, 0, 0);
     }
 
     [Fact]
     public void RemovesDeletedConflictedFiles()
     {
-        var repo = this.CreateConflictedRepo();
+        var repo = this.MergeBranchIntoMergeResolve();
         var index = repo.Index;
 
-        File.Delete(this.P("conflicting.txt"));
+        File.Delete(Path.Join(repo.WorkingDirectory!, "conflicting.txt"));
 
         index.AddAll();
         index.Write();
-
-        // The conflicted file is gone from the index
-        Assert.False(index.HasConflicts());
-        Assert.False(index.TryGetByPath("conflicting.txt", 0, out _));
-        CheckStatus(repo, 0, 1, 0, 0, 0, 0, 0, 0);
+        CheckStatus(repo, 0, 2, 2, 0, 0, 0, 0, 0);
     }
 
     [Fact]

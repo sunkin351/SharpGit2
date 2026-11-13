@@ -119,6 +119,9 @@ public sealed class GitMergeFileOptions
     /// </summary>
     public GitMergeFileFavor Favor { get; set; }
 
+    /// <summary>
+    /// How to merge: the conflict style, whitespace handling and diff algorithm.
+    /// </summary>
     public GitMergeFileFlags Flags { get; set; }
 
     /// <summary>
@@ -126,6 +129,8 @@ public sealed class GitMergeFileOptions
     /// <see cref="DefaultMarkerSize"/>.
     /// </summary>
     public ushort MarkerSize { get; set; }
+
+    internal GitMergeFileOptions Clone() => (GitMergeFileOptions)this.MemberwiseClone();
 }
 
 /// <summary>

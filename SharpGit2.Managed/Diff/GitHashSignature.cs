@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 using JetBrains.Annotations;
 
 namespace SharpGit2.Managed.Diff;
@@ -70,13 +72,31 @@ public sealed class GitHashSignature
     /// </exception>
     public static GitHashSignature Create(ReadOnlySpan<byte> data, GitHashSignatureOptions options = GitHashSignatureOptions.Normal)
     {
-        var signature = new GitHashSignature(options);
+        if (!TryCreate(data, options, out var signature))
+        {
+            throw TooSmallError();
+        }
+
+        return signature;
+    }
+
+    /// <summary>
+    /// <see cref="Create"/>, without throwing when the data is too small.
+    /// </summary>
+    internal static bool TryCreate(ReadOnlySpan<byte> data, GitHashSignatureOptions options, [NotNullWhen(true)] out GitHashSignature? signature)
+    {
+        signature = new GitHashSignature(options);
         bool useIgnores = signature.StartIgnores();
 
         signature.AddHashes(data, ref useIgnores);
-        signature.FinalizeHashes();
 
-        return signature;
+        if (!signature.FinalizeHashes())
+        {
+            signature = null;
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -91,9 +111,22 @@ public sealed class GitHashSignature
     /// </exception>
     public static GitHashSignature CreateFromFile(string path, GitHashSignatureOptions options = GitHashSignatureOptions.Normal)
     {
+        if (!TryCreateFromFile(path, options, out var signature))
+        {
+            throw TooSmallError();
+        }
+
+        return signature;
+    }
+
+    /// <summary>
+    /// <see cref="CreateFromFile"/>, without throwing when the file is too small.
+    /// </summary>
+    internal static bool TryCreateFromFile(string path, GitHashSignatureOptions options, [NotNullWhen(true)] out GitHashSignature? signature)
+    {
         ArgumentNullException.ThrowIfNull(path);
 
-        var signature = new GitHashSignature(options);
+        signature = new GitHashSignature(options);
         bool useIgnores = signature.StartIgnores();
 
         using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.SequentialScan))
@@ -107,10 +140,16 @@ public sealed class GitHashSignature
             }
         }
 
-        signature.FinalizeHashes();
+        if (!signature.FinalizeHashes())
+        {
+            signature = null;
+            return false;
+        }
 
-        return signature;
+        return true;
     }
+
+    private static GitException TooSmallError() => new("file too small for similarity signature calculation");
 
     /// <summary>
     /// How similar two signatures are, from 0 (completely different) to 100 (the same).
@@ -225,15 +264,17 @@ public sealed class GitHashSignature
         }
     }
 
-    private void FinalizeHashes()
+    private bool FinalizeHashes()
     {
         if (this.mins.Size < HeapMinSize && (this.options & GitHashSignatureOptions.AllowSmallFiles) == 0)
         {
-            throw new GitException("file too small for similarity signature calculation");
+            return false;
         }
 
         this.mins.Sort();
         this.maxs.Sort();
+
+        return true;
     }
 
     /// <summary>
