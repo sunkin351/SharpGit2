@@ -477,7 +477,7 @@ public sealed partial class GitDiff
     }
 
     // A failed id computation leaves the id missing.
-    private bool TryOidForFile(in GitDiffFile file, out GitObjectID id)
+    internal bool TryOidForFile(in GitDiffFile file, out GitObjectID id)
     {
         try
         {

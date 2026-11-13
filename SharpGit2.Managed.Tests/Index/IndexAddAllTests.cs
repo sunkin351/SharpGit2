@@ -1,16 +1,12 @@
-using SharpGit2.Managed.Diff;
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Managed.Status;
 
 namespace SharpGit2.Managed.Tests.Index;
 
 /// <summary>
 /// Tests of adding all matching paths to the index.
 /// </summary>
-/// <remarks>
-/// The status is computed from a HEAD-to-index and an index-to-workdir diff, walked together.
-/// </remarks>
 public class IndexAddAllTests : SharpGit2RepositoryTestBase
 {
     private const string TestDir = "addall";
@@ -46,66 +42,28 @@ public class IndexAddAllTests : SharpGit2RepositoryTestBase
         int Conflicts);
 
     /// <summary>
-    /// Counts the status entries with the default options (ignored and untracked files, recursing into untracked
-    /// directories).
+    /// Counts the status entries with the default options, the way the test's status callback does.
     /// </summary>
     private static StatusCounts GetStatus(GitRepository repo)
     {
-        GitTree? head = repo.IsHeadUnborn ? null : repo.GetHeadTree();
-
-        var headToIndex = GitDiff.TreeToIndex(repo, head, null, new GitDiffOptions
-        {
-            Flags = GitDiffOptionFlags.IncludeTypeChange
-        });
-
-        var indexToWorkDir = GitDiff.IndexToWorkDir(repo, null, new GitDiffOptions
-        {
-            Flags = GitDiffOptionFlags.IncludeTypeChange
-                | GitDiffOptionFlags.IncludeUntracked
-                | GitDiffOptionFlags.IncludeIgnored
-                | GitDiffOptionFlags.RecurseUntrackedDirectories
-        });
-
         var counts = new StatusCounts();
 
-        foreach (var (h2i, i2w) in GitDiff.PairedEnumerate(headToIndex, indexToWorkDir))
+        foreach (var entry in repo.GetStatus())
         {
-            if (h2i?.Status == GitDeltaType.Conflicted || i2w?.Status == GitDeltaType.Conflicted)
-            {
-                counts.Conflicts++;
-                continue;
-            }
+            var flags = entry.Status;
 
-            switch (h2i?.Status)
-            {
-                case GitDeltaType.Added:
-                    counts.IndexAdds++;
-                    break;
-                case GitDeltaType.Deleted:
-                    counts.IndexDels++;
-                    break;
-                case GitDeltaType.Modified:
-                case GitDeltaType.TypeChange:
-                    counts.IndexMods++;
-                    break;
-            }
+            if ((flags & GitStatusFlags.IndexNew) != 0) counts.IndexAdds++;
+            if ((flags & GitStatusFlags.IndexModified) != 0) counts.IndexMods++;
+            if ((flags & GitStatusFlags.IndexDeleted) != 0) counts.IndexDels++;
+            if ((flags & GitStatusFlags.IndexTypeChange) != 0) counts.IndexMods++;
 
-            switch (i2w?.Status)
-            {
-                case GitDeltaType.Untracked:
-                    counts.WtAdds++;
-                    break;
-                case GitDeltaType.Deleted:
-                    counts.WtDels++;
-                    break;
-                case GitDeltaType.Modified:
-                case GitDeltaType.TypeChange:
-                    counts.WtMods++;
-                    break;
-                case GitDeltaType.Ignored:
-                    counts.Ignores++;
-                    break;
-            }
+            if ((flags & GitStatusFlags.WorkTreeNew) != 0) counts.WtAdds++;
+            if ((flags & GitStatusFlags.WorkTreeModified) != 0) counts.WtMods++;
+            if ((flags & GitStatusFlags.WorkTreeDeleted) != 0) counts.WtDels++;
+            if ((flags & GitStatusFlags.WorkTreeTypeChange) != 0) counts.WtMods++;
+
+            if ((flags & GitStatusFlags.Ignored) != 0) counts.Ignores++;
+            if ((flags & GitStatusFlags.Conflicted) != 0) counts.Conflicts++;
         }
 
         return counts;

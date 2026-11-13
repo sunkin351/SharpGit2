@@ -66,25 +66,6 @@ public abstract class CheckoutTestBase : SharpGit2RepositoryTestBase
     }
 
     /// <summary>
-    /// The status flags of a file that the tests check.
-    /// </summary>
-    [Flags]
-    protected enum Status
-    {
-        Current = 0,
-        IndexNew = 1 << 0,
-        IndexModified = 1 << 1,
-        IndexDeleted = 1 << 2,
-        IndexTypeChange = 1 << 4,
-        WorkTreeNew = 1 << 7,
-        WorkTreeModified = 1 << 8,
-        WorkTreeDeleted = 1 << 9,
-        WorkTreeTypeChange = 1 << 10,
-        Ignored = 1 << 14,
-        Conflicted = 1 << 15
-    }
-
-    /// <summary>
     /// The directory the sandboxes are in, so that paths like "testrepo/README" work.
     /// </summary>
     protected string SandboxRoot => Path.GetDirectoryName(this.SandboxPath)!;
@@ -176,76 +157,4 @@ public abstract class CheckoutTestBase : SharpGit2RepositoryTestBase
     }
 
     protected GitObject Lookup(string hex) => this.Repo.Objects.Lookup(GitObjectID.Parse(hex));
-
-    /// <summary>
-    /// Status of every changed path, using the default options: untracked and ignored files are included, and
-    /// untracked directories are descended into. HEAD is compared against the index, and the index against the
-    /// working directory.
-    /// </summary>
-    protected static Dictionary<string, Status> GetStatus(GitRepository repo)
-    {
-        var index = repo.Index;
-        index.Read(false);
-
-        GitTree? head = repo.GetHead() is { } reference ? (GitTree)reference.Peel(GitObjectType.Tree) : null;
-
-        var result = new Dictionary<string, Status>(StringComparer.Ordinal);
-
-        var headToIndex = GitDiff.TreeToIndex(repo, head, index, new GitDiffOptions
-        {
-            Flags = GitDiffOptionFlags.IncludeTypeChange
-        });
-
-        foreach (var delta in headToIndex)
-        {
-            Add(delta.OldFile.Path, delta.Status switch
-            {
-                GitDeltaType.Added => Status.IndexNew,
-                GitDeltaType.Deleted => Status.IndexDeleted,
-                GitDeltaType.TypeChange => Status.IndexTypeChange,
-                GitDeltaType.Conflicted => Status.Conflicted,
-                _ => Status.IndexModified
-            });
-        }
-
-        var indexToWorkDir = GitDiff.IndexToWorkDir(repo, index, new GitDiffOptions
-        {
-            Flags = GitDiffOptionFlags.IncludeUntracked
-                    | GitDiffOptionFlags.IncludeIgnored
-                    | GitDiffOptionFlags.RecurseUntrackedDirectories
-                    | GitDiffOptionFlags.IncludeTypeChange
-        });
-
-        foreach (var delta in indexToWorkDir)
-        {
-            Add(delta.OldFile.Path, delta.Status switch
-            {
-                GitDeltaType.Untracked => Status.WorkTreeNew,
-                GitDeltaType.Ignored => Status.Ignored,
-                GitDeltaType.Deleted => Status.WorkTreeDeleted,
-                GitDeltaType.TypeChange => Status.WorkTreeTypeChange,
-                GitDeltaType.Conflicted => Status.Conflicted,
-                _ => Status.WorkTreeModified
-            });
-        }
-
-        return result;
-
-        void Add(string path, Status status)
-        {
-            result[path] = result.GetValueOrDefault(path) | status;
-        }
-    }
-
-    /// <summary>Returns the status of one file.</summary>
-    protected static Status GetStatus(GitRepository repo, string path)
-    {
-        return GetStatus(repo).GetValueOrDefault(path);
-    }
-
-    /// <summary>The number of entries in a default status list, ignored files included.</summary>
-    protected static void AssertStatusEntryCount(GitRepository repo, int count)
-    {
-        Assert.Equal(count, GetStatus(repo).Count);
-    }
 }

@@ -1,3 +1,4 @@
+using SharpGit2.Managed.Status;
 using SharpGit2.Managed.Tests.Checkout;
 
 namespace SharpGit2.Managed.Tests.Reset;
@@ -26,11 +27,11 @@ public class ResetMixedTests : CheckoutTestBase
     [Fact]
     public void ResettingRefreshesTheIndexToTheCommitTree()
     {
-        Assert.Equal(Status.Current, GetStatus(this.Repo, "macro_bad"));
+        Assert.Equal(GitStatusFlags.Current, this.Repo.GetFileStatus("macro_bad"));
 
         this.Repo.Reset(this.RevParse("605812a"), GitResetType.Mixed);
 
-        Assert.Equal(Status.WorkTreeNew, GetStatus(this.Repo, "macro_bad"));
+        Assert.Equal(GitStatusFlags.WorkTreeNew, this.Repo.GetFileStatus("macro_bad"));
     }
 
     [Fact]

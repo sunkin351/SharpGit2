@@ -44,7 +44,7 @@ public enum GitObjectType : short
 }
 
 [PublicAPI]
-public abstract class GitObject : IEquatable<GitObject>
+public closed class GitObject : IEquatable<GitObject>
 {
     internal readonly GitObjectID Oid;
 

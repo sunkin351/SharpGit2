@@ -3,6 +3,7 @@ using System.Text;
 
 using SharpGit2.Managed.Checkout;
 using SharpGit2.Managed.Index;
+using SharpGit2.Managed.Status;
 using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed.Tests.Checkout;
@@ -927,11 +928,11 @@ public class CheckoutTreeTests : CheckoutTestBase
         this.Repo.CheckoutTree(this.RevParse("subtrees"), options);
 
         Assert.True(this.IsFile("testrepo/ab/de/2.txt"));
-        Assert.Equal(Status.WorkTreeNew, GetStatus(this.Repo, "ab/de/2.txt"));
+        Assert.Equal(GitStatusFlags.WorkTreeNew, this.Repo.GetFileStatus("ab/de/2.txt"));
 
         this.Repo.Index.Write();
 
-        Assert.Equal(Status.WorkTreeNew, GetStatus(this.Repo, "ab/de/2.txt"));
+        Assert.Equal(GitStatusFlags.WorkTreeNew, this.Repo.GetFileStatus("ab/de/2.txt"));
     }
 
     [Fact]
@@ -952,18 +953,18 @@ public class CheckoutTreeTests : CheckoutTestBase
 
         Assert.True(this.IsFile("testrepo/ab/de/2.txt"));
 
-        Assert.Equal(Status.IndexNew, GetStatus(this.Repo, "ab/de/2.txt"));
+        Assert.Equal(GitStatusFlags.IndexNew, this.Repo.GetFileStatus("ab/de/2.txt"));
 
         using (var other = GitRepository.Open(this.P("testrepo")))
         {
-            Assert.Equal(Status.WorkTreeNew, GetStatus(other, "ab/de/2.txt"));
+            Assert.Equal(GitStatusFlags.WorkTreeNew, other.GetFileStatus("ab/de/2.txt"));
         }
 
         this.Repo.Index.Write();
 
         using (var other = GitRepository.Open(this.P("testrepo")))
         {
-            Assert.Equal(Status.IndexNew, GetStatus(other, "ab/de/2.txt"));
+            Assert.Equal(GitStatusFlags.IndexNew, other.GetFileStatus("ab/de/2.txt"));
         }
     }
 
@@ -1025,7 +1026,7 @@ public class CheckoutTreeTests : CheckoutTestBase
         options.Strategy |= GitCheckoutStrategy.Force;
         this.Repo.CheckoutTree(obj, options);
 
-        AssertStatusEntryCount(this.Repo, 0);
+        Assert.Equal(0, this.Repo.GetStatus().Count);
     }
 
     [FactOnUnix]
@@ -1037,26 +1038,26 @@ public class CheckoutTreeTests : CheckoutTestBase
         var obj = this.Repo.GetHead()!.Peel(GitObjectType.Commit);
 
         this.Repo.Reset(obj, GitResetType.Hard);
-        AssertStatusEntryCount(this.Repo, 0);
+        Assert.Equal(0, this.Repo.GetStatus().Count);
 
         // Update the mode on disk
         File.SetUnixFileMode(this.P("testrepo/README"), (UnixFileMode)0x1ED); // 0755
 
-        AssertStatusEntryCount(this.Repo, 1);
+        Assert.Equal(1, this.Repo.GetStatus().Count);
         this.Repo.CheckoutTree(obj, this.opts);
-        AssertStatusEntryCount(this.Repo, 0);
+        Assert.Equal(0, this.Repo.GetStatus().Count);
 
         // Change the mode on disk and in the index
         File.SetUnixFileMode(this.P("testrepo/README"), (UnixFileMode)0x1ED);
         index.AddByPath("README");
 
         index.Write();
-        AssertStatusEntryCount(this.Repo, 1);
+        Assert.Equal(1, this.Repo.GetStatus().Count);
 
         this.Repo.CheckoutTree(obj, this.opts);
         index.Write();
 
-        AssertStatusEntryCount(this.Repo, 0);
+        Assert.Equal(0, this.Repo.GetStatus().Count);
     }
 
     [Fact]
@@ -1089,7 +1090,7 @@ public class CheckoutTreeTests : CheckoutTestBase
         var obj = this.Repo.GetHead()!.Peel(GitObjectType.Commit);
 
         this.Repo.Reset(obj, GitResetType.Hard);
-        AssertStatusEntryCount(this.Repo, 0);
+        Assert.Equal(0, this.Repo.GetStatus().Count);
 
         this.ModifyIndexOnDisk();
 
@@ -1101,14 +1102,14 @@ public class CheckoutTreeTests : CheckoutTestBase
     public void RetainsExternalIndexChanges()
     {
         this.ModifyIndexAndCheckoutTree(new GitCheckoutOptions());
-        AssertStatusEntryCount(this.Repo, 1);
+        Assert.Equal(1, this.Repo.GetStatus().Count);
     }
 
     [Fact]
     public void NoIndexRefresh()
     {
         this.ModifyIndexAndCheckoutTree(new GitCheckoutOptions { Strategy = GitCheckoutStrategy.NoRefresh });
-        AssertStatusEntryCount(this.Repo, 0);
+        Assert.Equal(0, this.Repo.GetStatus().Count);
     }
 
     [Fact]

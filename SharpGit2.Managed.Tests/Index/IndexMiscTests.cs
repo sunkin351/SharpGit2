@@ -1,4 +1,3 @@
-using SharpGit2.Managed.Diff;
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
 
@@ -163,15 +162,7 @@ public class IndexNsecTests : SharpGit2RepositoryTestBase
         this.InitSandbox(nameof(IndexNsecTests), null, "nsecs");
         var repo = this.Repository;
 
-        // The status list isn't implemented: run the two diffs it does (HEAD to index, index to workdir)
-        GitDiff.TreeToIndex(repo, repo.GetHeadTree(), null, new GitDiffOptions { Flags = GitDiffOptionFlags.IncludeTypeChange });
-        GitDiff.IndexToWorkDir(repo, null, new GitDiffOptions
-        {
-            Flags = GitDiffOptionFlags.IncludeTypeChange
-                | GitDiffOptionFlags.IncludeUntracked
-                | GitDiffOptionFlags.IncludeIgnored
-                | GitDiffOptionFlags.RecurseUntrackedDirectories
-        });
+        repo.GetStatus();
 
         repo.Index.Read(true);
 
