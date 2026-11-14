@@ -444,9 +444,9 @@ public abstract class PushTestsBase : SharpGit2RepositoryTestBase
 
         var log = this.Repository!.ReferenceLogs.Read("refs/remotes/test/b1");
 
-        if (log.Entries.Count > 0)
+        if (log.Count > 0)
         {
-            var entry = log.Entries[0];
+            var entry = log[0];
             Assert.Equal("update by push", entry.Message);
             Assert.Equal("foo@example.com", entry.Committer.Email);
         }

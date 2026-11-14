@@ -1,9 +1,7 @@
-using SharpGit2.Managed.ReferenceDB;
-
 namespace SharpGit2.Managed.Tests.Worktree;
 
 /// <summary>
-/// Reflogs of linked worktrees. The reflog entries are read through internals.
+/// Reflogs of linked worktrees.
 /// </summary>
 public class WorktreeReflogTests : WorktreeTestBase
 {
@@ -15,16 +13,13 @@ public class WorktreeReflogTests : WorktreeTestBase
         this.SetupFixtureWorktree(nameof(WorktreeReflogTests));
     }
 
-    // Index 0 is the newest reflog entry
-    private static GitReferenceLogEntry EntryByIndex(GitReferenceLog reflog, int index) => reflog.Entries[^(index + 1)];
-
     [Fact]
     public void ReadWorktreeHEAD()
     {
         var reflog = this.Worktree!.ReferenceLogs.Read("HEAD");
-        Assert.Single(reflog.Entries);
+        Assert.Single(reflog);
 
-        var entry = EntryByIndex(reflog, 0);
+        var entry = reflog[0];
         Assert.Equal("checkout: moving from 099fabac3a9ea935598528c27f866e34089c2eff to testrepo-worktree", entry.Message);
     }
 
@@ -33,16 +28,16 @@ public class WorktreeReflogTests : WorktreeTestBase
     {
         var reflog = this.Repository!.ReferenceLogs.Read("HEAD");
         // The parent repo has no logs/HEAD file
-        Assert.Empty(reflog.Entries);
+        Assert.Empty(reflog);
     }
 
     [Fact]
     public void Read()
     {
         var reflog = this.Worktree!.ReferenceLogs.Read(Reflog);
-        Assert.Single(reflog.Entries);
+        Assert.Single(reflog);
 
-        var entry = EntryByIndex(reflog, 0);
+        var entry = reflog[0];
         Assert.Equal("branch: Created from HEAD", entry.Message);
     }
 
@@ -55,15 +50,15 @@ public class WorktreeReflogTests : WorktreeTestBase
 
         var reflog = this.Worktree.ReferenceLogs.Read(Reflog);
         reflog.Append(in oid, sig, ReflogMessage);
-        this.Worktree.ReferenceDatabase.WriteReferenceLog(reflog);
+        reflog.Write();
 
         var parentReflog = this.Repository!.ReferenceLogs.Read(Reflog);
-        var entry = EntryByIndex(parentReflog, 0);
-        Assert.Equal(oid, entry.ObjectID_Old);
-        Assert.Equal(oid, entry.ObjectID_Current);
+        var entry = parentReflog[0];
+        Assert.Equal(oid, entry.OldId);
+        Assert.Equal(oid, entry.NewId);
 
         // Deleting a remote-tracking branch keeps the config of the local branch with the same name
         Assert.Equal(ReflogMessage, entry.Message);
-        Assert.Equal(2, parentReflog.Entries.Count);
+        Assert.Equal(2, parentReflog.Count);
     }
 }

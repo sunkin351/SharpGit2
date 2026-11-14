@@ -304,7 +304,10 @@ internal static partial class GitMerge
         {
             if (ancestor is { Type: GitAnnotatedCommitType.Real })
             {
-                options.AncestorLabel = ancestor.Commit!.Summary;
+                var commit = ancestor.Commit!;
+
+                // A message that couldn't be decoded has no summary; use git's label for a single merge base instead.
+                options.AncestorLabel = commit.Message is string ? commit.Summary : commit.GetShortId();
             }
             else if (ancestor != null)
             {
@@ -506,14 +509,9 @@ internal static partial class GitMerge
 
             var checkoutStrategy = givenCheckoutOptions?.Strategy ?? GitCheckoutStrategy.Safe;
 
-            var repositoryIndex = repository.Index;
+            using var indexWriter = GitIndexWriter.InitializeForOperation(repository, ref checkoutStrategy);
 
-            using var indexWriter = new GitIndexWriter(repositoryIndex);
-
-            indexWriter.ShouldWrite = (checkoutStrategy & GitCheckoutStrategy.DontWriteIndex) == 0;
-            checkoutStrategy |= GitCheckoutStrategy.DontWriteIndex;
-
-            repositoryIndex.Read(false);
+            repository.Index.Read(false);
 
             // Write the merge setup files (ORIG_HEAD, MERGE_HEAD, MERGE_MODE and MERGE_MSG).
             var ourHead = repository.GetAnnotatedCommitFromHead();

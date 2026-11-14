@@ -18,12 +18,12 @@ public abstract class ResetTestBase : SharpGit2RepositoryTestBase
     {
         var log = this.Repo.ReferenceLogs.Read(referenceName);
 
-        Assert.Equal(expectedCount, log.Entries.Count);
+        Assert.Equal(expectedCount, log.Count);
 
         if (expectedMessage != null)
         {
-            // The entry at index 0 is the newest one, and it is the last line of the file
-            Assert.Equal(expectedMessage, log.Entries[^1].Message);
+            // The entry at index 0 is the newest one
+            Assert.Equal(expectedMessage, log[0].Message);
         }
     }
 

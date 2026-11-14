@@ -712,6 +712,17 @@ public sealed partial class GitRepository : IDisposable
     }
 
     /// <summary>
+    /// Detaches HEAD at the commit of <paramref name="committish"/>; the reflog names it the way it was looked up
+    /// (for example the revspec it was parsed from).
+    /// </summary>
+    public void SetHeadDetached(GitAnnotatedCommit committish)
+    {
+        ArgumentNullException.ThrowIfNull(committish);
+
+        this.Detach(committish.Id, committish.Description);
+    }
+
+    /// <summary>
     /// Detaches HEAD at the commit it points to (through its branch).
     /// </summary>
     /// <exception cref="GitUnbornBranchException">HEAD points to a branch without commits.</exception>
@@ -1274,16 +1285,36 @@ public sealed partial class GitRepository : IDisposable
 
     public ReferenceLogCollection ReferenceLogs => new(this);
 
-    public struct ReferenceLogCollection(GitRepository parentRepository)
+    public readonly struct ReferenceLogCollection(GitRepository parentRepository)
     {
         /// <summary>
-        /// Reads the reflog of a reference.
+        /// Reads the reflog of a reference; a reference without one gets an empty log.
         /// </summary>
+        /// <remarks>
+        /// The log is a snapshot: change it with <see cref="GitReferenceLog.Append"/> and
+        /// <see cref="GitReferenceLog.Drop"/>, then persist it with <see cref="GitReferenceLog.Write"/>.
+        /// </remarks>
         public GitReferenceLog Read(string referenceName)
         {
             return parentRepository.ReferenceDatabase.ReadReferenceLog(referenceName);
         }
 
+        /// <summary>
+        /// Moves the reflog of <paramref name="oldName"/> to <paramref name="newName"/>, replacing any reflog there.
+        /// Does nothing when <paramref name="oldName"/> has no reflog. The reference itself isn't renamed.
+        /// </summary>
+        /// <exception cref="GitInvalidReferenceNameException"><paramref name="newName"/> isn't a valid reference name.</exception>
+        public void Rename(string oldName, string newName)
+        {
+            parentRepository.ReferenceDatabase.RenameReferenceLog(oldName, newName);
+        }
 
+        /// <summary>
+        /// Deletes the reflog of a reference, if it has one. The reference itself isn't deleted.
+        /// </summary>
+        public void Delete(string referenceName)
+        {
+            parentRepository.ReferenceDatabase.DeleteReferenceLog(referenceName);
+        }
     }
 }

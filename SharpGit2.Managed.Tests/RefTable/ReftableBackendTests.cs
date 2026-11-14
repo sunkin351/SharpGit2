@@ -100,17 +100,17 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
     {
         var log = this.repository.ReferenceLogs.Read(Branch);
 
-        Assert.Equal(2, log.Entries.Count);
-        Assert.Equal("commit (initial): first", log.Entries[0].Message);
-        Assert.Equal("commit: second", log.Entries[1].Message);
-        Assert.Equal(Oid(this.first), log.Entries[1].ObjectID_Old);
-        Assert.Equal(Oid(this.second), log.Entries[1].ObjectID_Current);
+        Assert.Equal(2, log.Count);
+        Assert.Equal("commit (initial): first", log[1].Message);
+        Assert.Equal("commit: second", log[0].Message);
+        Assert.Equal(Oid(this.first), log[0].OldId);
+        Assert.Equal(Oid(this.second), log[0].NewId);
 
         // git stores -0130 as -130; that is an offset of -90 minutes
-        Assert.Equal(TimeSpan.FromMinutes(-90), log.Entries[0].Committer.When.Offset);
-        Assert.Equal(TimeSpan.FromMinutes(345), log.Entries[1].Committer.When.Offset);
-        Assert.Equal(1700000100, log.Entries[1].Committer.When.ToUnixTimeSeconds());
-        Assert.Equal("C O Mitter", log.Entries[1].Committer.Name);
+        Assert.Equal(TimeSpan.FromMinutes(-90), log[1].Committer.When.Offset);
+        Assert.Equal(TimeSpan.FromMinutes(345), log[0].Committer.When.Offset);
+        Assert.Equal(1700000100, log[0].Committer.When.ToUnixTimeSeconds());
+        Assert.Equal("C O Mitter", log[0].Committer.Name);
 
         Assert.True(this.repository.References.HasLog(Branch));
         Assert.False(this.repository.References.HasLog("refs/tags/v1"));
@@ -169,11 +169,11 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
     [Fact]
     public void NoOpWriteAddsNoReflogEntry()
     {
-        int before = this.repository.ReferenceLogs.Read(Branch).Entries.Count;
+        int before = this.repository.ReferenceLogs.Read(Branch).Count;
 
         this.repository.References.Create(Branch, Oid(this.second), force: true, "nothing changes");
 
-        Assert.Equal(before, this.repository.ReferenceLogs.Read(Branch).Entries.Count);
+        Assert.Equal(before, this.repository.ReferenceLogs.Read(Branch).Count);
     }
 
     [Fact]
@@ -188,9 +188,9 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
     [Fact]
     public void HierarchyConflictsAreRejected()
     {
-        // Below an existing reference, and above one
+        // Below an existing reference, and above one (the latter fails with GitDirectoryException)
         Assert.Throws<GitReferenceException>(() => this.repository.References.Create("refs/heads/main/below", Oid(this.second), force: true));
-        Assert.Throws<GitReferenceException>(() => this.repository.References.Create("refs/heads", Oid(this.second), force: true));
+        Assert.Throws<GitDirectoryException>(() => this.repository.References.Create("refs/heads", Oid(this.second), force: true));
 
         Assert.Equal(1, RunGit(this.repositoryPath, "rev-parse", "--verify", "-q", "refs/heads/main/below").ExitCode);
     }
@@ -262,7 +262,7 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
         this.repository.References.EnsureLog("refs/tags/v1");
 
         Assert.True(this.repository.References.HasLog("refs/tags/v1"));
-        Assert.Empty(this.repository.ReferenceLogs.Read("refs/tags/v1").Entries);
+        Assert.Empty(this.repository.ReferenceLogs.Read("refs/tags/v1"));
         Assert.Equal(0, RunGit(this.repositoryPath, "reflog", "exists", "refs/tags/v1").ExitCode);
     }
 
@@ -271,12 +271,12 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
     {
         var log = this.repository.ReferenceLogs.Read(Branch);
 
-        log.Entries.RemoveAt(0);
+        log.Drop(log.Count - 1, false);
         log.Append(Oid(this.first), new GitSignature("Some One", "some@one.example", DateTimeOffset.FromUnixTimeSeconds(1700000200)), "appended");
-        this.repository.ReferenceDatabase.WriteReferenceLog(log);
+        log.Write();
 
         Assert.Equal(["appended", "commit: second"], this.GitOutput("reflog", "show", "--format=%gs", Branch).Split('\n'));
-        Assert.Equal(2, this.repository.ReferenceLogs.Read(Branch).Entries.Count);
+        Assert.Equal(2, this.repository.ReferenceLogs.Read(Branch).Count);
     }
 
     [Fact]
@@ -462,7 +462,7 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
     public void TransactionReplacesAReflogInTheSameTable()
     {
         var log = this.repository.ReferenceLogs.Read(Branch);
-        log.Entries.RemoveAt(0);
+        log.Drop(log.Count - 1, false);
 
         using (var tx = new GitTransaction(this.repository))
         {

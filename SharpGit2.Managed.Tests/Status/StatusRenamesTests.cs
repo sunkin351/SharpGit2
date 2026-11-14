@@ -2,6 +2,7 @@ using System.Text;
 
 using SharpGit2.Managed.Checkout;
 using SharpGit2.Managed.Index;
+using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.Status;
 
 namespace SharpGit2.Managed.Tests.Status;
@@ -10,9 +11,8 @@ namespace SharpGit2.Managed.Tests.Status;
 /// Rename status tests.
 /// </summary>
 /// <remarks>
-/// The precomposed unicode tests only run on macOS. Names are normalized on every platform, but on a file system that
-/// doesn't normalize names (like Linux), the working directory iterator reports the NFC name of an NFD file, which then
-/// can't be found on disk (backlog item); they're skipped there for now.
+/// The precomposed unicode tests only run on Apple platforms, where precomposing happens; like core git, precomposing
+/// is Apple-only here too. Elsewhere, <see cref="PrecomposeIgnoredOnOtherPlatforms"/> checks git's behavior instead.
 /// </remarks>
 public class StatusRenamesTests : StatusTestBase
 {
@@ -326,17 +326,16 @@ public class StatusRenamesTests : StatusTestBase
 
     // Creates a file in NFD (canonically decomposed) form. When core.precomposeunicode is false, paths are returned
     // in NFD, but when it's true, they are returned precomposed (in NFC).
-    // TODO (backlog): precomposed names on file systems that don't normalize names
-    private void SkipUnlessFileSystemNormalizes()
+    private static void SkipUnlessPrecomposeSupported()
     {
-        Assert.SkipUnless(File.Exists(this.P(Nfc)), "the file system doesn't normalize unicode names (precompose backlog item)");
+        Assert.SkipUnless(GitPath.PrecomposeUnicodeSupported, "precomposed unicode is only supported on Apple platforms (native: GIT_I18N_ICONV)");
     }
 
     [Fact]
     public void PrecomposedUnicodeRename()
     {
+        SkipUnlessPrecomposeSupported();
         this.RenameFile("sixserving.txt", Nfd);
-        this.SkipUnlessFileSystemNormalizes();
 
         var flags = GitStatusOptionFlags.IncludeUntracked;
 
@@ -366,9 +365,9 @@ public class StatusRenamesTests : StatusTestBase
     [Fact]
     public void PrecomposedUnicodeToggleIsRename()
     {
+        SkipUnlessPrecomposeSupported();
         this.repo.Config.Set("core.precomposeunicode", false);
         this.RenameFile("ikeepsix.txt", Nfd);
-        this.SkipUnlessFileSystemNormalizes();
 
         this.Stage(["ikeepsix.txt"], [Nfd]);
 
@@ -389,6 +388,25 @@ public class StatusRenamesTests : StatusTestBase
         this.repo.Config.Set("core.precomposeunicode", false);
 
         CheckStatus(this.Status(BothFlags), (GitStatusFlags.IndexRenamed | GitStatusFlags.WorkTreeRenamed, Nfd, Nfd));
+    }
+
+    // Core git (2.56, Linux) ignores core.precomposeunicode off macOS: git add of an NFD file with it set to true
+    // stores the NFD name, and status reports it as is.
+    [Fact]
+    public void PrecomposeIgnoredOnOtherPlatforms()
+    {
+        Assert.SkipWhen(GitPath.PrecomposeUnicodeSupported, "precomposed unicode is supported on this platform");
+
+        this.repo.Config.Set("core.precomposeunicode", true);
+        this.RenameFile("sixserving.txt", Nfd);
+
+        CheckStatus(this.Status(GitStatusOptionFlags.IncludeUntracked),
+            (GitStatusFlags.WorkTreeNew, Nfd, null),
+            (GitStatusFlags.WorkTreeDeleted, "sixserving.txt", null));
+
+        this.Stage(["sixserving.txt"], [Nfd]);
+
+        CheckStatus(this.Status(BothFlags), (GitStatusFlags.IndexRenamed, "sixserving.txt", Nfd));
     }
 
     [Fact]

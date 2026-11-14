@@ -761,9 +761,9 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         {
             GitReferenceLogEntry entry = default;
 
-            if (!parser.AdvanceObjectId(this._objectIdType, out entry.ObjectID_Old)
+            if (!parser.AdvanceObjectId(this._objectIdType, out entry.oldId)
                 || !parser.AdvanceExpected(" ")
-                || !parser.AdvanceObjectId(this._objectIdType, out entry.ObjectID_Current))
+                || !parser.AdvanceObjectId(this._objectIdType, out entry.newId))
             {
                 continue;
             }
@@ -775,7 +775,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                 end = remaining.Length;
             }
 
-            if (!GitSignature.TryParseStored(remaining.Slice(0, end), out entry.Committer))
+            if (!GitSignature.TryParseStored(remaining.Slice(0, end), out entry.committer))
             {
                 continue;
             }
@@ -788,7 +788,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
                 remaining = parser.GetRemainingLine().TrimEnd('\n');
 
-                entry.Message = remaining.ToString();
+                entry.message = remaining.ToString();
             }
 
             log.Entries.Add(entry);
@@ -807,8 +807,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             {
                 SerializeReflogEntry(
                     writer,
-                    in entry.ObjectID_Old,
-                    in entry.ObjectID_Current,
+                    in entry.oldId,
+                    in entry.newId,
                     entry.Committer,
                     entry.Message);
             }
@@ -965,7 +965,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             // in the way.
             if (!FileSystemHelpers.DeleteDirectoryRecursive(path))
             {
-                throw new GitReferenceException(
+                // A directory is in the way.
+                throw new GitDirectoryException(
                     $"Cannot create reflog at '{reference.ReferenceName}', there are reflogs beneath that folder");
             }
         }

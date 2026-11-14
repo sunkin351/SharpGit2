@@ -1,9 +1,9 @@
 ﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.InteropServices;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
-using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed;
 
@@ -43,16 +43,7 @@ public static partial class GitRevParse
                     {
                         n = ExtractHowMany(spec, ref pos);
 
-                        var tmp = (GitCommit)baseRev.Peel(GitObjectType.Commit);
-
-                        if (n == 0)
-                        {
-                            baseRev = tmp;
-                        }
-                        else
-                        {
-                            baseRev = tmp.GetParent(n - 1);
-                        }
+                        baseRev = HandleCaretParentSyntax(baseRev, n);
                     }
 
                     break;
@@ -67,9 +58,7 @@ public static partial class GitRevParse
                     EnsureBaseRevLoaded(spec, identifierLength, repository, false, ref baseRev, ref reference);
                     Debug.Assert(baseRev != null);
 
-                    var tmp = (GitCommit)baseRev.Peel(GitObjectType.Commit);
-
-                    baseRev = tmp.NthGenerationAncestor(n);
+                    baseRev = HandleLinearSyntax(baseRev, n);
 
                     break;
                 }
@@ -78,9 +67,9 @@ public static partial class GitRevParse
                 {
                     shouldReturnReference = false;
 
-                    pos += 1;
-
-                    var path = spec.AsSpan(pos);
+                    // The path is the rest of the spec
+                    var path = spec.AsSpan(pos + 1);
+                    pos = spec.Length;
 
                     // if any left hand identifier
                     if (baseRev != null || reference != null || identifierLength > 0)
@@ -88,7 +77,10 @@ public static partial class GitRevParse
                         EnsureBaseRevLoaded(spec, identifierLength, repository, true, ref baseRev, ref reference);
                         Debug.Assert(baseRev != null);
 
-                        var tree = baseRev.Peel(GitObjectType.Tree);
+                        if (!baseRev.TryPeel(GitObjectType.Tree, out var tree))
+                        {
+                            throw new GitInvalidRevSpecException($"'{baseRev.ObjectID}' can't be peeled to a tree");
+                        }
 
                         if (path.IsEmpty)
                         {
@@ -106,8 +98,8 @@ public static partial class GitRevParse
                     }
                     else
                     {
-                        // TODO: merge-stage path lookup, like ":2:Makefile", is still missing
-                        throw new NotImplementedException();
+                        // Unsupported: stage-specific paths such as ":2:Makefile", and blob lookups by bare index path such as ":i-am/a/blob"
+                        throw new GitException("Unimplemented: index path lookup (':path' / ':N:path')");
                     }
 
                     break;
@@ -116,14 +108,16 @@ public static partial class GitRevParse
                 case '@':
                     if ((uint)pos + 1 < (uint)spec.Length && spec[pos + 1] == '{')
                     {
+                        var content = ExtractCurlyBracesContent(spec, ref pos);
+
+                        // The base revision must not be known yet
                         if (baseRev != null)
                         {
                             throw new GitInvalidRevSpecException();
                         }
 
-                        var content = ExtractCurlyBracesContent(spec, ref pos);
-
-                        throw new NotImplementedException();
+                        HandleAtSyntax(spec, identifierLength, repository, content, ref baseRev, ref reference);
+                        break;
                     }
                     else if ((uint)pos + 1 >= (uint)spec.Length && pos == 0)
                     {
@@ -208,7 +202,21 @@ public static partial class GitRevParse
 
         static GitObject HandleGrepSyntax(GitRepository repository, in GitObjectID specOid, ReadOnlySpan<char> pattern)
         {
-            var regex = Utilities.GetCachedRegex(pattern.ToString());
+            // An empty or invalid pattern is an invalid revision spec
+            if (pattern.IsEmpty)
+            {
+                throw new GitInvalidRevSpecException("Empty pattern");
+            }
+
+            Regex regex;
+            try
+            {
+                regex = Utilities.GetCachedRegex(pattern.ToString());
+            }
+            catch (ArgumentException e)
+            {
+                throw new GitInvalidRevSpecException(e.Message);
+            }
 
             var walk = new GitRevWalk(repository);
 
@@ -227,7 +235,8 @@ public static partial class GitRevParse
             {
                 var obj = (GitCommit)repository.ObjectLookup(in oid, GitObjectType.Commit);
 
-                if (regex.IsMatch(obj.Message))
+                // A message that couldn't be decoded can't be searched; it never matches.
+                if (obj.Message is string message && regex.IsMatch(message))
                 {
                     return obj;
                 }
@@ -272,7 +281,7 @@ public static partial class GitRevParse
                 pos += 1;
                 accumulated += 1;
 
-                if (char.IsAsciiDigit(spec[pos]))
+                if ((uint)pos < (uint)spec.Length && char.IsAsciiDigit(spec[pos]))
                 {
                     if (!Utilities.TryParseInt32(spec.AsSpan(pos), out int value, out int consumed, 10))
                     {
@@ -288,6 +297,43 @@ public static partial class GitRevParse
             return accumulated;
         }
 
+        static GitCommit PeelToCommit(GitObject obj)
+        {
+            // A failed peel (not found or ambiguous) is an invalid revision spec
+            return obj.TryPeel(GitObjectType.Commit, out var commit)
+                ? (GitCommit)commit
+                : throw new GitInvalidRevSpecException($"'{obj.ObjectID}' can't be peeled to a commit");
+        }
+
+        static GitCommit GetParent(GitCommit commit, int index)
+        {
+            // A missing parent is reported as not found
+            return (uint)index < (uint)commit.Parents.Length
+                ? commit.GetParent(index)
+                : throw new GitObjectNotFoundException($"Parent {index} does not exist");
+        }
+
+        // ^N
+        static GitObject HandleCaretParentSyntax(GitObject obj, int n)
+        {
+            var commit = PeelToCommit(obj);
+
+            return n == 0 ? commit : GetParent(commit, n - 1);
+        }
+
+        // ~N: the ancestor N generations back, following first parents
+        static GitObject HandleLinearSyntax(GitObject obj, int n)
+        {
+            var commit = PeelToCommit(obj);
+
+            for (; n > 0; --n)
+            {
+                commit = GetParent(commit, 0);
+            }
+
+            return commit;
+        }
+
         static void HandleAtSyntax(
             string spec,
             int identifierLength,
@@ -300,7 +346,12 @@ public static partial class GitRevParse
 
             var identifier = spec.AsSpan(0, identifierLength);
 
-            bool isNumeric = int.TryParse(curlyBracesContent, out int parsed);
+            // Optional leading whitespace and sign, then only digits
+            bool isNumeric = int.TryParse(
+                curlyBracesContent,
+                NumberStyles.AllowLeadingWhite | NumberStyles.AllowLeadingSign,
+                CultureInfo.InvariantCulture,
+                out int parsed);
 
             if (curlyBracesContent.StartsWith('-') && (!isNumeric || parsed == 0))
             {
@@ -311,27 +362,29 @@ public static partial class GitRevParse
             {
                 if (parsed < 0)
                 {
-                    RetrievePreviouslyCheckedOutBranchOrRevision(repository, -parsed, out baseRev, out reference);
+                    RetrievePreviouslyCheckedOutBranchOrRevision(repository, identifier, -parsed, ref baseRev, ref reference);
                 }
                 else
                 {
-
+                    RetrieveRevObjectFromReflog(repository, identifier, (ulong)parsed, ref baseRev, ref reference);
                 }
 
                 return;
             }
 
-            if (identifier is "u" or "upstream")
+            if (curlyBracesContent is "u" or "upstream")
             {
-
+                RetrieveRemoteTrackingReference(repository, identifier, ref reference);
+                return;
             }
 
-            if (!Utilities.TryParseDateTimeOffset(curlyBracesContent, out var date))
+            if (!GitDate.TryParse(curlyBracesContent, out long timestamp))
             {
                 throw new GitInvalidRevSpecException();
             }
 
-            RetrieveRevObjectFromReflog(repository, identifier, date.ToUnixTimeSeconds(), ref baseRev, ref reference);
+            // The timestamp is passed as an unsigned position, so a negative one wraps around to a large value
+            RetrieveRevObjectFromReflog(repository, identifier, unchecked((ulong)timestamp), ref baseRev, ref reference);
         }
     }
 
@@ -358,7 +411,7 @@ public static partial class GitRevParse
 
         if (!allowEmptyIdentifier && identifierLength == 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(identifierLength), identifierLength, null);
+            throw new GitInvalidRevSpecException();
         }
 
         var identifier = spec.AsSpan(0, identifierLength);
@@ -379,11 +432,24 @@ public static partial class GitRevParse
         }
 
         // A reference lookup that finds nothing falls through to the abbreviated id lookup
-        if (repository.TryReferenceLookupByDWIM(spec, out var tmp))
+        bool found;
+        GitReference? tmp;
+
+        try
+        {
+            found = repository.TryReferenceLookupByDWIM(spec, out tmp);
+        }
+        catch (ArgumentException e)
+        {
+            // An invalid name is reported as an invalid revision spec
+            throw new GitInvalidRevSpecException(e.Message);
+        }
+
+        if (found)
         {
             Debug.Assert(tmp.ReferenceType == GitReferenceType.Direct);
 
-            gitObject = repository.ObjectLookup(in tmp.DirectTarget, GitObjectType.Any);
+            gitObject = repository.ObjectLookup(in tmp!.DirectTarget, GitObjectType.Any);
             reference = tmp;
             return;
         }
@@ -395,7 +461,7 @@ public static partial class GitRevParse
             return;
         }
 
-        throw new GitReferenceException($"Revspec '{spec}' not found!");
+        throw new GitReferenceNotFoundException($"Revspec '{spec}' not found!");
     }
 
     private static bool MaybeShaOrAbbrev(GitRepository repository, ReadOnlySpan<char> spec, [NotNullWhen(true)] out GitObject? resultObject)
@@ -471,128 +537,152 @@ public static partial class GitRevParse
     [GeneratedRegex("checkout: moving from (.*) to .*")]
     private static partial Regex LogRegex();
 
-    private static bool RetrievePreviouslyCheckedOutBranchOrRevision(
-        GitRepository repository,
-        int position,
-        out GitObject? result,
-        out GitReference? baseRef)
+    /// <summary>
+    /// Looks up a reference by its shorthand name, such as "main" for "refs/heads/main".
+    /// </summary>
+    /// <exception cref="GitInvalidRevSpecException">No rule makes <paramref name="identifier"/> a valid name.</exception>
+    /// <exception cref="GitReferenceNotFoundException">No reference matches.</exception>
+    private static GitReference ReferenceDwim(GitRepository repository, ReadOnlySpan<char> identifier)
     {
-        ArgumentNullException.ThrowIfNull(repository);
-        ArgumentOutOfRangeException.ThrowIfNegative(position);
+        bool found;
+        GitReference? reference;
 
-        repository.References.EnsureLog(Constants.GitHeadFile);
-
-        var log = repository.ReferenceLogs.Read(Constants.GitHeadFile);
-
-        int entryCount = log.Entries.Count;
-        int current = position;
-        var regex = LogRegex();
-
-        for (int i = 0; i < entryCount; ++i)
+        try
         {
-            var entry = log.Entries[i];
+            found = repository.TryReferenceLookupByDWIM(identifier, out reference);
+        }
+        catch (ArgumentException e)
+        {
+            // An invalid name is reported as an invalid revision spec
+            throw new GitInvalidRevSpecException(e.Message);
+        }
 
-            string? message = entry.Message;
+        return found ? reference! : throw new GitReferenceNotFoundException($"Revspec '{identifier}' not found");
+    }
+
+    // @{-N}: the Nth branch/commit checked out before the current one
+    private static void RetrievePreviouslyCheckedOutBranchOrRevision(
+        GitRepository repository,
+        ReadOnlySpan<char> identifier,
+        int position,
+        ref GitObject? result,
+        ref GitReference? baseRef)
+    {
+        if (!identifier.IsEmpty || baseRef != null)
+        {
+            throw new GitInvalidRevSpecException();
+        }
+
+        _ = repository.ReferenceLookup(Constants.GitHeadFile);
+
+        var entries = repository.ReferenceLogs.Read(Constants.GitHeadFile).Entries;
+        var regex = LogRegex();
+        int current = position;
+
+        // Index 0 is the newest entry, which is last in the list
+        for (int i = entries.Count - 1; i >= 0; --i)
+        {
+            string? message = entries[i].Message;
 
             if (message == null)
             {
                 continue;
             }
 
-            if (!regex.IsMatch(message) || --current > 0)
+            var match = regex.Match(message);
+
+            if (!match.Success || --current > 0)
             {
                 continue;
             }
 
-            var match = regex.Match(message);
+            string name = match.Groups[1].Value;
 
-            Debug.Assert(match is { Success: true, Captures.Count: 2 });
+            GitReference? reference;
 
-            var capture = match.Captures[1];
-
-            var span = message.AsSpan(capture.Index, capture.Length);
-
-            baseRef = repository.ReferenceLookupByDWIM(span);
-
-            if (baseRef != null)
+            try
             {
-                result = null;
-                return true;
+                if (repository.TryReferenceLookupByDWIM(name, out reference))
+                {
+                    baseRef = reference;
+                    return;
+                }
+            }
+            catch (ArgumentException e)
+            {
+                throw new GitInvalidRevSpecException(e.Message);
             }
 
-            return MaybeShaOrAbbrev(repository, span, out result);
+            // An abbreviated object id, or a full one
+            if (GitObjectID.TryParsePrefix(name, out var id, out ushort prefixLength, repository.ObjectIdType))
+            {
+                result = repository.Objects.LookupPrefix(in id, prefixLength, GitObjectType.Any);
+                return;
+            }
+
+            throw new GitObjectNotFoundException($"Object '{name}' not found");
         }
 
-        result = null;
-        baseRef = null;
-        return false;
+        throw new GitReferenceNotFoundException($"There is no {position}th previously checked out branch");
     }
 
-    private static GitObjectID RetrieveOidFromReflog(GitReference reference, long identifier)
+    private static GitObjectID RetrieveOidFromReflog(GitReference reference, ulong identifier)
     {
-        var reflog = reference.Repository.ReferenceLogs.Read(reference.ReferenceName);
-
-        ReadOnlySpan<GitReferenceLogEntry> entries = CollectionsMarshal.AsSpan(reflog.Entries);
+        var entries = reference.Repository.ReferenceLogs.Read(reference.ReferenceName).Entries;
+        int count = entries.Count;
 
         bool searchByPos = identifier <= 100000000;
 
+        // Index 0 is the newest entry, which is last in the list
         if (searchByPos)
         {
-            if ((uint)identifier < (uint)entries.Length)
+            if (identifier >= (ulong)count)
             {
-                return entries[(int)identifier].ObjectID_Current;
+                throw new GitReferenceNotFoundException(
+                    $"Reflog for '{reference.ReferenceName}' has only {count} entries, asked for {identifier}");
             }
 
-            throw new IndexOutOfRangeException($"Reflog for '{reference.ReferenceName}' has only {entries.Length} entries, asked for {identifier}");
+            return entries[count - 1 - (int)identifier].newId;
         }
 
-        var offset = DateTimeOffset.FromUnixTimeSeconds(identifier);
-
-        Debug.Assert(reflog.Entries.OrderBy(x => x.Committer.When).SequenceEqual(reflog.Entries),
-            "Reference log entries were not ordered!");
-
-        int position = -1;
-
-        for (int i = 0; i < entries.Length; ++i)
+        if (count == 0)
         {
-            if (offset < entries[i].Committer.When)
+            throw new GitReferenceNotFoundException(
+                $"Reflog for '{reference.ReferenceName}' has only {count} entries, asked for {identifier}");
+        }
+
+        // The newest entry not after the date, or (with a "log only goes back to" warning in git) the oldest one
+        for (int i = count - 1; i >= 0; --i)
+        {
+            if (entries[i].Committer.When.ToUnixTimeSeconds() <= unchecked((long)identifier))
             {
-                continue;
+                return entries[i].newId;
             }
-
-            position = i;
-            break;
         }
 
-        if (position < 0)
-        {
-            if (entries.IsEmpty)
-                throw new GitReferenceException("There are no reflog entries!");
-
-            // TODO: Warn
-            position = entries.Length - 1;
-        }
-
-        return entries[position].ObjectID_Current;
+        // TODO: warn when the reflog of a branch only goes back so far
+        return entries[0].newId;
     }
 
+    // @{n} and @{date}
     private static void RetrieveRevObjectFromReflog(
         GitRepository repository,
         ReadOnlySpan<char> identifier,
-        long position,
+        ulong position,
         ref GitObject? baseRev,
         ref GitReference? baseReference)
     {
         GitReference reference;
         if (baseReference == null)
         {
+            // For HEAD@{n}, skip the shorthand lookup: it would resolve HEAD to the branch it points to
             if (position > 0 && identifier.Equals(Constants.GitHeadFile, StringComparison.Ordinal))
             {
-                reference = repository.References.Lookup(Constants.GitHeadFile);
+                reference = repository.ReferenceLookup(Constants.GitHeadFile);
             }
             else
             {
-                reference = repository.ReferenceLookupByDWIM(identifier) ?? throw new GitReferenceNotFoundException($"A reference for the identifier {identifier} could not be found!");
+                reference = ReferenceDwim(repository, identifier);
             }
         }
         else
@@ -603,7 +693,7 @@ public static partial class GitRevParse
 
         if (position == 0)
         {
-            baseRev = repository.ObjectLookup(in reference.DirectTarget, GitObjectType.Any);
+            baseRev = repository.ObjectLookup(in reference.Resolve().DirectTarget, GitObjectType.Any);
             return;
         }
 
@@ -612,4 +702,34 @@ public static partial class GitRevParse
         baseRev = repository.ObjectLookup(in oid, GitObjectType.Any);
     }
 
+    // @{u} and @{upstream}
+    private static void RetrieveRemoteTrackingReference(
+        GitRepository repository,
+        ReadOnlySpan<char> identifier,
+        ref GitReference? baseReference)
+    {
+        GitReference reference;
+
+        if (baseReference == null)
+        {
+            reference = ReferenceDwim(repository, identifier);
+        }
+        else
+        {
+            reference = baseReference;
+            baseReference = null;
+        }
+
+        if (!reference.IsBranch)
+        {
+            throw new GitInvalidRevSpecException($"'{reference.ReferenceName}' is not a branch");
+        }
+
+        if (!reference.BranchTryGetUpstream(out var tracking))
+        {
+            throw new GitReferenceNotFoundException($"Branch '{reference.ReferenceName}' has no upstream");
+        }
+
+        baseReference = tracking;
+    }
 }

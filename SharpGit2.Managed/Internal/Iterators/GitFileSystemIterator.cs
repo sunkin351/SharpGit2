@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO.Enumeration;
-using System.Text;
 
 using Mono.Unix.Native;
 
@@ -327,12 +326,13 @@ internal sealed class GitFileSystemIterator : GitIterator
         // Is this directory ignored?
         this.PushIgnores(frameEntry, frame);
 
-        bool precompose = (this.Flags & GitIteratorFlags.PrecomposeUnicode) != 0;
+        // Precomposing only happens on macOS, as in git; elsewhere it is a no-op
+        bool precompose = (this.Flags & GitIteratorFlags.PrecomposeUnicode) != 0 && GitPath.PrecomposeUnicodeSupported;
         string prefix = frameEntry?.Path ?? "";
 
         foreach (string rawName in names)
         {
-            string name = precompose ? rawName.Normalize(NormalizationForm.FormC) : rawName;
+            string name = precompose ? GitPath.Precompose(rawName) : rawName;
             string path = prefix + name;
             string fullPath = this.root + path;
 
@@ -350,16 +350,23 @@ internal sealed class GitFileSystemIterator : GitIterator
             {
                 FileSystemHelpers.p_lstat(fullPath, out stat, throwOnError: true);
             }
-            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            catch (Exception e)
             {
-                // Removed between the read and the lstat
-                continue;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                // Treat the file as unreadable
-                stat = default;
-                stat.st_mode = (FilePermissions)ModeUnreadable;
+                if (e is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // Removed between the read and the lstat
+                    continue;
+                }
+                else if (e is IOException or UnauthorizedAccessException)
+                {
+                    // Treat the file as unreadable
+                    stat = default;
+                    stat.st_mode = (FilePermissions)ModeUnreadable;
+                }
+                else
+                {
+                    throw;
+                }
             }
 
             this.StatCalls++;

@@ -27,7 +27,7 @@ public class LocalTests : SharpGit2RepositoryTestBase
     {
         var log = this.Repository!.ReferenceLogs.Read(referenceName);
 
-        var entry = Assert.Single(log.Entries);
+        var entry = Assert.Single(log);
         Assert.Equal("foo@example.com", entry.Committer.Email);
         Assert.Equal(expectedMessage, entry.Message);
     }

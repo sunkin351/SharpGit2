@@ -1,5 +1,6 @@
 using CommunityToolkit.HighPerformance.Buffers;
 
+using SharpGit2.Managed.Checkout;
 using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.Index;
@@ -48,6 +49,29 @@ internal sealed class GitIndexWriter : IDisposable
 
         this.index = index;
         this.ShouldWrite = true;
+    }
+
+    /// <summary>
+    /// Locks the repository's index for an operation that checks out its results (merge, revert, cherry-pick, rebase).
+    /// </summary>
+    /// <remarks>
+    /// The writer only writes the index when the caller's strategy doesn't have
+    /// <see cref="GitCheckoutStrategy.DontWriteIndex"/>; that flag is then added to <paramref name="checkoutStrategy"/>
+    /// so that the checkout leaves the index for <see cref="Commit"/> to write.
+    /// </remarks>
+    /// <exception cref="GitIndexLockedException">The index is already locked.</exception>
+    public static GitIndexWriter InitializeForOperation(GitRepository repository, ref GitCheckoutStrategy checkoutStrategy)
+    {
+        ArgumentNullException.ThrowIfNull(repository);
+
+        var writer = new GitIndexWriter(repository.Index)
+        {
+            ShouldWrite = (checkoutStrategy & GitCheckoutStrategy.DontWriteIndex) == 0
+        };
+
+        checkoutStrategy |= GitCheckoutStrategy.DontWriteIndex;
+
+        return writer;
     }
 
     /// <summary>

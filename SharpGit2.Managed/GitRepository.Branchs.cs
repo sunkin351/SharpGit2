@@ -14,7 +14,8 @@ public partial class GitRepository
         bool success = commit.ObjectID.TryFormat(commidId, out int written);
         Debug.Assert(success);
 
-        return this.CreateBranch(branchName, commit, commidId, force);
+        // Only the written characters: a SHA-1 id doesn't fill the buffer
+        return this.CreateBranch(branchName, commit, commidId[..written], force);
     }
 
     internal GitReference BranchCreate(string branchName, GitAnnotatedCommit commit, bool force)

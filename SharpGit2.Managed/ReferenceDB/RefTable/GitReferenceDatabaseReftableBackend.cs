@@ -265,7 +265,8 @@ internal sealed class GitReferenceDatabaseReftableBackend : IGitReferenceDatabas
                     break;
                 }
 
-                throw new GitReferenceException($"cannot lock ref '{newName}', there are refs beneath that folder");
+                // A directory is in the way.
+                throw new GitDirectoryException($"cannot lock ref '{newName}', there are refs beneath that folder");
             }
         }
         catch (ReftableException e)
@@ -880,14 +881,14 @@ internal sealed class GitReferenceDatabaseReftableBackend : IGitReferenceDatabas
                 GitReferenceLogEntry entry = default;
 
                 // Read the stored signature as it is, like the files backend does
-                entry.Committer = GitSignature.FromStored(record.Name ?? "", record.Email ?? "", (long)record.Time,
+                entry.committer = GitSignature.FromStored(record.Name ?? "", record.Email ?? "", (long)record.Time,
                     OffsetMinutes(record.TimeZoneOffset));
-                entry.ObjectID_Old = record.OldId;
-                entry.ObjectID_Current = record.NewId;
+                entry.oldId = record.OldId;
+                entry.newId = record.NewId;
 
                 // Compatibility with the files backend: no trailing whitespace, and no message rather than an empty one
                 string? message = record.Message?.TrimEnd(' ', '\t', '\n', '\v', '\f', '\r');
-                entry.Message = string.IsNullOrEmpty(message) ? null : message;
+                entry.message = string.IsNullOrEmpty(message) ? null : message;
 
                 reflog.Entries.Add(entry);
             }
@@ -922,7 +923,7 @@ internal sealed class GitReferenceDatabaseReftableBackend : IGitReferenceDatabas
 
         foreach (var entry in reflog.Entries)
         {
-            updates.Add(LogRecord(reflog.ReferenceName, index++, entry.Committer, entry.ObjectID_Old, entry.ObjectID_Current, entry.Message));
+            updates.Add(LogRecord(reflog.ReferenceName, index++, entry.Committer, entry.oldId, entry.newId, entry.Message));
         }
 
         // The minimum is the next update index; the maximum covers the rewritten entries
@@ -943,13 +944,8 @@ internal sealed class GitReferenceDatabaseReftableBackend : IGitReferenceDatabas
         {
             var updates = ReflogDeleteOrRenameUpdates(stack, old_name, new_name);
 
-            if (updates.Count == 0)
-            {
-                writer.SetLimits(stack.NextUpdateIndex, stack.NextUpdateIndex);
-                return;
-            }
-
-            writer.SetLimits(updates[0].UpdateIndex, updates[0].UpdateIndex);
+            // The table starts at the next update index, like a reference deletion's table: it rewrites old log records too.
+            writer.SetLimits(stack.NextUpdateIndex, stack.NextUpdateIndex);
             writer.AddLogs(updates);
         });
     }
@@ -958,13 +954,8 @@ internal sealed class GitReferenceDatabaseReftableBackend : IGitReferenceDatabas
     {
         var deletions = ReflogDeleteOrRenameUpdates(stack, name, null);
 
-        if (deletions.Count == 0)
-        {
-            writer.SetLimits(stack.NextUpdateIndex, stack.NextUpdateIndex);
-            return;
-        }
-
-        writer.SetLimits(deletions[0].UpdateIndex, deletions[0].UpdateIndex);
+        // Same update index range as ReflogRename: the table starts at the next update index
+        writer.SetLimits(stack.NextUpdateIndex, stack.NextUpdateIndex);
         writer.AddLogs(deletions);
     });
 

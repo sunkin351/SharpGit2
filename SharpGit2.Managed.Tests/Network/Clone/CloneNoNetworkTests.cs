@@ -245,7 +245,7 @@ public class CloneNoNetworkTests : SharpGit2RepositoryTestBase
     {
         var log = this.Repository!.ReferenceLogs.Read(name);
 
-        var entry = Assert.Single(log.Entries);
+        var entry = Assert.Single(log);
         Assert.Equal($"clone: from {FixtureUrl("testrepo.git")}", entry.Message);
     }
 

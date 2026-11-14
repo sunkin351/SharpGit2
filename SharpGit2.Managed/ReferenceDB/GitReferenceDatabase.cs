@@ -261,7 +261,30 @@ public sealed class GitReferenceDatabase : IDisposable
 
         ArgumentException.ThrowIfNullOrWhiteSpace(referenceName);
 
-        return this.ThrowIfBackendNotSet().ReflogRead(referenceName);
+        var reflog = this.ThrowIfBackendNotSet().ReflogRead(referenceName);
+
+        // The log read here is attached to the database it is written back to.
+        reflog.DB = this;
+        return reflog;
+    }
+
+    internal void RenameReferenceLog(string oldName, string newName)
+    {
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(oldName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(newName);
+
+        this.ThrowIfBackendNotSet().ReflogRename(oldName, newName);
+    }
+
+    internal void DeleteReferenceLog(string referenceName)
+    {
+        ObjectDisposedException.ThrowIf(this._disposed, this);
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(referenceName);
+
+        this.ThrowIfBackendNotSet().ReflogDelete(referenceName);
     }
 
     internal void WriteReferenceLog(GitReferenceLog reflog)
@@ -310,6 +333,12 @@ public sealed class GitReferenceDatabase : IDisposable
         ObjectDisposedException.ThrowIf(this._disposed, this);
 
         ArgumentNullException.ThrowIfNull(reference);
+
+        // A symbolic update doesn't move the commit HEAD points to.
+        if (reference.ReferenceType == GitReferenceType.Symbolic)
+        {
+            return false;
+        }
 
         var head = this.Lookup(Constants.GitHeadFile);
 

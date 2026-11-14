@@ -1,3 +1,5 @@
+using SharpGit2.Managed.Internal;
+
 namespace SharpGit2.Managed.Tests;
 
 /// <summary>
@@ -20,5 +22,28 @@ public class RepositoryInitTests : SharpGit2RepositoryTestBase
         Assert.StartsWith("ref: refs/heads/", head);
         Assert.EndsWith("\n", head);
         Assert.DoesNotContain("refs/heads/refs/", head);
+    }
+
+    [Fact]
+    public void DetectPrecomposeUnicodeRequired()
+    {
+        // core.precomposeunicode isn't written at all on platforms that don't precompose.
+        this.CreateSandbox(nameof(RepositoryInitTests), null);
+
+        bool? expected = null;
+
+        if (GitPath.PrecomposeUnicodeSupported)
+        {
+            string composed = Path.Combine(this.SandboxPath, "\u1E31\u1E77\u1E53n");
+            string decomposed = Path.Combine(this.SandboxPath, "k\u0301u\u032Do\u0304\u0301n");
+
+            File.WriteAllText(composed, "whatever\n");
+            expected = File.Exists(decomposed);
+            File.Delete(composed);
+        }
+
+        this.Repository = GitRepository.InitRepository(Path.Combine(this.SandboxPath, "repo"), false);
+
+        Assert.Equal(expected, this.Repository.Config.GetBoolean("core.precomposeunicode"));
     }
 }

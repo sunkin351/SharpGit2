@@ -1,3 +1,5 @@
+using System.Text;
+
 using SharpGit2.Managed.Checkout;
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Merge;
@@ -159,6 +161,45 @@ public class MergeWorkdirSimpleTests : MergeWorkdirTestBase
 
         AssertIndex(this.RepoIndex, mergeIndexEntries);
         AssertReuc(this.RepoIndex, mergeReucEntries);
+    }
+
+    // A merge base whose message can't be decoded has no summary, so the ancestor is labeled with its
+    // abbreviated id, as git labels a single merge base.
+    [Fact]
+    public void Diff3UndecodableAncestorMessage()
+    {
+        var repo = this.Repository!;
+        var theirId = Oid("7cb63eed597130ba4abb87b3e544b85021905520");
+        var ours = repo.Objects.LookupCommit(repo.References.Lookup("HEAD").Peel(GitObjectType.Commit).Oid);
+        var their = repo.Objects.LookupCommit(in theirId);
+        Assert.True(repo.TryFindMergeBase(ours.ObjectID, in theirId, out var baseId));
+
+        // Copies of the three commits, the base with a Latin-1 message and no encoding header (invalid UTF-8).
+        var signature = new GitSignature("A U Thor", "author@example.com", DateTimeOffset.FromUnixTimeSeconds(1700000000));
+        byte[] rawBase =
+        [
+            .. Encoding.UTF8.GetBytes(
+                $"tree {repo.Objects.LookupCommit(in baseId).TreeId}\n"
+                + "author A U Thor <author@example.com> 1700000000 +0000\n"
+                + "committer A U Thor <author@example.com> 1700000000 +0000\n\n"),
+            0x63, 0x61, 0x66, 0xE9, (byte)'\n', // "caf\xE9"
+        ];
+        var newBaseId = repo.ObjectDatabase.Write(rawBase, GitObjectType.Commit);
+        var newBase = repo.Objects.LookupCommit(in newBaseId);
+        Assert.IsType<byte[]>(newBase.Message.Value);
+
+        var newOursId = repo.CreateCommitInternal(null, signature, signature, "ours\n", null, ours.TreeId, [newBaseId], true);
+        var newTheirId = repo.CreateCommitInternal(null, signature, signature, "theirs\n", null, their.TreeId, [newBaseId], true);
+
+        repo.SetHeadDetached(in newOursId); // Same tree as before, so the index and working directory still match.
+        repo.Config.Set("core.autocrlf", false);
+
+        repo.Merge(
+            [repo.GetAnnotatedCommit(newTheirId)],
+            new GitMergeOptions(),
+            new GitCheckoutOptions { Strategy = GitCheckoutStrategy.AllowConflicts | GitCheckoutStrategy.ConflictStyleDiff3 });
+
+        Assert.Contains($"\n||||||| {newBase.GetShortId()}\n", this.ReadSandboxFile("conflicting.txt"));
     }
 
     [Fact]

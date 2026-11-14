@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Unicode;
 
 using JetBrains.Annotations;
 
@@ -18,7 +19,11 @@ public sealed class GitCommit : GitObject
 {
     public ImmutableArray<GitObjectID> Parents { get; private set; }
 
-    public string Message { get; private set; }
+    /// <summary>
+    /// The full message: a <see cref="string"/>, or the raw bytes when they couldn't be decoded with
+    /// <see cref="MessageEncoding"/> (see <see cref="GitCommitMessage"/>).
+    /// </summary>
+    public GitCommitMessage Message { get; private set; }
 
     /// <summary>
     /// The name of the character encoding of <see cref="Message"/>, exactly as given by the commit's <c>encoding</c>
@@ -33,13 +38,52 @@ public sealed class GitCommit : GitObject
     /// The first paragraph of the message, on one line: the newlines (with the whitespace around them) become a space,
     /// and the trailing whitespace is removed.
     /// </summary>
-    public string Summary => field ??= GetSummary(this.Message);
+    /// <exception cref="NotSupportedException">The message couldn't be decoded (<see cref="Message"/> holds bytes).</exception>
+    public string Summary => field ??= GetSummary(this.GetDecodedMessage());
 
     /// <summary>
     /// The message after its first paragraph, without its leading and trailing whitespace,
     /// or <see langword="null"/> if there's none.
     /// </summary>
-    public string? Body => GetBody(this.Message);
+    /// <exception cref="NotSupportedException">The message couldn't be decoded (<see cref="Message"/> holds bytes).</exception>
+    public string? Body => GetBody(this.GetDecodedMessage());
+
+    // The raw bytes can't be split on '\n' whatever the encoding (that's only safe for ASCII-compatible encodings), so
+    // the paragraphs are only found in a decoded message.
+    private string GetDecodedMessage()
+    {
+        if (this.Message is string message)
+        {
+            return message;
+        }
+
+        string encodingName = this.MessageEncoding ?? "UTF-8";
+
+        throw new NotSupportedException(TryGetStrictEncoding(encodingName) == null
+            ? $"The message of the commit '{this.ObjectID}' could not be decoded: its character encoding '{encodingName}' was not available through `System.Text.Encoding.GetEncoding(string name)`! Consider using Encoding.RegisterProvider() to provide the missing encoding."
+            : $"The message of the commit '{this.ObjectID}' could not be decoded: it is not valid '{encodingName}'.");
+    }
+
+    // A decoder that fails on invalid bytes instead of replacing them, or null when the encoding isn't available.
+    private static Encoding? TryGetStrictEncoding(string encodingName)
+    {
+        if (string.Equals(encodingName, "utf-8", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(encodingName, "utf8", StringComparison.OrdinalIgnoreCase))
+        {
+            return StrictUtf8;
+        }
+
+        try
+        {
+            return Encoding.GetEncoding(encodingName, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public GitSignature Author { get; private set; }
     public GitSignature Committer { get; private set; }
@@ -186,9 +230,6 @@ public sealed class GitCommit : GitObject
     /// <param name="target">
     /// The commit to fill in, or <see langword="null"/> to only check the syntax. Nothing is allocated in that case.
     /// </param>
-    /// <exception cref="NotSupportedException">
-    /// Only when parsing into <paramref name="target"/>: the commit's message encoding is not available.
-    /// </exception>
     private static bool TryParse(
         ReadOnlySpan<byte> data,
         GitObjectIDType oidType,
@@ -325,7 +366,7 @@ public sealed class GitCommit : GitObject
         if (target != null)
         {
             target.MessageEncoding = encodingFound ? GetEncodingName(encodingName) : null;
-            target.Message = GetMessageEncoding(target, encodingName).GetString(data);
+            target.Message = DecodeMessage(encodingName, data);
         }
 
         error = null;
@@ -370,30 +411,28 @@ public sealed class GitCommit : GitObject
             return Utilities.GetPooledString(chars.Slice(0, written));
         }
 
-        static Encoding GetMessageEncoding(GitCommit commit, ReadOnlySpan<byte> encodingNameBytes)
+        static GitCommitMessage DecodeMessage(ReadOnlySpan<byte> encodingNameBytes, ReadOnlySpan<byte> message)
         {
+            // The common case: no header (UTF-8). Validate first, so invalid messages don't cost an exception.
             if (encodingNameBytes.IsEmpty)
             {
-                return Encoding.UTF8;
+                return Utf8.IsValid(message) ? Encoding.UTF8.GetString(message) : message.ToArray();
             }
 
-            string encodingName = Encoding.UTF8.GetString(encodingNameBytes);
+            var encoding = TryGetStrictEncoding(Encoding.UTF8.GetString(encodingNameBytes));
 
-            if (string.Equals(encodingName, "utf-8", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(encodingName, "utf8", StringComparison.OrdinalIgnoreCase))
+            if (encoding == null)
             {
-                return Encoding.UTF8;
+                return message.ToArray();
             }
 
             try
             {
-                return Encoding.GetEncoding(encodingName);
+                return encoding.GetString(message);
             }
-            catch (ArgumentException e)
+            catch (DecoderFallbackException)
             {
-                throw new NotSupportedException(
-                    $"The character encoding of the commit '{commit.ObjectID}' (encoding name: '{encodingName}') was not available through `System.Text.Encoding.GetEncoding(string name)`! Consider using Encoding.RegisterProvider() to provide the missing encoding.",
-                    e);
+                return message.ToArray();
             }
         }
     }

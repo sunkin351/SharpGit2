@@ -2104,6 +2104,24 @@ internal static class GitPath
     }
 
     /// <summary>
+    /// Whether this platform precomposes unicode paths when <c>core.precomposeunicode</c> is set.
+    /// </summary>
+    /// <remarks>
+    /// Precomposition only happens on macOS, as it does in git. Elsewhere <c>core.precomposeunicode</c> is ignored, and
+    /// it is never written on init.
+    /// </remarks>
+    internal static bool PrecomposeUnicodeSupported =>
+        OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst() || OperatingSystem.IsIOS();
+
+    /// <summary>
+    /// Precomposes (NFC) <paramref name="path"/> if it has any non-ASCII characters.
+    /// </summary>
+    internal static string Precompose(string path)
+    {
+        return Ascii.IsValid(path) ? path : path.Normalize(NormalizationForm.FormC);
+    }
+
+    /// <summary>
     /// Whether the platform hands back decomposed unicode names. Such platforms are treated as preferring precomposed
     /// names internally, with decomposed names composed on the fly.
     /// </summary>
@@ -2111,25 +2129,42 @@ internal static class GitPath
     /// This mainly applies to macOS, where names are stored decomposed. Even on VFAT and Samba file systems, macOS gets
     /// decomposed names back from directory reads, even when the file system stores precomposed ones.
     /// </remarks>
-    /// <param name="root"></param>
-    /// <returns></returns>
-    /// <exception cref="NotImplementedException"></exception>
     internal static bool DoesDecomposeUnicode(string root)
     {
-        const string nfc_file = "Åström";
-        const string nfd_file = "A°stro\"m";
+        if (!PrecomposeUnicodeSupported)
+        {
+            return false;
+        }
 
-        string composed = PosixJoin(root, nfc_file);
-        string decomposed = PosixJoin(root, nfd_file);
+        const string nfc_file = "\u00C5str\u00F6m";
+        const string nfd_file = "A\u030Astro\u0308m";
 
-        Debug.Assert(!File.Exists(composed));
-        Debug.Assert(!File.Exists(decomposed));
+        // Creates a file with a precomposed name, then looks it up by the decomposed name. If the lookup fails, precomposition
+        // is turned on for this repository.
+        string nfcPath = PosixJoin(root, nfc_file);
+        int origLength = nfcPath.Length;
 
-        using var handle = File.OpenHandle(composed, FileMode.CreateNew, FileAccess.ReadWrite, options: FileOptions.DeleteOnClose);
+        try
+        {
+            FileSystemHelpers.MakeTemporary(ref nfcPath, (UnixFileMode)0b110_110_110);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or GitFileSystemException)
+        {
+            return false;
+        }
 
-        Debug.Assert(File.Exists(composed));
+        try
+        {
+            // try to look up as NFD path
+            string nfdPath = PosixJoin(root, nfd_file) + nfcPath[origLength..];
 
-        return File.Exists(decomposed);
+            return FileSystemHelpers.PathExists(nfdPath);
+        }
+        finally
+        {
+            // remove temporary file (using original precomposed path)
+            try { File.Delete(nfcPath); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     [SupportedOSPlatform("windows6.1")]

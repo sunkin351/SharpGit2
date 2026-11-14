@@ -1792,9 +1792,11 @@ public sealed partial class GitRepository
             }
         }
 
-#if GIT_I18N_ICONV
-        config.Set("core.precomposeunicode", GitPath.DoesDecomposeUnicode(workDir));
-#endif
+        // On platforms that don't precompose (not Apple), don't even set core.precomposeunicode
+        if (GitPath.PrecomposeUnicodeSupported)
+        {
+            config.Set("core.precomposeunicode", GitPath.DoesDecomposeUnicode(workDir));
+        }
     }
 
     private static void InitConfig(

@@ -75,6 +75,46 @@ public class GitCommitParseTests : SharpGit2RepositoryTestBase
         Assert.Equal(encodingName, this.Repository!.Objects.LookupCommit(in id).MessageEncoding);
     }
 
+    private GitObjectID WriteWithMessage(string? encodingName, ReadOnlySpan<byte> message)
+    {
+        string headers = BuildCommit(MissingId, message: "");
+
+        if (encodingName != null)
+        {
+            headers = headers[..^1] + $"encoding {encodingName}\n\n";
+        }
+
+        return this.Repository!.ObjectDatabase.Write([.. Encoding.UTF8.GetBytes(headers), .. message], GitObjectType.Commit);
+    }
+
+    [Theory(DisplayName = "Commit: the message is decoded with the commit's encoding")]
+    [InlineData(null, new byte[] { 0xC3, 0xA9, (byte)'\n' })]
+    [InlineData("utf-8", new byte[] { 0xC3, 0xA9, (byte)'\n' })]
+    [InlineData("ISO-8859-1", new byte[] { 0xE9, (byte)'\n' })]
+    public void MessageIsDecoded(string? encodingName, byte[] message)
+    {
+        var commit = this.Repository!.Objects.LookupCommit(this.WriteWithMessage(encodingName, message));
+
+        Assert.Equal("\u00E9\n", Assert.IsType<string>(commit.Message.Value));
+        Assert.Equal("\u00E9", commit.Summary);
+        Assert.Null(commit.Body);
+    }
+
+    [Theory(DisplayName = "Commit: a message that can't be decoded is kept as bytes, and has no summary or body")]
+    [InlineData(null, new byte[] { 0xE9, (byte)'\n' })] // Latin-1 without a header (invalid UTF-8)
+    [InlineData("utf-8", new byte[] { 0xFF, (byte)'\n', (byte)'\n', (byte)'b' })]
+    [InlineData("us-ascii", new byte[] { 0x80, (byte)'\n' })]
+    [InlineData("x-no-such-encoding", new byte[] { (byte)'a', (byte)'\n' })] // unavailable: parsing still succeeds
+    public void UndecodableMessageIsKeptAsBytes(string? encodingName, byte[] message)
+    {
+        var commit = this.Repository!.Objects.LookupCommit(this.WriteWithMessage(encodingName, message));
+
+        Assert.Equal(message, Assert.IsType<byte[]>(commit.Message.Value));
+        Assert.Equal(encodingName, commit.MessageEncoding);
+        Assert.Throws<NotSupportedException>(() => commit.Summary);
+        Assert.Throws<NotSupportedException>(() => commit.Body);
+    }
+
     [Fact(DisplayName = "Commit: missing parents do not prevent parsing")]
     public void MissingParentsParse()
     {
@@ -159,7 +199,7 @@ public class GitCommitParseTests : SharpGit2RepositoryTestBase
 
         var commit = this.Repository!.Objects.LookupCommit(in id);
 
-        Assert.Equal("the message\n", commit.Message);
+        Assert.Equal("the message\n", Assert.IsType<string>(commit.Message.Value));
         Assert.Equal("A U Thor", commit.Author.Name);
         Assert.Equal("C O Mitter", commit.Committer.Name);
         Assert.True(GitObjectID.Equals(in treeId, in commit.TreeId));

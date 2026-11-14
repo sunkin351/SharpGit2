@@ -67,7 +67,7 @@ public class ResetMixedTests : CheckoutTestBase
     {
         var log = this.Repo.ReferenceLogs.Read(referenceName);
 
-        Assert.Equal(expectedCount, log.Entries.Count);
-        Assert.Equal(expectedMessage, log.Entries[^1].Message);
+        Assert.Equal(expectedCount, log.Count);
+        Assert.Equal(expectedMessage, log[0].Message);
     }
 }

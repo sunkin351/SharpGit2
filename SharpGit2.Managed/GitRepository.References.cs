@@ -204,7 +204,7 @@ public partial class GitRepository
     {
         var commit = (GitCommit)this.ObjectLookup(in id, GitObjectType.Commit);
         var reflogMessage =
-            $"{operation ?? "commit"}{commit.Parents.Length switch { 0 => " (initial)", 1 => "", _ => " (merge)" }}: {commit.Message}";
+            $"{operation ?? "commit"}{commit.Parents.Length switch { 0 => " (initial)", 1 => "", _ => " (merge)" }}: {commit.Summary}";
 
         var who = commit.Committer;
 

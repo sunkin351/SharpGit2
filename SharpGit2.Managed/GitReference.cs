@@ -11,6 +11,7 @@ using CommunityToolkit.HighPerformance.Buffers;
 using JetBrains.Annotations;
 
 using SharpGit2.Managed.Config;
+using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.ReferenceDB;
 
 namespace SharpGit2.Managed;
@@ -365,7 +366,8 @@ public sealed partial class GitReference : IComparable<GitReference>
         char[]? poolArray = null;
         try
         {
-            if ((format & PrecomposeUnicodeFlag) != 0)
+            // Precomposition only applies on Apple platforms, like in git
+            if ((format & PrecomposeUnicodeFlag) != 0 && GitPath.PrecomposeUnicodeSupported && !Ascii.IsValid(referenceName))
             {
                 poolArray = ArrayPool<char>.Shared.Rent(Math.Max(64, referenceName.Length));
                 int written;
@@ -486,7 +488,7 @@ public sealed partial class GitReference : IComparable<GitReference>
                 }
 
                 if ((format & GitReferenceFormat.RefSpecShorthand) == 0
-                    && !(IsAllCapsAndUnderscore(referenceName)
+                    && !(IsValidNormalizedName(referenceName)
                          || ((format & GitReferenceFormat.RefSpecPattern) != 0
                              && referenceName.SequenceEqual("*"))))
                 {
@@ -504,7 +506,8 @@ public sealed partial class GitReference : IComparable<GitReference>
                 Debug.Assert(segmentCount > 1);
 
                 // The first segment is checked
-                if (IsAllCapsAndUnderscore(referenceName[segments[0]]))
+                if ((format & GitReferenceFormat.RefSpecShorthand) == 0
+                    && IsValidNormalizedName(referenceName[segments[0]]))
                 {
                     if (throwIfInvalid)
                     {
@@ -549,7 +552,13 @@ public sealed partial class GitReference : IComparable<GitReference>
                 {
                     Span<char> span;
 
-                    if (writtenToBuilder)
+                    // A lone `@` is an alias for `HEAD`
+                    if (!writtenToBuilder && segmentCount == 1 && segment is "@")
+                    {
+                        buffer.Write(Constants.GitHeadFile);
+                        writtenToBuilder = true;
+                    }
+                    else if (writtenToBuilder)
                     {
                         span = buffer.GetSpan(1 + segment.Length);
 
@@ -580,6 +589,34 @@ public sealed partial class GitReference : IComparable<GitReference>
         }
 
         return true;
+
+        // Checks a name that has already been normalized
+        static bool IsValidNormalizedName(ReadOnlySpan<char> name)
+        {
+            Debug.Assert(name.Length > 0);
+
+            // Abbreviation for HEAD
+            if (name is "@")
+            {
+                return true;
+            }
+
+            // A leading '^' is allowed, marking a negative refspec
+            if (name[0] == '^')
+            {
+                foreach (char c in name[1..])
+                {
+                    if (!char.IsAsciiLetterUpper(c) && c != '_')
+                    {
+                        return false;
+                    }
+                }
+
+                return name[^1] != '_';
+            }
+
+            return IsAllCapsAndUnderscore(name);
+        }
 
         static bool IsAllCapsAndUnderscore(ReadOnlySpan<char> span)
         {
