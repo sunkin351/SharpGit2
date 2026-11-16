@@ -450,6 +450,20 @@ public class GitPatchNotFoundException : GitPatchException
 }
 
 /// <summary>
+/// A patch doesn't apply to its preimage.
+/// </summary>
+public class GitApplyFailedException : GitPatchException
+{
+    public GitApplyFailedException(string message) : base(message)
+    {
+    }
+
+    public GitApplyFailedException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
 /// Conflicts stopped a checkout (or an operation that checks out).
 /// </summary>
 public class GitCheckoutConflictException : GitException

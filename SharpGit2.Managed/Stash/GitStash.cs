@@ -39,8 +39,6 @@ internal static class GitStash
         GitStashFlags flags,
         IReadOnlyList<string>? paths)
     {
-        ArgumentNullException.ThrowIfNull(stasher);
-
         bool hasPaths = paths is { Count: > 0 };
 
         // The repository must not be bare.

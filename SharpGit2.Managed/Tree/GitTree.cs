@@ -40,17 +40,40 @@ public sealed class GitTree : GitObject
             throw new ArgumentException("Path may not start with '/'!");
         }
 
-        return this.GetEntryByPath(path, path);
+        return this.FindEntryByPath(path, out string? notTreeName)
+            ?? throw new GitTreeException(notTreeName != null
+                ? $"The path up to '{notTreeName}' exists, but is not a tree!"
+                : $"The path '{path}' does not exist in the given tree!");
     }
 
-    private GitTreeEntry GetEntryByPath(ReadOnlySpan<char> path, string originalPath)
+    /// <summary>
+    /// Like <see cref="GetEntryByPath(string)"/>, but a missing path (or one going through something that isn't a tree)
+    /// returns <see langword="false"/> instead of throwing.
+    /// </summary>
+    internal bool TryGetEntryByPath(string path, [NotNullWhen(true)] out GitTreeEntry? entry)
     {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+
+        if (path.StartsWith('/'))
+        {
+            throw new ArgumentException("Path may not start with '/'!");
+        }
+
+        entry = this.FindEntryByPath(path, out _);
+        return entry != null;
+    }
+
+    /// <param name="notTreeName">On failure, the name that exists but isn't a tree, if that's why.</param>
+    private GitTreeEntry? FindEntryByPath(ReadOnlySpan<char> path, out string? notTreeName)
+    {
+        notTreeName = null;
+
         int idx = path.IndexOf('/');
         var name = idx < 0 ? path : path.Slice(0, idx);
 
         if (!GitTreeEntryNames.TryGet(this._nameLookup, name, out var entry))
         {
-            goto EntryDoesNotExist;
+            return null;
         }
 
         if (idx < 0) // Nothing left in the path
@@ -60,7 +83,8 @@ public sealed class GitTree : GitObject
 
         if (!entry.IsTree)
         {
-            throw new GitTreeException($"The path up to '{name}' exists, but is not a tree!");
+            notTreeName = name.ToString();
+            return null;
         }
 
         var nextPath = path[(idx + 1)..];
@@ -70,10 +94,7 @@ public sealed class GitTree : GitObject
             return entry;
         }
 
-        return this.Repository.Objects.LookupTree(in entry.Oid).GetEntryByPath(nextPath, originalPath);
-
-    EntryDoesNotExist:
-        throw new GitTreeException($"The path '{originalPath}' does not exist in the given tree!");
+        return this.Repository.Objects.LookupTree(in entry.Oid).FindEntryByPath(nextPath, out notTreeName);
     }
 
     /// <summary>
