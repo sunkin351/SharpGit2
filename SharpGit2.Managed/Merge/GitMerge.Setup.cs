@@ -30,11 +30,17 @@ internal static partial class GitMerge
 
     private static void WriteRepositoryFile(GitRepository repository, string name, string content, bool append)
     {
+        WriteRepositoryFile(repository, name, Encoding.UTF8.GetBytes(content), append);
+    }
+
+    // Cherry-pick and revert also write MERGE_MSG, with the same mode.
+    internal static void WriteRepositoryFile(GitRepository repository, string name, ReadOnlySpan<byte> content, bool append)
+    {
         var flags = append ? GitFileBuffer.Flags.Append : GitFileBuffer.Flags.CreateLeadingDirectories;
 
         using var file = new GitFileBuffer(Path.Join(repository.RepositoryPath, name), flags, MergeFileMode);
 
-        file.Write(Encoding.UTF8.GetBytes(content));
+        file.Write(content);
         file.Commit();
     }
 

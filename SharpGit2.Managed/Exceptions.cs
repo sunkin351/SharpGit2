@@ -549,6 +549,21 @@ public class GitMergeConflictException : GitMergeException
 }
 
 /// <summary>
+/// A cherry-pick can't be done as asked, like a mainline given for a commit that isn't a merge (or none given for a
+/// merge commit).
+/// </summary>
+public class GitCherryPickException : GitException
+{
+    public GitCherryPickException(string message) : base(message)
+    {
+    }
+
+    public GitCherryPickException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
 /// There is nothing to do: nothing to commit (the new commit would have the same tree as HEAD)
 /// or nothing to stash.
 /// </summary>
