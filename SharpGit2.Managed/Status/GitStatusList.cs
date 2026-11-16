@@ -72,60 +72,7 @@ public sealed class GitStatusList : IReadOnlyList<GitStatusEntry>
     /// </summary>
     internal static GitStatusList Create(GitRepository repository, GitStatusOptions? options)
     {
-        var show = options?.Show ?? GitStatusShow.IndexAndWorkDir;
-        var flags = options?.Flags ?? GitStatusOptionFlags.Defaults;
-
-        // Validate the options
-        if (show is < GitStatusShow.IndexAndWorkDir or > GitStatusShow.WorkDirOnly)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), show, "unknown status 'show' option");
-        }
-
-        if ((flags & GitStatusOptionFlags.NoRefresh) != 0 && (flags & GitStatusOptionFlags.UpdateIndex) != 0)
-        {
-            throw new ArgumentException("updating index from status is not allowed when index refresh is disabled", nameof(options));
-        }
-
-        if (repository.IsBare)
-        {
-            throw new GitBareRepositoryException("cannot status. This operation is not allowed against bare repositories.");
-        }
-
-        var index = repository.Index;
-        GitTree? head = options?.Baseline;
-
-        // Without a HEAD, compare against an empty tree
-        if (head == null)
-        {
-            try
-            {
-                if (GitCheckout.TryLookupHeadTree(repository, out var headTree))
-                {
-                    head = headTree;
-                }
-            }
-            catch (GitReferenceNotFoundException)
-            {
-            }
-        }
-
-        // Refresh the index from disk unless prevented; a failure is ignored
-        if ((flags & GitStatusOptionFlags.NoRefresh) == 0)
-        {
-            try
-            {
-                index.ReadSafely();
-            }
-            catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
-            {
-            }
-        }
-
-        var diffOptions = new GitDiffOptions
-        {
-            Flags = GitDiffOptionFlags.IncludeTypeChange | MapDiffFlags(flags),
-            Pathspec = options?.Pathspec
-        };
+        var (flags, show, index, head, diffOptions) = Prepare(repository, options);
 
         var findOptions = new GitDiffFindOptions { Flags = GitDiffFindFlags.FindForUntracked };
 
@@ -219,6 +166,130 @@ public sealed class GitStatusList : IReadOnlyList<GitStatusEntry>
         return new GitStatusList(headToIndex, indexToWorkDir, entries);
     }
 
+    /// <summary>
+    /// Whether <see cref="Create"/> would make any entry, stopping at the first one: like <c>Create(...).Count &gt; 0</c>
+    /// without generating every delta, finding renames or sorting (none of which changes whether there is an entry).
+    /// </summary>
+    internal static bool HasEntries(GitRepository repository, GitStatusOptions? options)
+    {
+        var (flags, show, index, head, diffOptions) = Prepare(repository, options);
+
+        // With ExcludeSubmodules, a pair is left out only when every side is a submodule, so
+        // there is an entry exactly when some delta isn't a submodule.
+        diffOptions.StopAfter = (flags & GitStatusOptionFlags.ExcludeSubmodules) != 0
+            ? static delta => IsNonSubmodule(delta)
+            : static _ => true;
+
+        // UpdateIndex asks for the stat data of every unchanged file to be written: compare the whole working
+        // directory first, so the index is updated like with Create.
+        bool updateIndex = (flags & GitStatusOptionFlags.UpdateIndex) != 0;
+
+        if (updateIndex && show != GitStatusShow.IndexOnly)
+        {
+            var fullOptions = diffOptions.Clone();
+            fullOptions.StopAfter = null;
+
+            if (AnyIncluded(GitDiff.IndexToWorkDir(repository, index, fullOptions), flags))
+            {
+                return true;
+            }
+        }
+
+        // HEAD to index first: it reads no files, unlike the working directory comparison
+        if (show != GitStatusShow.WorkDirOnly && AnyIncluded(GitDiff.TreeToIndex(repository, head, index, diffOptions), flags))
+        {
+            return true;
+        }
+
+        return !updateIndex
+            && show != GitStatusShow.IndexOnly
+            && AnyIncluded(GitDiff.IndexToWorkDir(repository, index, diffOptions), flags);
+
+        static bool AnyIncluded(GitDiff diff, GitStatusOptionFlags flags)
+        {
+            if ((flags & GitStatusOptionFlags.ExcludeSubmodules) == 0)
+            {
+                return diff.Count > 0;
+            }
+
+            foreach (var delta in diff)
+            {
+                if (IsNonSubmodule(delta))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Starts making the status list: validates the options, finds the HEAD tree, refreshes the index and makes the
+    /// diff options.
+    /// </summary>
+    private static (GitStatusOptionFlags Flags, GitStatusShow Show, GitIndex Index, GitTree? Head, GitDiffOptions DiffOptions) Prepare(
+        GitRepository repository,
+        GitStatusOptions? options)
+    {
+        var show = options?.Show ?? GitStatusShow.IndexAndWorkDir;
+        var flags = options?.Flags ?? GitStatusOptionFlags.Defaults;
+
+        // Validate the options
+        if (show is < GitStatusShow.IndexAndWorkDir or > GitStatusShow.WorkDirOnly)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), show, "unknown status 'show' option");
+        }
+
+        if ((flags & GitStatusOptionFlags.NoRefresh) != 0 && (flags & GitStatusOptionFlags.UpdateIndex) != 0)
+        {
+            throw new ArgumentException("updating index from status is not allowed when index refresh is disabled", nameof(options));
+        }
+
+        if (repository.IsBare)
+        {
+            throw new GitBareRepositoryException("cannot status. This operation is not allowed against bare repositories.");
+        }
+
+        var index = repository.Index;
+        GitTree? head = options?.Baseline;
+
+        // Without a HEAD, compare against an empty tree
+        if (head == null)
+        {
+            try
+            {
+                if (GitCheckout.TryLookupHeadTree(repository, out var headTree))
+                {
+                    head = headTree;
+                }
+            }
+            catch (GitReferenceNotFoundException)
+            {
+            }
+        }
+
+        // Refresh the index from disk unless prevented; a failure is ignored
+        if ((flags & GitStatusOptionFlags.NoRefresh) == 0)
+        {
+            try
+            {
+                index.ReadSafely();
+            }
+            catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        var diffOptions = new GitDiffOptions
+        {
+            Flags = GitDiffOptionFlags.IncludeTypeChange | MapDiffFlags(flags),
+            Pathspec = options?.Pathspec
+        };
+
+        return (flags, show, index, head, diffOptions);
+    }
+
     private static GitDiffOptionFlags MapDiffFlags(GitStatusOptionFlags flags)
     {
         var result = GitDiffOptionFlags.Normal;
@@ -279,18 +350,15 @@ public sealed class GitStatusList : IReadOnlyList<GitStatusEntry>
     // Whether the pair is included with ExcludeSubmodules: false only when every valid mode is a gitlink
     private static bool IsIncluded(GitDiffDelta? headToIndex, GitDiffDelta? indexToWorkDir)
     {
-        return IsNonSubmodule(headToIndex) || IsNonSubmodule(indexToWorkDir);
+        return (headToIndex != null && IsNonSubmodule(headToIndex))
+            || (indexToWorkDir != null && IsNonSubmodule(indexToWorkDir));
+    }
 
-        static bool IsNonSubmodule(GitDiffDelta? delta)
-        {
-            if (delta == null)
-            {
-                return false;
-            }
-
-            return (delta.Status != GitDeltaType.Added && delta.OldFile.Mode != GitFileMode.Commit)
-                || (delta.Status != GitDeltaType.Deleted && delta.NewFile.Mode != GitFileMode.Commit);
-        }
+    // One side of IsIncluded: whether a valid mode of the delta isn't a gitlink
+    private static bool IsNonSubmodule(GitDiffDelta delta)
+    {
+        return (delta.Status != GitDeltaType.Added && delta.OldFile.Mode != GitFileMode.Commit)
+            || (delta.Status != GitDeltaType.Deleted && delta.NewFile.Mode != GitFileMode.Commit);
     }
 
     // Maps the HEAD-to-index delta to status flags

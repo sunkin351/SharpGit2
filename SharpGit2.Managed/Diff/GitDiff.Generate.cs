@@ -1122,6 +1122,9 @@ public sealed partial class GitDiff
         info.NewItem = IteratorCurrent(newIterator);
 
         // Run the iterators, building the deltas
+        var stopAfter = diff.options.StopAfter;
+        int stopChecked = 0;
+
         while (info.OldItem != null || info.NewItem != null)
         {
             options?.Progress?.Invoke(diff, info.OldItem?.Path, info.NewItem?.Path);
@@ -1145,11 +1148,31 @@ public sealed partial class GitDiff
                 // The paths match: a MODIFIED record (or an ADDED and DELETED pair if the type changed)
                 diff.HandleMatchedItem(info);
             }
+
+            // Stop once a wanted delta is made. The deltas are checked after each step, as a step can still change or remove
+            // the delta it added (like an untracked directory found to hold only ignored files).
+            if (stopAfter != null && StopRequested(diff.deltas, ref stopChecked, stopAfter))
+            {
+                break;
+            }
         }
 
         diff.statCalls += oldIterator.StatCalls + newIterator.StatCalls;
 
         return diff;
+    }
+
+    private static bool StopRequested(List<GitDiffDelta> deltas, ref int checkedCount, Predicate<GitDiffDelta> stopAfter)
+    {
+        for (; checkedCount < deltas.Count; checkedCount++)
+        {
+            if (stopAfter(deltas[checkedCount]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

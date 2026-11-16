@@ -22,6 +22,28 @@ public partial class GitRepository
     public GitStatusList GetStatus(GitStatusOptions? options = null) => GitStatusList.Create(this, options);
 
     /// <summary>
+    /// Whether <see cref="GetStatus"/> with the same options would return any entry, but faster: it stops
+    /// at the first change, compares HEAD with the index before looking at the working directory, and skips rename
+    /// detection and sorting.
+    /// </summary>
+    /// <param name="options">
+    /// Like <see cref="GetStatus"/>; <see langword="null"/> for <see cref="GitStatusOptionFlags.Defaults"/>, which
+    /// include ignored files. To ask "is anything uncommitted?" like an empty <c>git status --porcelain</c>, pass
+    /// <see cref="GitStatusOptionFlags.IncludeUntracked"/> alone (untracked directories that hold only ignored files
+    /// aren't reported, so recursing into them changes nothing here).
+    /// </param>
+    /// <remarks>
+    /// With <see cref="GitStatusOptionFlags.UpdateIndex"/>, the whole working directory is still compared, so the
+    /// index is updated like with <see cref="GetStatus"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="GitStatusOptions.Show"/> is unknown.</exception>
+    /// <exception cref="ArgumentException">
+    /// <see cref="GitStatusOptionFlags.UpdateIndex"/> is combined with <see cref="GitStatusOptionFlags.NoRefresh"/>.
+    /// </exception>
+    /// <exception cref="GitBareRepositoryException">The repository is bare.</exception>
+    public bool HasStatusEntries(GitStatusOptions? options = null) => GitStatusList.HasEntries(this, options);
+
+    /// <summary>
     /// The status of one file. Ignored and untracked files are included, inside ignored or untracked directories too.
     /// </summary>
     /// <param name="path">The path of the file, relative to the working directory.</param>

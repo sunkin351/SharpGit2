@@ -77,5 +77,10 @@ public sealed class GitDiffOptions
     /// <summary>The virtual directory of new file names in patches; <see langword="null"/> for <c>b/</c>.</summary>
     public string? NewPrefix { get; set; }
 
+    /// <summary>
+    /// Stops generating the diff after the step that made a delta this returns <see langword="true"/> for.
+    /// </summary>
+    internal Predicate<GitDiffDelta>? StopAfter { get; set; }
+
     internal GitDiffOptions Clone() => (GitDiffOptions)this.MemberwiseClone();
 }
