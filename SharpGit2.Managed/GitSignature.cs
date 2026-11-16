@@ -196,6 +196,12 @@ public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFor
             $"A signature's time cannot be before {DateTimeOffset.UnixEpoch.UtcDateTime:G} UTC (the Unix epoch), because git stores times as seconds since then.");
     }
 
+    /// <summary>
+    /// Whether <paramref name="value"/> can be a name or email of a new signature: once crud is trimmed it is not
+    /// empty, and it contains no <c>&lt;</c>, <c>&gt;</c>, newline or NUL.
+    /// </summary>
+    internal static bool IsValidPart(ReadOnlySpan<char> value) => TryNormalizePart(value, out _);
+
     private static bool TryNormalizePart(ReadOnlySpan<char> value, out ReadOnlySpan<char> normalized)
     {
         // Angle brackets are rejected before trimming, so "<name>" is invalid rather than becoming "name".
@@ -532,30 +538,27 @@ public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFor
     [GeneratedRegex("^[^<>]+<[^<>]+>( ?[0-9]+( +[+-][0-9]{4})?)?$")]
     private static partial Regex GetSignatureRegex();
 
+    /// <summary>
+    /// Creates a signature with the current local time.
+    /// </summary>
+    /// <remarks>
+    /// The time is truncated to whole seconds, so the signature equals the one read back from the object it is
+    /// written to.
+    /// </remarks>
+    /// <inheritdoc cref="GitSignature(string, string, DateTimeOffset)" path="/exception"/>
     public static GitSignature Now(string name, string email)
     {
-        return new GitSignature(name, email, DateTimeOffset.Now);
+        return new GitSignature(name, email, CurrentTime());
     }
 
-    public static GitSignature? Default(GitRepository repo)
+    /// <summary>
+    /// The current local time, truncated to whole seconds.
+    /// </summary>
+    internal static DateTimeOffset CurrentTime()
     {
-        var config = repo.GetConfigSnapshot();
+        var now = DateTimeOffset.Now;
 
-        string? name = config?.GetString("user.name");
-
-        if (name == null)
-        {
-            return null;
-        }
-
-        string? email = config!.GetString("user.email");
-
-        if (email == null)
-        {
-            return null;
-        }
-
-        return Now(name, email);
+        return now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond));
     }
 
     public override string ToString()

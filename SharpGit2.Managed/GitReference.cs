@@ -200,7 +200,7 @@ public sealed partial class GitReference : IComparable<GitReference>
 
         var repo = database.Repository;
 
-        var signature = LogSignature(repo);
+        var signature = repo.GetLogSignature();
 
         newName = ReferenceNormalizeForRepo(repo, newName, true);
 
@@ -299,16 +299,6 @@ public sealed partial class GitReference : IComparable<GitReference>
     {
         return this.Database ?? throw new InvalidOperationException(
             "Reference was not initialized properly! (Not associated with a reference database, this is a bug inside SharpGit2)");
-    }
-
-    internal static GitSignature LogSignature(GitRepository repo)
-    {
-        if (repo is { IdentityName: { Length: > 0 } name, IdentityEmail: { Length: > 0 } email })
-        {
-            return GitSignature.Now(name, email);
-        }
-
-        return GitSignature.Default(repo) ?? GitSignature.Now("unknown", "unknown");
     }
 
     public static bool IsReferenceNameValid(string referenceName)

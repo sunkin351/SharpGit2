@@ -14,7 +14,7 @@ public partial class GitRepository
         bool force,
         string? logMessage = null)
     {
-        var who = GitReference.LogSignature(this);
+        var who = this.GetLogSignature();
 
         return this.CreateReference(referenceName, in id, force, who, logMessage);
     }
@@ -25,7 +25,7 @@ public partial class GitRepository
         bool force,
         string? logMessage = null)
     {
-        var who = GitReference.LogSignature(this);
+        var who = this.GetLogSignature();
 
         return this.CreateReference(referenceName, symbolicTarget, force, who, logMessage);
     }
@@ -37,7 +37,7 @@ public partial class GitRepository
         in GitObjectID oldId,
         string? logMessage = null)
     {
-        var who = GitReference.LogSignature(this);
+        var who = this.GetLogSignature();
 
         return this.CreateReference(referenceName, in id, force, who, logMessage, in oldId);
     }
@@ -49,7 +49,7 @@ public partial class GitRepository
         string oldTarget,
         string? logMessage = null)
     {
-        var who = GitReference.LogSignature(this);
+        var who = this.GetLogSignature();
 
         return this.CreateReference(referenceName, symbolicTarget, force, who, logMessage, oldTarget);
     }
@@ -174,7 +174,7 @@ public partial class GitRepository
         GitSignature? signature,
         string logMessage)
     {
-        var who = signature ?? GitReference.LogSignature(this);
+        var who = signature ?? this.GetLogSignature();
 
         var database = this.ReferenceDatabase;
 
@@ -204,7 +204,7 @@ public partial class GitRepository
     {
         var commit = (GitCommit)this.ObjectLookup(in id, GitObjectType.Commit);
         var reflogMessage =
-            $"{operation ?? "commit"}{commit.Parents.Length switch { 0 => " (initial)", 1 => "", _ => " (merge)" }}: {commit.Summary}";
+            $"{operation ?? "commit"}{commit.Parents.Length switch { 0 => " (initial)", 1 => "", _ => " (merge)" }}: {commit.GetReflogSummary()}";
 
         var who = commit.Committer;
 

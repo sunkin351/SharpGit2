@@ -1,6 +1,4 @@
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Text;
 
 using BitFaster.Caching.Lru;
 
@@ -164,75 +162,5 @@ public partial class GitRepository
         }
 
         return this.TryObjectLookup(in fullId, type, out obj);
-    }
-
-    internal GitObjectID CreateCommitInternal(
-        string? updateRef,
-        GitSignature author,
-        GitSignature committer,
-        string message,
-        Encoding? messageEncoding,
-        in GitObjectID tree,
-        ReadOnlySpan<GitObjectID> parents,
-        bool validate)
-    {
-        messageEncoding ??= Encoding.UTF8;
-
-        if (messageEncoding.GetByteCount(['\0']) != 1)
-        {
-            throw new ArgumentException("The chosen message encoding is not applicable to git commit messages!");
-        }
-
-        GitReference? reference = null;
-
-        if (updateRef != null)
-        {
-            reference = this.ReferenceLookupResolved(updateRef, 10);
-
-            Debug.Assert(reference == null || reference.ReferenceType == GitReferenceType.Direct);
-        }
-
-        this.ValidateTreeAndParents(in tree, parents, reference, validate);
-
-        using var buffer = new ArrayPoolBufferWriter<byte>();
-
-        GitCommit.WriteCommitData(buffer, author, committer, message, messageEncoding, in tree, parents);
-
-        var odb = this.ObjectDatabase;
-
-        odb.Freshen(in tree);
-
-        var commitId = odb.Write(buffer.WrittenSpan, GitObjectType.Commit);
-
-        if (updateRef != null)
-        {
-            this.ReferenceUpdateForCommit(reference, updateRef, in commitId, "commit");
-        }
-
-        return commitId;
-    }
-
-    private void ValidateTreeAndParents(in GitObjectID tree, ReadOnlySpan<GitObjectID> parents, GitReference? currentTip, bool validate)
-    {
-        if (validate)
-        {
-            if (!this.IsValidObjectId(in tree, GitObjectType.Tree))
-            {
-                throw new ArgumentException("Tree object id is not valid!");
-            }
-
-            for (int i = 0; i < parents.Length; ++i)
-            {
-                if (!this.IsValidObjectId(in parents[i], GitObjectType.Commit))
-                {
-                    throw new ArgumentException("Parent object id is not valid!");
-                }
-            }
-        }
-
-        if (currentTip != null && (parents.Length == 0 || !GitObjectID.Equals(in currentTip.DirectTarget, in parents[0])))
-        {
-            throw new ArgumentException($"Current tip of branch '{currentTip.ReferenceName}' does not match the first parent in the commit parent list.");
-        }
     }
 }

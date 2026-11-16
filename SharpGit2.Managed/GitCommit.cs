@@ -65,7 +65,7 @@ public sealed class GitCommit : GitObject
     }
 
     // A decoder that fails on invalid bytes instead of replacing them, or null when the encoding isn't available.
-    private static Encoding? TryGetStrictEncoding(string encodingName)
+    internal static Encoding? TryGetStrictEncoding(string encodingName)
     {
         if (string.Equals(encodingName, "utf-8", StringComparison.OrdinalIgnoreCase)
             || string.Equals(encodingName, "utf8", StringComparison.OrdinalIgnoreCase))
@@ -222,6 +222,34 @@ public sealed class GitCommit : GitObject
     internal static bool IsValid(ReadOnlySpan<byte> data, GitObjectIDType oidType)
     {
         return TryParse(data, oidType, null, out _);
+    }
+
+    /// <summary>
+    /// Checks that <paramref name="data"/> is a well-formed commit and reads its tree and parents, without creating a
+    /// <see cref="GitCommit"/> (for raw commit contents that aren't in the object database yet).
+    /// </summary>
+    internal static bool TryParseTreeAndParents(
+        ReadOnlySpan<byte> data,
+        GitObjectIDType oidType,
+        out GitObjectID tree,
+        out GitObjectID[] parents)
+    {
+        if (!IsValid(data, oidType) || !TryParseOidHeader(ref data, "tree "u8, oidType, out tree))
+        {
+            tree = default;
+            parents = [];
+            return false;
+        }
+
+        var list = new List<GitObjectID>();
+
+        while (TryParseOidHeader(ref data, "parent "u8, oidType, out var parent))
+        {
+            list.Add(parent);
+        }
+
+        parents = [.. list];
+        return true;
     }
 
     /// <summary>
@@ -456,20 +484,19 @@ public sealed class GitCommit : GitObject
         return true;
     }
 
-    internal static void WriteCommitData(
+    /// <summary>
+    /// Writes the header lines of a new commit, up to but not including the blank line before the message.
+    /// The caller validates every argument.
+    /// </summary>
+    internal static void WriteCommitHeader(
         IBufferWriter<byte> destination,
         GitSignature author,
         GitSignature committer,
-        string? message,
-        Encoding messageEncoding,
+        string? encodingName,
         in GitObjectID tree,
-        ReadOnlySpan<GitObjectID> parents)
+        ReadOnlySpan<GitObjectID> parents,
+        IReadOnlyList<GitCommitHeader>? extraHeaders)
     {
-        ArgumentNullException.ThrowIfNull(destination);
-
-        author.ThrowIfNotWritable(nameof(author));
-        committer.ThrowIfNotWritable(nameof(committer));
-
         WriteOidHeader(destination, "tree "u8, in tree);
 
         for (int i = 0; i < parents.Length; ++i)
@@ -480,27 +507,145 @@ public sealed class GitCommit : GitObject
         author.WriteToBuffer("author "u8, destination);
         committer.WriteToBuffer("committer "u8, destination);
 
-        if (message != null && !string.Equals(messageEncoding.WebName, "utf-8", StringComparison.OrdinalIgnoreCase))
+        if (encodingName != null)
         {
-            destination.Write("encoding "u8);
+            WriteHeaderField(destination, "encoding", encodingName);
+        }
 
-            Encoding.UTF8.GetBytes(messageEncoding.WebName, destination);
+        if (extraHeaders != null)
+        {
+            for (int i = 0; i < extraHeaders.Count; ++i)
+            {
+                WriteHeaderField(destination, extraHeaders[i].Field, extraHeaders[i].Value);
+            }
+        }
+    }
 
-            var span = destination.GetSpan(2);
-            span[1] = (byte)'\n'; // Reverse order to allow the JIT to skip the second bounds check
-            span[0] = (byte)'\n';
-            destination.Advance(2);
+    /// <summary>
+    /// Formats a header field: <c>&lt;field&gt; &lt;value&gt;\n</c>, with every newline in the value
+    /// followed by a space to mark a continuation line.
+    /// </summary>
+    /// <remarks>
+    /// Like git, a newline that ends the value ends the header line, instead of starting an empty continuation line.
+    /// Signatures made by gpg or ssh end with a newline.
+    /// </remarks>
+    internal static void WriteHeaderField(IBufferWriter<byte> destination, string field, string value)
+    {
+        Encoding.UTF8.GetBytes(field, destination);
+        destination.Write(" "u8);
+
+        var remaining = value.AsSpan();
+
+        if (remaining.EndsWith('\n'))
+        {
+            remaining = remaining[..^1];
+        }
+
+        int lf;
+
+        while ((lf = remaining.IndexOf('\n')) >= 0)
+        {
+            Encoding.UTF8.GetBytes(remaining[..lf], destination);
+            destination.Write("\n "u8);
+            remaining = remaining[(lf + 1)..];
+        }
+
+        Encoding.UTF8.GetBytes(remaining, destination);
+        destination.Write("\n"u8);
+    }
+
+    /// <summary>
+    /// <see cref="WriteHeaderField(IBufferWriter{byte}, string, string)"/> for a value given as bytes.
+    /// </summary>
+    internal static void WriteHeaderField(IBufferWriter<byte> destination, string field, ReadOnlySpan<byte> value)
+    {
+        Encoding.UTF8.GetBytes(field, destination);
+        destination.Write(" "u8);
+
+        if (value.EndsWith((byte)'\n'))
+        {
+            value = value[..^1];
+        }
+
+        int lf;
+
+        while ((lf = value.IndexOf((byte)'\n')) >= 0)
+        {
+            destination.Write(value[..lf]);
+            destination.Write("\n "u8);
+            value = value[(lf + 1)..];
+        }
+
+        destination.Write(value);
+        destination.Write("\n"u8);
+    }
+
+    /// <summary>
+    /// Throws if <paramref name="header"/> can't be written into a new commit; see <see cref="GitCommitHeader"/>.
+    /// </summary>
+    internal static void ValidateExtraHeader(GitCommitHeader header, string fieldParamName, string valueParamName)
+    {
+        if (header.Field is null)
+        {
+            throw new ArgumentNullException(fieldParamName, "A commit header's field can not be null.");
+        }
+
+        if (header.Value is null)
+        {
+            throw new ArgumentNullException(valueParamName, "A commit header's value can not be null.");
+        }
+
+        if (header.Field.Length == 0 || header.Field.AsSpan().IndexOfAny(" \n\0") >= 0)
+        {
+            throw new ArgumentException(
+                $"The commit header field '{header.Field}' is empty or contains a space, newline or NUL.", fieldParamName);
+        }
+
+        if (header.Field is "tree" or "parent" or "author" or "committer" or "encoding")
+        {
+            throw new ArgumentException(
+                $"The commit header field '{header.Field}' is reserved by the commit format.", fieldParamName);
+        }
+
+        if (header.Value.Contains('\0'))
+        {
+            throw new ArgumentException($"The value of the commit header '{header.Field}' contains a NUL.", valueParamName);
+        }
+    }
+
+    /// <summary>
+    /// The bytes of this commit's message as they are stored, without the leading newlines.
+    /// <see cref="Message"/> keeps those.
+    /// </summary>
+    internal ReadOnlySpan<byte> GetMessageBytesWithoutLeadingNewlines()
+    {
+        ReadOnlySpan<byte> message;
+
+        if (this.Message is byte[] bytes)
+        {
+            message = bytes;
         }
         else
         {
-            destination.GetSpan(1)[0] = (byte)'\n';
-            destination.Advance(1);
+            var odbObject = this.Repository.ObjectDatabase.Read(in this.Oid)
+                ?? throw new GitObjectNotFoundException($"The commit '{this.ObjectID}' could not be read.");
+
+            var data = odbObject.ObjectData;
+            int end = data.IndexOf("\n\n"u8);
+
+            message = end < 0 ? [] : data[(end + 2)..];
         }
 
-        if (message != null)
-        {
-            messageEncoding.GetBytes(message, destination);
-        }
+        return message.TrimStart((byte)'\n');
+    }
+
+    /// <summary>
+    /// The summary for reflog messages. Unlike <see cref="Summary"/>, this never throws: an undecodable message is
+    /// still summarized (here as UTF-8, with replacement characters).
+    /// </summary>
+    internal string GetReflogSummary()
+    {
+        return this.Message is byte[] bytes ? GetSummary(Encoding.UTF8.GetString(bytes)) : this.Summary;
     }
 
     public GitCommit GetParent(int index)

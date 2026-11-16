@@ -140,6 +140,29 @@ internal static class GitDate
     }
 
     /// <summary>
+    /// Parses an absolute date and its UTC offset in minutes, rejecting approximate dates ("yesterday"). This matches
+    /// git's parsing of the dates in <c>GIT_AUTHOR_DATE</c> and <c>GIT_COMMITTER_DATE</c>.
+    /// </summary>
+    internal static bool TryParseAbsolute(ReadOnlySpan<char> date, out long timestamp, out int offset)
+    {
+        return TryParseAbsolute(date, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), TimeZoneInfo.Local, out timestamp, out offset);
+    }
+
+    /// <summary>
+    /// <see cref="TryParseAbsolute(ReadOnlySpan{char}, out long, out int)"/> with a given current time (in seconds
+    /// since the epoch) and local time zone.
+    /// </summary>
+    internal static bool TryParseAbsolute(ReadOnlySpan<char> date, long now, TimeZoneInfo timeZone, out long timestamp, out int offset)
+    {
+        ArgumentNullException.ThrowIfNull(timeZone);
+
+        var str = new char[date.Length + 1];
+        date.CopyTo(str);
+
+        return ParseDateBasic(str, new Context(now, timeZone), out timestamp, out offset);
+    }
+
+    /// <summary>
     /// <see cref="TryOffsetParse(ReadOnlySpan{char}, out long, out int)"/> with a given current time (in seconds since
     /// the epoch) and local time zone.
     /// </summary>

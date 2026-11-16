@@ -533,3 +533,32 @@ public class GitMergeConflictException : GitMergeException
     {
     }
 }
+
+/// <summary>
+/// There is nothing to do: nothing to commit (the new commit would have the same tree as HEAD)
+/// or nothing to stash.
+/// </summary>
+public class GitUnchangedException : GitException
+{
+    public GitUnchangedException(string message) : base(message)
+    {
+    }
+
+    public GitUnchangedException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// There are uncommitted changes (in the index) that an operation needs to be absent, like applying a stash.
+/// </summary>
+public class GitUncommittedException : GitException
+{
+    public GitUncommittedException(string message) : base(message)
+    {
+    }
+
+    public GitUncommittedException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}

@@ -172,7 +172,7 @@ public sealed class GitTransaction : IDisposable
             node.Signature = signature;
         }
 
-        node.Signature ??= GitReference.LogSignature(this.Repo);
+        node.Signature ??= this.Repo.GetLogSignature();
 
         if (message != null)
         {
@@ -209,7 +209,7 @@ public sealed class GitTransaction : IDisposable
             node.Signature = signature;
         }
 
-        node.Signature ??= GitReference.LogSignature(this.Repo);
+        node.Signature ??= this.Repo.GetLogSignature();
 
         if (message != null)
         {
