@@ -11,27 +11,37 @@ namespace SharpGit2.Managed.Worktree;
 /// <summary>
 /// What <see cref="GitWorktree.Prune"/> and <see cref="GitWorktree.IsPrunable"/> allow.
 /// </summary>
+/// <remarks>
+/// Pruning always needs the worktree's git directory (<c>.git/worktrees/&lt;name&gt;</c>) to still exist in the parent
+/// repository; these flags only lift the other checks. The worktree's branch is never deleted.
+/// </remarks>
 [Flags]
 [PublicAPI]
 public enum GitWorktreePruneFlags
 {
     /// <summary>
-    /// Only a worktree that isn't valid (see <see cref="GitWorktree.Validate"/>) and isn't locked is pruned.
+    /// No overrides: only a worktree that isn't valid (see <see cref="GitWorktree.Validate"/>), such as one whose
+    /// working directory was deleted, and isn't locked (see <see cref="GitWorktree.Lock"/>) is pruned. Only its git
+    /// directory is deleted.
     /// </summary>
     None = 0,
 
     /// <summary>
-    /// Prune the worktree even if it's valid.
+    /// Prune the worktree even if it's valid. Without <see cref="WorkingTree"/>,
+    /// its working directory is left behind, no longer a worktree.
     /// </summary>
     Valid = 1,
 
     /// <summary>
-    /// Prune the worktree even if it's locked.
+    /// Prune the worktree even if it's locked; the lock is deleted with the git
+    /// directory.
     /// </summary>
     Locked = 2,
 
     /// <summary>
-    /// Also delete the worktree's working directory, if it still exists.
+    /// Also delete the worktree's working directory, with everything in it, including uncommitted changes and
+    /// untracked files. The directory is only deleted if its ".git" file still exists, so a directory that is no longer
+    /// the worktree's isn't touched.
     /// </summary>
     WorkingTree = 4
 }

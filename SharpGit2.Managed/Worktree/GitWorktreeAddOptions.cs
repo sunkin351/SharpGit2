@@ -19,6 +19,10 @@ public sealed class GitWorktreeAddOptions
     /// Without <see cref="Reference"/>: whether to check out the existing local branch named like the worktree, instead
     /// of failing because a branch with that name exists. Ignored when there's no such branch.
     /// </summary>
+    /// <remarks>
+    /// Like git, a failed <see cref="GitRepository.WorktreeCollection.Add"/> keeps the branch it created, so a retry with
+    /// the same name needs this (or the branch deleted first).
+    /// </remarks>
     public bool CheckoutExisting { get; set; }
 
     /// <summary>

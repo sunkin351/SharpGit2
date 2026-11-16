@@ -76,6 +76,7 @@ public partial class GitRepository
             var headRef = this.GetHead()
                           ?? throw new GitWorktreeException("Head does not point to a commit!");
             var commit = this.Objects.LookupCommit(in headRef.DirectTarget);
+            // Like git, this branch is kept if the add fails below; only the directories are cleaned up
             reference = this.BranchCreate(name, commit, false);
         }
 
@@ -95,44 +96,74 @@ public partial class GitRepository
         gitdir = Path.Combine(gitdir, name);
         FileSystemHelpers.CreateDirectory(gitdir, _755, DirectoryCreateOptions.Exclusive);
 
-        gitdir = PrettifyPath_Directory(gitdir, null);
-
-        FileSystemHelpers.CreateDirectory(path, _755, DirectoryCreateOptions.Exclusive);
-
-        string worktreeDirectory = PrettifyPath_Directory(path, null);
-
-        if (options.Lock)
+        // Like git, on any failure remove the directories created so far (git's "junk" directories). A leftover
+        // ".git/worktrees/<name>" would make every retry with the same name fail, whatever its path.
+        string? createdWorkingDirectory = null;
+        try
         {
-            const UnixFileMode _644 = UnixFileMode.OtherRead | UnixFileMode.GroupRead | UnixFileMode.UserWrite | UnixFileMode.UserRead;
+            gitdir = PrettifyPath_Directory(gitdir, null);
 
-            FileSystemHelpers.CreateEmptyFile(Path.Combine(gitdir, Constants.WorktreeLockFile), _644);
-        }
+            FileSystemHelpers.CreateDirectory(path, _755, DirectoryCreateOptions.Exclusive);
+            createdWorkingDirectory = path;
 
-        // These files are created exclusively: an existing file is an error
-        WriteWorktreeFile(worktreeDirectory, Constants.DotGit, $"gitdir: {gitdir}\n");
+            string worktreeDirectory = PrettifyPath_Directory(path, null);
 
-        WriteWorktreeFile(gitdir, Constants.CommonDirFile, PrettifyPath_Directory(this.CommonDirectory, null) + "\n");
-
-        WriteWorktreeFile(gitdir, Constants.GitDirFile, GitPath.PosixJoin(worktreeDirectory, Constants.DotGit) + "\n");
-
-        // The ref skeleton that makes the directory look like a git directory, whatever the ref format
-        CreateInvalidHead(gitdir);
-        FileSystemHelpers.CreateDirectory(Path.Combine(gitdir, Constants.RefsDir), _755, DirectoryCreateOptions.Exclusive);
-
-        using (var wt = Open(worktreeDirectory))
-        {
-            // The worktree's reference database sets up HEAD (a reftable worktree gets its own stack)
-            wt.ReferenceDatabase.Initialize(reference.ReferenceName, Constants.FileModeAllPermissions,
-                ReferenceDatabaseBackendInitFlags.IsWorktree | ReferenceDatabaseBackendInitFlags.ForceHead);
-
-            // A canceled checkout throws, so the catch below removes the directories created so far
-            if (!wt.CheckoutHead(options.CheckoutOptions))
+            if (options.Lock)
             {
-                throw new OperationCanceledException("the checkout was canceled by the notify callback");
+                const UnixFileMode _644 = UnixFileMode.OtherRead | UnixFileMode.GroupRead | UnixFileMode.UserWrite | UnixFileMode.UserRead;
+
+                FileSystemHelpers.CreateEmptyFile(Path.Combine(gitdir, Constants.WorktreeLockFile), _644);
             }
+
+            // These files are created exclusively: an existing file is an error
+            WriteWorktreeFile(worktreeDirectory, Constants.DotGit, $"gitdir: {gitdir}\n");
+
+            WriteWorktreeFile(gitdir, Constants.CommonDirFile, PrettifyPath_Directory(this.CommonDirectory, null) + "\n");
+
+            WriteWorktreeFile(gitdir, Constants.GitDirFile, GitPath.PosixJoin(worktreeDirectory, Constants.DotGit) + "\n");
+
+            // The ref skeleton that makes the directory look like a git directory, whatever the ref format
+            CreateInvalidHead(gitdir);
+            FileSystemHelpers.CreateDirectory(Path.Combine(gitdir, Constants.RefsDir), _755, DirectoryCreateOptions.Exclusive);
+
+            using (var wt = Open(worktreeDirectory))
+            {
+                // The worktree's reference database sets up HEAD (a reftable worktree gets its own stack)
+                wt.ReferenceDatabase.Initialize(reference.ReferenceName, Constants.FileModeAllPermissions,
+                    ReferenceDatabaseBackendInitFlags.IsWorktree | ReferenceDatabaseBackendInitFlags.ForceHead);
+
+                // A canceled checkout throws, and the catch below removes what was created so far
+                if (!wt.CheckoutHead(options.CheckoutOptions))
+                {
+                    throw new OperationCanceledException("the checkout was canceled by the notify callback");
+                }
+            }
+        }
+        catch
+        {
+            RemoveFailedWorktreeDirectory(createdWorkingDirectory);
+            RemoveFailedWorktreeDirectory(gitdir);
+            throw;
         }
 
         return this.WorktreeLookup(name)!;
+    }
+
+    // Best effort, like git's cleanup of its junk directories: the original error is the one reported
+    private static void RemoveFailedWorktreeDirectory(string? directory)
+    {
+        if (directory == null)
+        {
+            return;
+        }
+
+        try
+        {
+            FileSystemHelpers.RemoveDirectoryRecursive(directory, null, DirectoryRemoveOptions.RemoveFiles);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or GitOSException)
+        {
+        }
     }
 
     private static readonly FileStreamOptions _worktreeFileOptions = new()

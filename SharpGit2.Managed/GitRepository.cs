@@ -1154,6 +1154,17 @@ public sealed partial class GitRepository : IDisposable
         /// Creates the worktree <paramref name="name"/> with its working directory at <paramref name="path"/>, which
         /// must not exist, and checks out its branch there.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A failed add removes the directories it created, like git does: the worktree's git directory in ".git/worktrees/"
+        /// and its working directory. The name can then be reused.
+        /// </para>
+        /// <para>
+        /// The branch is created before anything else, and, like git, a failed add <b>keeps</b> a branch it created.
+        /// Retrying with the same name and no <see cref="GitWorktreeAddOptions.Reference"/> then fails because that branch
+        /// exists, unless <see cref="GitWorktreeAddOptions.CheckoutExisting"/> is set (or the branch is deleted first).
+        /// </para>
+        /// </remarks>
         /// <param name="name">The name of the worktree, a single path component (like git, which names it after the last
         /// component of the path).</param>
         /// <param name="path">The working directory to create.</param>

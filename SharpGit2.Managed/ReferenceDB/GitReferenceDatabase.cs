@@ -172,7 +172,17 @@ public sealed class GitReferenceDatabase : IDisposable
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
 
-        return this.ThrowIfBackendNotSet().EnumerateReferences(glob);
+        return Associate(this, this.ThrowIfBackendNotSet().EnumerateReferences(glob));
+
+        // The reference gets the database of the iterator that produced it.
+        static IEnumerable<GitReference> Associate(GitReferenceDatabase database, IEnumerable<GitReference> references)
+        {
+            foreach (var reference in references)
+            {
+                reference.Database = database;
+                yield return reference;
+            }
+        }
     }
 
     internal IEnumerable<string> EnumerateReferenceNames(string? glob)

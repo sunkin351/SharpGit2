@@ -244,6 +244,11 @@ public class WorktreeTests : WorktreeTestBase
         Assert.Throws<OperationCanceledException>(() => this.Repository!.Worktrees.Add("worktree-canceled", path, options));
 
         Assert.False(File.Exists(Path.Combine(path, "README")));
+
+        // Like git, the failed add removes what it created
+        Assert.False(Path.Exists(path));
+        Assert.False(Path.Exists(Path.Combine(this.Repository!.CommonDirectory!, "worktrees", "worktree-canceled")));
+        Assert.Null(this.Repository.Worktrees.Lookup("worktree-canceled"));
     }
 
     [Fact]
@@ -275,6 +280,27 @@ public class WorktreeTests : WorktreeTestBase
         {
             Assert.False(Path.Exists(Path.Combine(this.Worktree!.RepositoryPath, file)));
         }
+    }
+
+    [Fact]
+    public void AddToExistingPathCanBeRetriedWithAnotherPath()
+    {
+        // Like git, the failed add removes the worktree's git directory and leaves the existing path alone
+        string existing = this.RelativeToWorkdir("../worktree-existing");
+        Directory.CreateDirectory(existing);
+        File.WriteAllText(Path.Combine(existing, "keep"), "keep");
+
+        Assert.ThrowsAny<Exception>(() => this.Repository!.Worktrees.Add("worktree-retry", existing));
+
+        Assert.False(Path.Exists(Path.Combine(this.Repository!.CommonDirectory!, "worktrees", "worktree-retry")));
+        Assert.True(File.Exists(Path.Combine(existing, "keep")));
+
+        string path = this.RelativeToWorkdir("../worktree-retry");
+        var wt = this.Repository.Worktrees.Add("worktree-retry", path,
+            new GitWorktreeAddOptions { CheckoutExisting = true });
+
+        wt.Validate();
+        Assert.True(File.Exists(Path.Combine(path, "README")));
     }
 
     [Fact]
