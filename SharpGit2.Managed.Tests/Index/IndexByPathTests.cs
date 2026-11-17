@@ -1,4 +1,6 @@
 using SharpGit2.Managed.Index;
+using SharpGit2.Managed.Submodule;
+using SharpGit2.Managed.Tests.Submodule;
 
 namespace SharpGit2.Managed.Tests.Index;
 
@@ -9,22 +11,18 @@ namespace SharpGit2.Managed.Tests.Index;
 /// The tests that need core.ignorecase run with an index that ignores case on any file system. The files are created
 /// with the case they're added with, which only matters for the lookup on a case-sensitive file system.
 /// </remarks>
-public class IndexByPathTests : SharpGit2RepositoryTestBase
+public class IndexByPathTests : SubmoduleTestBase
 {
     private readonly GitIndex index;
 
     public IndexByPathTests()
     {
-        // Setup of the second submodule fixture, without the submodules' remote (only the unregistered one is used)
-        this.InitSandbox(nameof(IndexByPathTests), null, "submod2");
-
-        FileSystemRename(Path.Combine(this.SandboxPath, "not-submodule/.gitted"), Path.Combine(this.SandboxPath, "not-submodule/.git"));
-        FileSystemRename(Path.Combine(this.SandboxPath, "not/.gitted"), Path.Combine(this.SandboxPath, "not/.git"));
+        this.SetupFixtureSubmod2();
 
         this.index = this.Repository.Index;
     }
 
-    private void MakeFile(string path, string content)
+    private void MakeWorkDirFile(string path, string content)
     {
         string fullPath = Path.Combine(this.SandboxPath, path);
 
@@ -43,9 +41,18 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
         Assert.Throws<GitDirectoryException>(() => this.index.AddByPath("just_a_dir"));
     }
 
-    [Fact(Skip = "Needs submodule status (not ported)")]
+    [Fact]
     public void AddSubmodule()
     {
+        const string name = "sm_changed_head";
+
+        var status = this.Repository.Submodules.GetStatus(name, 0);
+        Assert.Equal(GitSubmoduleStatus.WorkDirModified, status & GitSubmoduleStatus.WorkDirModified);
+
+        this.index.AddByPath(name);
+
+        status = this.Repository.Submodules.GetStatus(name, 0);
+        Assert.Equal((GitSubmoduleStatus)0, status & GitSubmoduleStatus.WorkDirModified);
     }
 
     [Fact]
@@ -67,13 +74,13 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
     {
         this.IgnoreCase();
 
-        this.MakeFile("just_a_dir/file1.txt", "This is a file");
+        this.MakeWorkDirFile("just_a_dir/file1.txt", "This is a file");
         this.index.AddByPath("just_a_dir/file1.txt");
 
         Assert.True(this.index.TryGetByPath("just_a_dir/file1.txt", 0, out var entry));
         Assert.Equal("just_a_dir/file1.txt", entry.Path);
 
-        this.MakeFile("just_a_dir/FILE1.txt", "Updated!");
+        this.MakeWorkDirFile("just_a_dir/FILE1.txt", "Updated!");
         this.index.AddByPath("just_a_dir/FILE1.txt");
 
         Assert.True(this.index.TryGetByPath("just_a_dir/FILE1.txt", 0, out entry));
@@ -85,9 +92,9 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
     {
         this.IgnoreCase();
 
-        this.MakeFile("just_a_dir/File1.txt", "This is a file");
-        this.MakeFile("JUST_A_DIR/file2.txt", "This is another file");
-        this.MakeFile("Just_A_Dir/FILE3.txt", "This is another file");
+        this.MakeWorkDirFile("just_a_dir/File1.txt", "This is a file");
+        this.MakeWorkDirFile("JUST_A_DIR/file2.txt", "This is another file");
+        this.MakeWorkDirFile("Just_A_Dir/FILE3.txt", "This is another file");
 
         this.index.AddByPath("just_a_dir/File1.txt");
         this.index.AddByPath("JUST_A_DIR/file2.txt");
@@ -102,7 +109,7 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
         Assert.True(this.index.TryGetByPath("Just_A_Dir/FILE3.txt", 0, out entry));
         Assert.Equal("just_a_dir/FILE3.txt", entry.Path);
 
-        this.MakeFile("Just_A_Dir/file3.txt", "Rewritten");
+        this.MakeWorkDirFile("Just_A_Dir/file3.txt", "Rewritten");
         this.index.AddByPath("Just_A_Dir/file3.txt");
 
         Assert.True(this.index.TryGetByPath("Just_A_Dir/file3.txt", 0, out entry));
@@ -134,10 +141,10 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
         this.AddDummy("just_A_dir/fileD.txt");
         this.AddDummy("JUST_a_DIR/fileE.txt");
 
-        this.MakeFile("just_a_dir/File1.txt", "This is a file");
-        this.MakeFile("JUST_A_DIR/file2.txt", "This is another file");
-        this.MakeFile("Just_A_Dir/FILE3.txt", "This is another file");
-        this.MakeFile("JusT_A_DIR/FILE4.txt", "And another file");
+        this.MakeWorkDirFile("just_a_dir/File1.txt", "This is a file");
+        this.MakeWorkDirFile("JUST_A_DIR/file2.txt", "This is another file");
+        this.MakeWorkDirFile("Just_A_Dir/FILE3.txt", "This is another file");
+        this.MakeWorkDirFile("JusT_A_DIR/FILE4.txt", "And another file");
 
         this.index.AddByPath("just_a_dir/File1.txt");
         this.index.AddByPath("JUST_A_DIR/file2.txt");
@@ -153,7 +160,7 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
         Assert.True(this.index.TryGetByPath("Just_A_Dir/FILE3.txt", 0, out entry));
         Assert.Equal("Just_A_Dir/FILE3.txt", entry.Path);
 
-        this.MakeFile("Just_A_Dir/file3.txt", "Rewritten");
+        this.MakeWorkDirFile("Just_A_Dir/file3.txt", "Rewritten");
         this.index.AddByPath("Just_A_Dir/file3.txt");
 
         Assert.True(this.index.TryGetByPath("Just_A_Dir/file3.txt", 0, out entry));
@@ -170,7 +177,7 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
         this.AddDummy("just_A_DIR/FILEC.txt");
         this.AddDummy("Just_a_DIR/FileD.txt");
 
-        this.MakeFile("just_a_dir/fILEE.txt", "This is a file");
+        this.MakeWorkDirFile("just_a_dir/fILEE.txt", "This is a file");
 
         this.index.AddByPath("just_a_dir/fILEE.txt");
 
@@ -186,7 +193,7 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
         this.AddDummy("just_a_dir/a/b/c/d/e/file1.txt");
         this.AddDummy("just_a_dir/a/B/C/D/E/file2.txt");
 
-        this.MakeFile("just_a_dir/A/b/Z/y/X/foo.txt", "This is a file");
+        this.MakeWorkDirFile("just_a_dir/A/b/Z/y/X/foo.txt", "This is a file");
 
         this.index.AddByPath("just_a_dir/A/b/Z/y/X/foo.txt");
 
@@ -199,7 +206,7 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
     {
         this.AddDummy("just_a_dir/a/b/file1.txt");
 
-        this.MakeFile("just_a_dir/A/B/file2.txt", "This is a file");
+        this.MakeWorkDirFile("just_a_dir/A/B/file2.txt", "This is a file");
         this.index.AddByPath("just_a_dir/A/B/file2.txt");
 
         Assert.True(this.index.TryGetByPath("just_a_dir/A/B/file2.txt", 0, out var entry));
@@ -223,7 +230,7 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
         this.index.Add(in entry);
         this.index.Write();
 
-        this.MakeFile("README.txt", "Modified but still executable");
+        this.MakeWorkDirFile("README.txt", "Modified but still executable");
 
         this.index.AddByPath("README.txt");
         this.index.Write();
@@ -251,7 +258,7 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
 
         this.index.Write();
 
-        this.MakeFile("README.txt", "Modified but still executable");
+        this.MakeWorkDirFile("README.txt", "Modified but still executable");
 
         this.index.AddByPath("README.txt");
         this.index.Write();
@@ -276,7 +283,7 @@ public class IndexByPathTests : SharpGit2RepositoryTestBase
         index.Add(in entry);
         index.Write();
 
-        this.MakeFile("README.txt", "Modified but still a (fake) symlink");
+        this.MakeWorkDirFile("README.txt", "Modified but still a (fake) symlink");
 
         index.AddByPath("README.txt");
         index.Write();

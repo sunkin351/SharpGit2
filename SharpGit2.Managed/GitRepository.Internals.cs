@@ -1886,15 +1886,28 @@ public sealed partial class GitRepository
 
         if (!this.IsBare && recurse)
         {
-            foreach (var submodule in this.Submodules)
+            // The error of the submodule enumeration is ignored (for example a .gitmodules with a duplicated path).
+            List<GitSubmodule> submodules;
+
+            try
+            {
+                submodules = GitSubmodules.Enumerate(this);
+            }
+            catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
+            {
+                return;
+            }
+
+            // Errors from the filesystem reinit are cleared.
+            foreach (var submodule in submodules)
             {
                 try
                 {
-                    var smrepo = submodule.Open();
+                    using var smrepo = submodule.Open();
 
                     smrepo.ReinitFilesystem(true);
                 }
-                catch
+                catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
                 {
                 }
             }
@@ -1968,7 +1981,7 @@ public sealed partial class GitRepository
             Constants.DotGit,
             Constants.DefaultFileMode,
             true,
-            $"{Constants.GitFileContentPrefix} {pathToRepo}");
+            $"{Constants.GitFileContentPrefix} {pathToRepo}\n");
         return true;
     }
 

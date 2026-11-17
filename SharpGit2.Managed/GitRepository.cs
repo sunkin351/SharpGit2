@@ -11,7 +11,6 @@ using SharpGit2.Managed.Config;
 using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.ReferenceDB;
 using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Submodule;
 using SharpGit2.Managed.Tree;
 using SharpGit2.Managed.Worktree;
 
@@ -399,6 +398,7 @@ public sealed partial class GitRepository : IDisposable
         }
 
         Interlocked.Exchange(ref this._indexField, null);
+        this._submoduleCache = null;
 
         if (this.SwapObjectDatabase(null, false) is { } odb)
         {
@@ -1074,18 +1074,6 @@ public sealed partial class GitRepository : IDisposable
         {
             parentRepository.ReferenceEnsureLog(referenceName);
         }
-    }
-
-    public SubmoduleCollection Submodules => new(this);
-
-    public readonly struct SubmoduleCollection(GitRepository parentRepository) : IEnumerable<GitSubmodule>
-    {
-        public IEnumerator<GitSubmodule> GetEnumerator()
-        {
-            throw new NotImplementedException();
-        }
-
-        IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
     }
 
     public TagCollection Tags => new(this);

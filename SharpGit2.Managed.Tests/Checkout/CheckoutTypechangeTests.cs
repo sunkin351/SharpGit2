@@ -1,5 +1,6 @@
 using SharpGit2.Managed.Checkout;
 using SharpGit2.Managed.Diff;
+using SharpGit2.Managed.Submodule;
 using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed.Tests.Checkout;
@@ -116,9 +117,118 @@ public class CheckoutTypechangeTests : CheckoutTestBase
         }
     }
 
-    [Fact(Skip = "Makes the submodules dirty, which needs submodules (not ported)")]
+    private static readonly int[] TypechangeExpectedConflicts = [1, 2, 3, 3, 2, 3, 2];
+    private static readonly int[] TypechangeExpectedUntracked = [6, 4, 3, 2, 3, 2, 5];
+
+    // Removes a directory with its files, or a file or link
+    private static void RemoveAll(string path)
+    {
+        var info = new FileInfo(path);
+
+        if (info.LinkTarget != null || File.Exists(path))
+        {
+            File.Delete(path);
+        }
+        else if (Directory.Exists(path))
+        {
+            Directory.Delete(path, true);
+        }
+    }
+
+    // Creates the file, removing whatever is in the way
+    private static void ForceCreateFile(string file)
+    {
+        RemoveAll(file);
+
+        // Creates the parent directories, removing a file that blocks one of them
+        string? dir = Path.GetDirectoryName(file);
+        var blockers = new Stack<string>();
+
+        for (string? d = dir; !string.IsNullOrEmpty(d) && !Directory.Exists(d); d = Path.GetDirectoryName(d))
+        {
+            blockers.Push(d);
+        }
+
+        foreach (string d in blockers)
+        {
+            if (File.Exists(d))
+            {
+                File.Delete(d);
+            }
+
+            Directory.CreateDirectory(d);
+        }
+
+        File.WriteAllText(file, "yowza!!");
+    }
+
+    // Makes the submodule dirty
+    private void MakeSubmoduleDirty(GitSubmodule sm)
+    {
+        // Remove the submodule directory in preparation for init and repository init
+        RemoveAll(Path.Combine(this.Repo.WorkingDirectory!, sm.Path));
+
+        // initialize submodule's repository
+        using var submoduleRepo = sm.RepositoryInit(false);
+
+        // Create a file in the submodule working directory to make it dirty
+        ForceCreateFile(Path.Combine(submoduleRepo.WorkingDirectory!, "dirty"));
+    }
+
+    [Fact]
     public void CheckoutWithConflicts()
     {
+        var counts = new CheckoutCounts();
+
+        for (int i = 0; i < TypechangeOids.Length; ++i)
+        {
+            var obj = this.RevParse(TypechangeOids[i]);
+
+            ForceCreateFile(this.P("typechanges/a/blocker"));
+            ForceCreateFile(this.P("typechanges/b"));
+            ForceCreateFile(this.P("typechanges/c/sub/sub/file"));
+
+            RemoveAll(this.P("typechanges/d"));
+            Directory.CreateDirectory(this.P("typechanges/d")); // intentionally empty dir
+            ForceCreateFile(this.P("typechanges/untracked"));
+
+            foreach (var sm in this.Repo.Submodules)
+            {
+                this.MakeSubmoduleDirty(sm);
+            }
+
+            var options = new GitCheckoutOptions
+            {
+                Strategy = GitCheckoutStrategy.Safe,
+                NotifyFlags = GitCheckoutNotifyFlags.Conflict | GitCheckoutNotifyFlags.Untracked,
+                Notify = counts.Callback
+            };
+
+            counts = new CheckoutCounts();
+            options.Notify = counts.Callback;
+
+            Assert.ThrowsAny<GitException>(() => this.Repo.CheckoutTree(obj, options));
+            Assert.Equal(TypechangeExpectedConflicts[i], counts.Conflicts);
+            Assert.Equal(TypechangeExpectedUntracked[i], counts.Untracked);
+            Assert.Equal(0, counts.Dirty);
+            Assert.Equal(0, counts.Updates);
+            Assert.Equal(0, counts.Ignored);
+
+            options.Strategy = GitCheckoutStrategy.Force | GitCheckoutStrategy.RemoveUntracked;
+            counts = new CheckoutCounts();
+            options.Notify = counts.Callback;
+
+            Assert.True(Path.Exists(this.P("typechanges/untracked")));
+
+            this.Repo.CheckoutTree(obj, options);
+            Assert.Equal(0, counts.Conflicts);
+
+            Assert.False(Path.Exists(this.P("typechanges/untracked")));
+
+            this.Repo.SetHeadDetached(obj.ObjectID);
+
+            this.AssertWorkdirMatchesTree(obj.ObjectID, null, true);
+        }
     }
 
     [Fact]

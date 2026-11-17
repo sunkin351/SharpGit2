@@ -14,6 +14,35 @@ public class ReadTests : ConfigTestBase
         Assert.ThrowsAny<GitConfigException>(() => GitConfig.OpenOnDisk(path).Dispose());
     }
 
+    [Theory]
+    [InlineData(1024)]
+    [InlineData(2048)]
+    public void LineEndingAtTheParserBufferEnd(int boundary)
+    {
+        // A line that ends exactly where the parser's buffer (1024 characters) ends, which used to
+        // crash the parser when it read more
+        var builder = new StringBuilder("[core]\n");
+        int count = 0;
+
+        while (builder.Length < boundary - 32)
+        {
+            builder.Append($"\tkey{count++} = value\n");
+        }
+
+        string last = $"\tkey{count} = ";
+        int valueLength = boundary - builder.Length - last.Length - 1;
+        builder.Append(last).Append('x', valueLength).Append('\n');
+        Assert.Equal(boundary, builder.Length);
+
+        builder.Append("[after]\n\tkey = 1\n");
+
+        this.MakeFile("boundary", builder.ToString());
+
+        using var cfg = this.Open("boundary");
+        Assert.Equal(1, cfg.GetInt32("after.key"));
+        Assert.Equal(new string('x', valueLength), cfg.GetString($"core.key{count}"));
+    }
+
     [Fact]
     public void SimpleRead()
     {

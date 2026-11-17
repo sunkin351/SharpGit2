@@ -14,8 +14,8 @@ namespace SharpGit2.Managed.Tests.Diff;
 /// Tests of workdir diffs. The options version checks don't apply.
 /// </summary>
 /// <remarks>
-/// Not covered: <c>submodules</c> (needs submodule status) and the test that only writes the index when
-/// necessary (needs a reset).
+/// Submodules are in <see cref="DiffSubmodulesTests"/> (they need the submodule fixtures). Not covered: the
+/// test that only writes the index when necessary (it needs a reset).
 /// </remarks>
 public class DiffWorkDirTests : SharpGit2RepositoryTestBase
 {

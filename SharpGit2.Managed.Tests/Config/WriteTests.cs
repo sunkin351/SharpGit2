@@ -59,6 +59,27 @@ public class WriteTests : ConfigTestBase
     #endregion
 
     [Fact]
+    public void ReplaceValueWithMixedCaseName()
+    {
+        // Replacing a variable whose name has upper-case letters. Names in the file match case-insensitively,
+        // and this used to add a second entry
+        string path = this.CopyConfigFixture("config9");
+
+        using (var cfg = GitConfig.OpenOnDisk(path))
+        {
+            cfg.Set("core.mixedCase", false);
+            cfg.Set("core.mixedCase", true);
+            cfg.Set("core.MIXEDcase", "last");
+        }
+
+        using (var cfg = GitConfig.OpenOnDisk(path))
+        {
+            Assert.Equal("last", cfg.GetString("core.mixedcase"));
+            Assert.Single(cfg.EnumerateRegex("^core\\.mixedcase$"));
+        }
+    }
+
+    [Fact]
     public void ReplaceValue()
     {
         const long expected = +9223372036854775803;

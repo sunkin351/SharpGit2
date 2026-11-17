@@ -8,6 +8,7 @@ using SharpGit2.Managed.Diff;
 using SharpGit2.Managed.Filter;
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
+using SharpGit2.Managed.Submodule;
 
 namespace SharpGit2.Managed.Checkout;
 
@@ -191,13 +192,25 @@ internal sealed partial class GitCheckout
         // Handle a "modified" submodule
         if (workDirItem.Mode == CommitMode)
         {
-            if (!this.Diff.IsSubmodule(workDirItem.Path))
+            if (!GitDiff.TryLookupSubmodule(this.repository, workDirItem.Path, out var submodule))
             {
                 return true;
             }
 
-            // Submodule working directories aren't checked yet, so one is never dirty here: only its HEAD counts
-            if (!this.Diff.TryGetSubmoduleWorkDirId(workDirItem.Path, out var submoduleId))
+            try
+            {
+                if (GitSubmodules.Status(this.repository, workDirItem.Path, GitSubmoduleIgnoreType.Unspecified)
+                    .IsWorkDirDirty)
+                {
+                    return true;
+                }
+            }
+            catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
+            {
+                return true;
+            }
+
+            if (submodule.WorkDirId is not { } submoduleId)
             {
                 return false;
             }
@@ -456,15 +469,23 @@ internal sealed partial class GitCheckout
     }
 
     /// <summary>
-    /// Whether a submodule is known only from the configuration: one that is in neither the index nor HEAD.
+    /// Whether a submodule is known only from the configuration: it is in neither the index nor HEAD.
     /// </summary>
-    /// <remarks>
-    /// Submodules aren't fully supported. A submodule that is neither in the index nor in HEAD is one that, at most, the
-    /// configuration knows about.
-    /// </remarks>
     private bool IsSubmoduleConfigOnly(string path)
     {
-        return !this.Diff.IsSubmodule(path);
+        if (!GitDiff.TryLookupSubmodule(this.repository, path, out var submodule))
+        {
+            return true;
+        }
+
+        try
+        {
+            return submodule.Location == GitSubmoduleStatus.InConfig;
+        }
+        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     /// <summary>
@@ -1153,6 +1174,18 @@ internal sealed partial class GitCheckout
             this.options.DirectoryMode,
             this.ShouldRemoveExisting() ? MkdirRemoveExisting : MkdirNormal);
 
+        var error = GitSubmodules.TryLookup(this.repository, file.Path, this.repository.SubmoduleCache, out _);
+
+        // Repositories with submodules in the tree that don't have a .gitmodules have been observed: core Git just
+        // makes an empty directory
+        if (error is not GitSubmoduleLookupError.None and not GitSubmoduleLookupError.NotFound)
+        {
+            throw GitSubmodules.LookupException(error, file.Path);
+        }
+
+        // TODO: checkout strategy options are not applied to submodules yet. Two cases remain:
+        // 1 - the submodule is checked out, but HEAD must move to the new OID, or
+        // 2 - the submodule is not checked out and should be checked out recursively
         this.SubmoduleUpdateIndex(in file);
     }
 

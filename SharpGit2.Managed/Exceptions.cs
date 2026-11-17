@@ -606,3 +606,75 @@ public class GitUncommittedException : GitException
     {
     }
 }
+
+/// <summary>
+/// A submodule operation failed.
+/// </summary>
+public class GitSubmoduleException : GitException
+{
+    public GitSubmoduleException(string message) : base(message)
+    {
+    }
+
+    public GitSubmoduleException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// There is no such submodule.
+/// </summary>
+public class GitSubmoduleNotFoundException : GitSubmoduleException
+{
+    public GitSubmoduleNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitSubmoduleNotFoundException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// The submodule (or something in its place) already exists, like a repository in the working directory that wasn't
+/// added as a submodule.
+/// </summary>
+public class GitSubmoduleExistsException : GitSubmoduleException
+{
+    public GitSubmoduleExistsException(string message) : base(message)
+    {
+    }
+
+    public GitSubmoduleExistsException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// A submodule name isn't valid (it would escape the repository's <c>modules</c> directory, for example).
+/// </summary>
+public class GitSubmoduleInvalidNameException : GitSubmoduleException
+{
+    public GitSubmoduleInvalidNameException(string message) : base(message)
+    {
+    }
+
+    public GitSubmoduleInvalidNameException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// The configuration of a submodule (in <c>.gitmodules</c>) has an invalid value, like a path outside of the working
+/// directory.
+/// </summary>
+public class GitSubmoduleInvalidConfigException : GitSubmoduleException
+{
+    public GitSubmoduleInvalidConfigException(string message) : base(message)
+    {
+    }
+
+    public GitSubmoduleInvalidConfigException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}

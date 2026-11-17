@@ -758,7 +758,7 @@ internal static class GitPath
     }
 
     /// <summary>The offset of the root separator, or -1 for a relative path.</summary>
-    private static int RootOffset(ReadOnlySpan<char> path)
+    internal static int RootOffset(ReadOnlySpan<char> path)
     {
         int offset = 0;
 

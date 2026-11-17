@@ -79,6 +79,6 @@ public class WorktreeSubmoduleTests : WorktreeTestBase
         Assert.Equal("https://example.com/group/other.git", this.child.SubmoduleResolveUrl("../other.git"));
         Assert.Equal("https://example.com/group/testrepo.git/sub", this.child.SubmoduleResolveUrl("./sub"));
         Assert.Equal("/absolute/path", this.child.SubmoduleResolveUrl("/absolute/path"));
-        Assert.Throws<GitException>(() => this.child.SubmoduleResolveUrl("no-scheme-or-slash"));
+        Assert.Throws<GitSubmoduleException>(() => this.child.SubmoduleResolveUrl("no-scheme-or-slash"));
     }
 }

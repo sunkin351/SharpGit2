@@ -1079,7 +1079,8 @@ internal sealed class GitConfigFileBackend : IGitConfigBackend
         {
             this.AppendAndClearComments();
 
-            bool has_matched = this.inSection && this.Name == variableName;
+            // Variable names are ASCII, so they're compared ignoring case
+            bool has_matched = this.inSection && string.Equals(this.Name, variableName, StringComparison.OrdinalIgnoreCase);
 
             if (has_matched && this.PreparedRegex != null)
             {

@@ -1,6 +1,5 @@
 using System.Diagnostics;
-
-using Mono.Unix.Native;
+using System.Diagnostics.CodeAnalysis;
 
 using SharpGit2.Managed.Config;
 using SharpGit2.Managed.Filter;
@@ -55,6 +54,11 @@ public sealed partial class GitDiff
         public GitIndexEntry? OldItem;
 
         public GitIndexEntry? NewItem;
+
+        // The submodules of the repository, loaded on the first submodule (when the repository has no cache)
+        public GitSubmoduleCache? SubmoduleCache;
+
+        public bool SubmoduleCacheInitialized;
     }
 
     private bool IsSet(GitDiffOptionFlags flag) => (this.options.Flags & flag) != 0;
@@ -472,11 +476,11 @@ public sealed partial class GitDiff
             this.options.Flags &= ~GitDiffOptionFlags.UpdateIndex;
         }
 
-        // Without an explicit submodule ignore setting, check the configuration
+        // Without an explicit submodule ignore setting, check the configuration. An invalid value gives None.
         if (this.options.IgnoreSubmodules <= 0
-            && config.GetStringForce("diff.ignoresubmodules", null) is { } ignoreValue
-            && TryParseSubmoduleIgnore(ignoreValue, out var ignore))
+            && config.GetStringForce("diff.ignoresubmodules", null) is { } ignoreValue)
         {
+            GitSubmodules.TryParseIgnore(ignoreValue, out var ignore);
             this.options.IgnoreSubmodules = ignore;
         }
 
@@ -505,31 +509,6 @@ public sealed partial class GitDiff
         if (this.IsSet(GitDiffOptionFlags.Reverse))
         {
             (this.options.OldPrefix, this.options.NewPrefix) = (this.options.NewPrefix, this.options.OldPrefix);
-        }
-    }
-
-    /// <summary>
-    /// Parses a submodule ignore setting. An invalid value is ignored.
-    /// </summary>
-    private static bool TryParseSubmoduleIgnore(string value, out GitSubmoduleIgnoreType ignore)
-    {
-        switch (value.ToLowerInvariant())
-        {
-            case "none":
-                ignore = GitSubmoduleIgnoreType.None;
-                return true;
-            case "untracked":
-                ignore = GitSubmoduleIgnoreType.Untracked;
-                return true;
-            case "dirty":
-                ignore = GitSubmoduleIgnoreType.Dirty;
-                return true;
-            case "all":
-                ignore = GitSubmoduleIgnoreType.All;
-                return true;
-            default:
-                ignore = default;
-                return false;
         }
     }
 
@@ -586,8 +565,8 @@ public sealed partial class GitDiff
         // Calculate the id of the file, if possible
         if (GitIndexEntry.IsGitLinkMode(mode))
         {
-            // A submodule that can't be looked up is probably just not initialized yet
-            if (this.TryGetSubmoduleWorkDirId(entry.Path, out var submoduleId))
+            // A failed submodule lookup probably means an init hasn't happened yet, so the error is ignored.
+            if (TryLookupSubmodule(repo, entry.Path, out var submodule) && submodule.WorkDirId is { } submoduleId)
             {
                 id = submoduleId;
             }
@@ -622,74 +601,28 @@ public sealed partial class GitDiff
     }
 
     /// <summary>
-    /// The commit checked out in the submodule at <paramref name="path"/>.
+    /// Whether <paramref name="path"/> is a submodule. Every error from the lookup is ignored.
     /// </summary>
-    /// <remarks>
-    /// This opens the repository in the directory and reads its HEAD.
-    /// </remarks>
-    internal bool TryGetSubmoduleWorkDirId(string path, out GitObjectID id)
+    internal static bool TryLookupSubmodule(
+        GitRepository repository,
+        string path,
+        [NotNullWhen(true)] out GitSubmodule? submodule)
     {
-        id = default;
-
-        string fullPath = this.Repository!.GetWorkingDirectoryPath(path);
-
-        if (!Path.Exists(Path.Combine(fullPath, Constants.DotGit)))
-        {
-            return false;
-        }
-
         try
         {
-            using var submodule = GitRepository.Open(fullPath, GitRepositoryOpenFlags.NoSearch);
-
-            if (submodule.GetHead() is not { } head)
-            {
-                return false;
-            }
-
-            id = head.DirectTarget;
-            return true;
+            return GitSubmodules.TryLookup(repository, path, repository.SubmoduleCache, out submodule)
+                == GitSubmoduleLookupError.None;
         }
-        catch (GitException)
+        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
         {
+            submodule = null;
             return false;
         }
     }
 
     /// <summary>
-    /// Whether <paramref name="path"/> is a submodule.
+    /// Whether a submodule is modified: it has changes, or its checked-out commit differs from the old side's.
     /// </summary>
-    /// <remarks>
-    /// A path is a submodule when the index or HEAD has a submodule entry for it.
-    /// </remarks>
-    internal bool IsSubmodule(string path)
-    {
-        var repo = this.Repository!;
-
-        if (repo.GetIndexIfAvailable() is { } index
-            && index.TryFind(path, out int position)
-            && GitIndexEntry.IsGitLinkMode(index[position].Mode))
-        {
-            return true;
-        }
-
-        try
-        {
-            return repo.GetHeadTree().GetEntryByPath(path).FileModeRaw == (FilePermissions)GitFileMode.Commit;
-        }
-        catch (GitException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// The delta for a submodule on both sides.
-    /// </summary>
-    /// <remarks>
-    /// A submodule's status is limited to whether its HEAD moved: changes inside the submodule (and its own ignore
-    /// setting) aren't looked at.
-    /// </remarks>
     private GitDeltaType MaybeModifiedSubmodule(DiffInProgress info, ref GitObjectID foundId)
     {
         var ignore = this.options.IgnoreSubmodules;
@@ -699,18 +632,62 @@ public sealed partial class GitDiff
             return GitDeltaType.Unmodified;
         }
 
-        // Not checked out: it isn't in the working directory, so it's unmodified
-        if (!this.TryGetSubmoduleWorkDirId(info.NewItem!.Value.Path, out var headId))
+        var repo = this.Repository!;
+        var cache = repo.SubmoduleCache;
+
+        if (cache == null)
         {
+            if (!info.SubmoduleCacheInitialized)
+            {
+                info.SubmoduleCacheInitialized = true;
+
+                // Cache the submodule information, so it isn't parsed for every submodule. A failure is fine: the cache stays
+                // null and each submodule is looked up on its own.
+                try
+                {
+                    info.SubmoduleCache = GitSubmoduleCache.Create(repo);
+                }
+                catch (GitException)
+                {
+                }
+            }
+
+            cache = info.SubmoduleCache;
+        }
+
+        var error = GitSubmodules.TryLookup(repo, info.NewItem!.Value.Path, cache, out var submodule);
+
+        if (error == GitSubmoduleLookupError.Exists)
+        {
+            // An "already exists" error means a directory with .git in it was found: ignore it
             return GitDeltaType.Unmodified;
         }
 
-        foundId = headId;
+        if (error != GitSubmoduleLookupError.None)
+        {
+            throw GitSubmodules.LookupException(error, info.NewItem!.Value.Path);
+        }
+
+        if (ignore <= 0 && submodule!.Ignore == GitSubmoduleIgnoreType.All)
+        {
+            // ignore it
+            return GitDeltaType.Unmodified;
+        }
+
+        var status = GitSubmodules.Status(submodule!, ignore, out _, out _, out foundId);
+
+        // Check IsWorkDirUnmodified: applies only when the new side of the diff is the working directory.
+        if (!status.IsWorkDirUnmodified)
+        {
+            return GitDeltaType.Modified;
+        }
 
         // Now that there's a HEAD id, check whether HEAD moved
         var oldId = info.OldItem!.Value.Id;
 
-        return GitObjectID.Equals(in oldId, in foundId) ? GitDeltaType.Unmodified : GitDeltaType.Modified;
+        return (status & GitSubmoduleStatus.InWorkDir) != 0 && !GitObjectID.Equals(in oldId, in foundId)
+            ? GitDeltaType.Modified
+            : GitDeltaType.Unmodified;
     }
 
     /// <summary>
@@ -1008,7 +985,7 @@ public sealed partial class GitDiff
         else if (newItem.Mode == (uint)GitFileMode.Commit)
         {
             // Ignore things that aren't actual submodules
-            if (!this.IsSubmodule(newItem.Path))
+            if (!TryLookupSubmodule(this.Repository!, newItem.Path, out _))
             {
                 deltaType = GitDeltaType.Ignored;
 

@@ -9,6 +9,7 @@ using SharpGit2.Managed.Filter;
 using SharpGit2.Managed.Index;
 using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.ObjectDB;
+using SharpGit2.Managed.Submodule;
 
 namespace SharpGit2.Managed.Diff;
 
@@ -226,45 +227,44 @@ public sealed partial class GitPatch
         /// <summary>
         /// The text git diffs for a submodule.
         /// </summary>
-        /// <remarks>
-        /// The id comes from the submodule's HEAD, and a dirty submodule isn't flagged (no <c>-dirty</c>).
-        /// </remarks>
         private void CommitToString(bool checkStatus)
         {
             ref var file = ref this.File;
+            string status = "";
 
-            if (checkStatus && (file.Flags & GitDiffFlags.ValidID) == 0 && this.TryGetSubmoduleHead(out var head))
+            if (checkStatus)
             {
-                // Update the id if it wasn't known
-                file.Id = head;
-                file.Flags |= GitDiffFlags.ValidID;
-            }
+                var repository = this.Repository!;
+                var error = GitSubmodules.TryLookup(repository, file.Path, repository.SubmoduleCache, out var submodule);
 
-            this.Map = Encoding.UTF8.GetBytes($"Subproject commit {file.Id}\n");
-        }
-
-        private bool TryGetSubmoduleHead(out GitObjectID head)
-        {
-            head = default;
-
-            try
-            {
-                string fullPath = this.Repository!.GetWorkingDirectoryPath(this.File.Path);
-
-                using var submodule = GitRepository.Open(fullPath, GitRepositoryOpenFlags.NoSearch);
-
-                if (submodule.GetHead() is { } reference)
+                if (error == GitSubmoduleLookupError.Exists)
                 {
-                    head = reference.DirectTarget;
-                    return true;
+                    // Exists means a "submodule" that has not been added to git, so the content stays empty
+                    return;
+                }
+
+                if (error != GitSubmoduleLookupError.None)
+                {
+                    throw GitSubmodules.LookupException(error, file.Path);
+                }
+
+                var submoduleStatus = GitSubmodules.Status(repository, file.Path, GitSubmoduleIgnoreType.Unspecified);
+
+                // Update the id if we didn't have it previously
+                if ((file.Flags & GitDiffFlags.ValidID) == 0
+                    && (submodule!.WorkDirId ?? submodule.HeadId) is { } head)
+                {
+                    file.Id = head;
+                    file.Flags |= GitDiffFlags.ValidID;
+                }
+
+                if (submoduleStatus.IsWorkDirDirty)
+                {
+                    status = "-dirty";
                 }
             }
-            catch (Exception e) when (e is GitException or IOException)
-            {
-                // Not checked out
-            }
 
-            return false;
+            this.Map = Encoding.UTF8.GetBytes($"Subproject commit {file.Id}{status}\n");
         }
 
         /// <summary>

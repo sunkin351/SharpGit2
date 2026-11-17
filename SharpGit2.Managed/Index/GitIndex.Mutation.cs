@@ -2,6 +2,7 @@
 
 using SharpGit2.Managed.Diff;
 using SharpGit2.Managed.Internal;
+using SharpGit2.Managed.Submodule;
 
 namespace SharpGit2.Managed.Index;
 
@@ -77,12 +78,15 @@ public sealed partial class GitIndex
     /// doesn't trust file modes or symlinks, the mode of the existing entry is kept.
     /// </para>
     /// <para>
-    /// A directory that is a repository is added as a submodule (a link to its <c>HEAD</c> commit).
+    /// A directory that is a submodule is added like <see cref="GitSubmodule.AddToIndex"/>, without writing the
+    /// repository's index, even when this is another index. Any other repository is added as a link to its <c>HEAD</c>
+    /// commit, without registering it as a submodule.
     /// </para>
     /// </remarks>
     /// <exception cref="GitIndexException">The index has no repository, or the path is invalid.</exception>
     /// <exception cref="GitBareRepositoryException">The repository has no working directory.</exception>
     /// <exception cref="GitDirectoryException">The path is a directory, and not a repository.</exception>
+    /// <exception cref="GitSubmoduleInvalidNameException">The path is a directory with an invalid submodule name.</exception>
     public void AddByPath(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
@@ -106,8 +110,26 @@ public sealed partial class GitIndex
 
         if (stat.st_mode.IsDirectory)
         {
-            // Directories can't be turned into blobs, so look for a submodule instead.
-            entry = this.CreateSubmoduleEntry(path, fullPath);
+            // A directory can only be added as a submodule, so look it up.
+            var error = GitSubmodules.TryLookup(repo, path, repo.SubmoduleCache, out var submodule);
+
+            switch (error)
+            {
+                case GitSubmoduleLookupError.NotFound:
+                    throw new GitDirectoryException($"cannot create blob from '{fullPath}': it is a directory");
+
+                case GitSubmoduleLookupError.None:
+                    GitSubmodules.AddToIndex(submodule!, writeIndex: false);
+                    return;
+
+                case GitSubmoduleLookupError.Exists:
+                    // A repository at that path isn't registered as a submodule: add its HEAD as the entry, without registering it.
+                    entry = this.AddRepositoryAsSubmodule(path, fullPath);
+                    break;
+
+                default:
+                    throw GitSubmodules.LookupException(error, path);
+            }
         }
         else
         {
@@ -129,43 +151,27 @@ public sealed partial class GitIndex
     }
 
     /// <summary>
-    /// The submodule part of adding a path: a directory is only added when it's a repository.
+    /// Adds an entry for the <c>HEAD</c> of the repository at <paramref name="path"/>, with the times from <c>stat</c>.
     /// </summary>
-    /// <remarks>
-    /// The submodule is looked up first: a registered one is added as a submodule, and a repository that isn't
-    /// registered is added with the times from <c>stat</c>.
-    /// </remarks>
-    private GitIndexEntry CreateSubmoduleEntry(string path, string fullPath)
+    private GitIndexEntry AddRepositoryAsSubmodule(string path, string fullPath)
     {
-        GitRepository subRepository;
-
-        try
+        if (!FileSystemHelpers.p_stat(fullPath, out var stat))
         {
-            subRepository = GitRepository.Open(fullPath);
-        }
-        catch (Exception e) when (e is GitException or IOException)
-        {
-            throw new GitDirectoryException($"cannot create blob from '{fullPath}': it is a directory", e);
+            throw new GitOSException("failed to stat repository dir");
         }
 
-        using (subRepository)
-        {
-            if (!FileSystemHelpers.p_stat(fullPath, out var stat))
-            {
-                throw new GitOSException("failed to stat repository dir");
-            }
+        var entry = new GitIndexEntry { Path = path };
+        InitFromStat(ref entry, in stat, !this.DistrustFileMode);
 
-            var entry = new GitIndexEntry { Path = path };
-            InitFromStat(ref entry, in stat, !this.DistrustFileMode);
+        using var subRepository = GitRepository.Open(fullPath);
 
-            var head = subRepository.GetHead()
-                ?? throw new GitReferenceException($"cannot add the repository at '{path}': its HEAD is unborn");
+        var head = subRepository.GetHead()
+            ?? throw new GitReferenceException($"cannot add the repository at '{path}': its HEAD is unborn");
 
-            entry.Id = head.DirectTarget;
-            entry.Mode = (uint)GitFileMode.Commit;
+        entry.Id = head.DirectTarget;
+        entry.Mode = (uint)GitFileMode.Commit;
 
-            return entry;
-        }
+        return entry;
     }
 
     /// <summary>

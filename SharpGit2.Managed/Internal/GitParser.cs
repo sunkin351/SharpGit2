@@ -130,7 +130,12 @@ internal class GitParser : IDisposable
         var reader = this._contentReader ?? throw new InvalidOperationException();
         int dataLen = this.DataLength;
 
-        if (dataLen > 0)
+        if (dataLen == 0)
+        {
+            // Everything was consumed (a line ended at the end of the buffer): read from the beginning again
+            this.LineStart = 0;
+        }
+        else
         {
             if (this.LineStart > 0)
             {
