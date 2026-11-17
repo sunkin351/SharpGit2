@@ -594,4 +594,45 @@ public class CommitCreateTests : SharpGit2RepositoryTestBase
 
         Assert.Throws<ArgumentException>(() => this.Repo.Commits.Amend(head, null, tree: otherTree));
     }
+    [Fact]
+    public void CreateWithAnEncodedMessageWritesItVerbatim()
+    {
+        var tree = this.Repo.Objects.LookupTree(Id(TreeIdString));
+        var parent = this.Repo.Objects.LookupCommit(Id(ParentIdString));
+        byte[] message = Latin1("Grüße\n");
+
+        var id = this.Repo.Commits.Create(Author, Committer, message, "ISO-8859-1", tree, parent);
+
+        byte[] raw = this.ReadRawBytes(in id);
+        AssertEndsWith([.. "encoding ISO-8859-1\n\n"u8, .. message], raw);
+
+        // The same contents as the buffer
+        Assert.Equal(raw, this.Repo.Commits.CreateBuffer(Author, Committer, message, "ISO-8859-1", tree, parent));
+
+        // Without an encoding name, there's no header (even for bytes that aren't UTF-8)
+        var utf8Id = this.Repo.Commits.Create(Author, Committer, message, null, tree, parent);
+        Assert.DoesNotContain("encoding", this.ReadRaw(in utf8Id));
+        Assert.Equal(message, this.Repo.Objects.LookupCommit(in utf8Id).Message is byte[] bytes ? bytes : null);
+    }
+
+    [Fact]
+    public void CreateWithAnEncodedMessageRejectsAnEncodingOption()
+    {
+        var tree = this.Repo.Objects.LookupTree(Id(TreeIdString));
+        var options = new GitCommitCreateOptions { MessageEncoding = Encoding.Latin1 };
+
+        Assert.Throws<ArgumentException>(() => this.Repo.Commits.Create(Author, Committer, "message\n"u8, null, tree, options));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("bad\nname")]
+    public void CreateWithAnEncodedMessageRejectsInvalidEncodingNames(string encoding)
+    {
+        var tree = this.Repo.Objects.LookupTree(Id(TreeIdString));
+
+        var e = Assert.Throws<ArgumentException>(() => this.Repo.Commits.Create(Author, Committer, "message\n"u8, encoding, tree));
+        Assert.Equal("messageEncoding", e.ParamName);
+        Assert.Throws<ArgumentException>(() => this.Repo.Commits.CreateBuffer(Author, Committer, "message\n"u8, encoding, tree));
+    }
 }

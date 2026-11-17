@@ -1,4 +1,5 @@
 using SharpGit2.Managed.Index;
+using SharpGit2.Managed.Status;
 
 namespace SharpGit2.Managed.Tests.Submodule;
 
@@ -166,6 +167,34 @@ public class SubmoduleAddTests : SubmoduleTestBase
         sm.AddFinalize();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => sm.CloneAsync());
+
+        // A failed clone leaves the checkout of the first one in place
+        Assert.True(File.Exists(this.R("empty_standard_repo/sm/.git")));
+        Assert.True(File.Exists(this.R("empty_standard_repo/sm/README")));
+
+        using var smrepo = sm.Open();
+        Assert.Equal(GitStatusFlags.Current, smrepo.GetFileStatus("README"));
+    }
+
+    [Fact]
+    public async Task FailedSubmoduleCloneKeepsTheWorkingDirectory()
+    {
+        // A clone that fails (here, a source that doesn't exist) leaves the gitlink and the user's files
+        this.InitSandbox("empty_standard_repo");
+
+        Directory.CreateDirectory(this.R("empty_standard_repo/sm"));
+        this.MakeFile("empty_standard_repo/sm/foobar", "");
+
+        var sm = this.Repo.Submodules.AddSetup(this.R("does-not-exist.git"), "sm", true);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => sm.CloneAsync());
+
+        Assert.True(File.Exists(this.R("empty_standard_repo/sm/foobar")));
+        Assert.True(File.Exists(this.R("empty_standard_repo/sm/.git")));
+
+        // The submodule's repository is still there (and still empty), so cloning can be tried again
+        using var smrepo = sm.Open();
+        Assert.True(smrepo.IsEmpty());
     }
 
     [Fact]

@@ -37,6 +37,40 @@ public readonly record struct GitCommitHeader(string Field, string Value);
 public delegate bool GitCommitSigner(GitRepository repository, ReadOnlySpan<byte> commitContent, GitCommitSignatureBuilder builder);
 
 /// <summary>
+/// Creates a commit in place of the operation that would create it, for example to sign it, or to write it somewhere
+/// else; used by <see cref="Rebase.GitRebaseOptions.CommitCreate"/>.
+/// </summary>
+/// <remarks>
+/// To write the commit as given, use <see cref="GitRepository.CommitCollection"/>: <c>Create</c> or
+/// <c>CreateBuffer</c> with a <see cref="string"/> message (encoded with <paramref name="messageEncoding"/>), or with
+/// the bytes of a message that couldn't be decoded.
+/// </remarks>
+/// <param name="repository">The repository the commit is for.</param>
+/// <param name="author">The author of the commit.</param>
+/// <param name="committer">The committer of the commit.</param>
+/// <param name="message">
+/// The message: a <see cref="string"/>, or the raw bytes of a message reused from a commit that couldn't be decoded
+/// (see <see cref="GitCommitMessage"/>).
+/// </param>
+/// <param name="messageEncoding">
+/// The name of the message's encoding, for the <c>encoding</c> header; <see langword="null"/> for UTF-8.
+/// </param>
+/// <param name="tree">The tree of the commit.</param>
+/// <param name="parents">The parents of the commit, in order.</param>
+/// <returns>
+/// The ID of the commit that was written, which must exist in <paramref name="repository"/>; or
+/// <see langword="null"/> to have the commit written normally. Throw to stop the operation.
+/// </returns>
+public delegate GitObjectID? GitCommitCreateCallback(
+    GitRepository repository,
+    GitSignature author,
+    GitSignature committer,
+    GitCommitMessage message,
+    string? messageEncoding,
+    GitTree tree,
+    ReadOnlySpan<GitCommit> parents);
+
+/// <summary>
 /// Adds headers to a commit from a <see cref="GitCommitSigner"/>. It can only be used during the callback it was
 /// given to.
 /// </summary>

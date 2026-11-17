@@ -10,6 +10,10 @@ internal static partial class GitSubmodules
     /// <summary>
     /// Clones into the repository made by <see cref="AddSetup"/>, with its "origin" remote.
     /// </summary>
+    /// <remarks>
+    /// A failed clone doesn't remove the contents of the submodule's working directory: they were there before (the
+    /// gitlink made by <see cref="AddSetup"/>, the user's files, or a previous clone).
+    /// </remarks>
     internal static Task<GitRepository> CloneAsync(
         GitSubmodule submodule,
         GitSubmoduleUpdateOptions? options,
@@ -32,7 +36,8 @@ internal static partial class GitSubmodules
             path,
             cloneOptions,
             useExisting: true,
-            cancellationToken);
+            cancellationToken,
+            cleanupOnFailure: false);
     }
 
     /// <summary>

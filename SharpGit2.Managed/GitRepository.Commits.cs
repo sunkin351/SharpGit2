@@ -97,6 +97,57 @@ public partial class GitRepository
             return parentRepository.CommitCreateFromIds(author, committer, message, in tree, options, parents);
         }
 
+        /// <inheritdoc cref="Create(GitSignature, GitSignature, ReadOnlySpan{byte}, string?, GitTree, GitCommitCreateOptions?, ReadOnlySpan{GitCommit})"/>
+        public GitObjectID Create(
+            GitSignature author,
+            GitSignature committer,
+            ReadOnlySpan<byte> message,
+            string? messageEncoding,
+            GitTree tree,
+            params ReadOnlySpan<GitCommit> parents)
+        {
+            return parentRepository.CommitCreateRaw(author, committer, message, messageEncoding, tree, null, parents);
+        }
+
+        /// <summary>
+        /// Creates a commit from a message that is already encoded, and writes it to the object database.
+        /// </summary>
+        /// <remarks>
+        /// The message bytes are written as given, and <paramref name="messageEncoding"/> is written as the
+        /// <c>encoding</c> header verbatim. This re-creates a message that couldn't be decoded (see
+        /// <see cref="GitCommitMessage"/>), like the one given to a <see cref="GitCommitCreateCallback"/>.
+        /// </remarks>
+        /// <param name="author">Who wrote the change, and when.</param>
+        /// <param name="committer">Who made the commit, and when.</param>
+        /// <param name="message">The full message, encoded.</param>
+        /// <param name="messageEncoding">
+        /// The name of the message's encoding, like <see cref="GitCommit.MessageEncoding"/>; <see langword="null"/> for
+        /// UTF-8 (no <c>encoding</c> header).
+        /// </param>
+        /// <param name="tree">The tree of the commit.</param>
+        /// <param name="options">
+        /// Options for the commit, or <see langword="null"/> for the defaults. Its
+        /// <see cref="GitCommitCreateOptions.MessageEncoding"/> must not be set: the message is already encoded.
+        /// </param>
+        /// <param name="parents">The parents of the commit, in order; none for a root commit.</param>
+        /// <returns>The ID of the new commit.</returns>
+        /// <exception cref="ArgumentException">
+        /// <see cref="GitCommitCreateOptions.MessageEncoding"/> is set, <paramref name="messageEncoding"/> is empty or
+        /// contains a newline or NUL, or any reason listed for
+        /// <see cref="Create(GitSignature, GitSignature, string, GitTree, GitCommitCreateOptions?, ReadOnlySpan{GitCommit})"/>.
+        /// </exception>
+        public GitObjectID Create(
+            GitSignature author,
+            GitSignature committer,
+            ReadOnlySpan<byte> message,
+            string? messageEncoding,
+            GitTree tree,
+            GitCommitCreateOptions? options,
+            params ReadOnlySpan<GitCommit> parents)
+        {
+            return parentRepository.CommitCreateRaw(author, committer, message, messageEncoding, tree, options, parents);
+        }
+
         /// <summary>
         /// Creates a copy of <paramref name="commitToAmend"/> with the given parts replaced, and with the same parents.
         /// Every part that is <see langword="null"/> is taken from
@@ -215,6 +266,54 @@ public partial class GitRepository
             params ReadOnlySpan<GitCommit> parents)
         {
             parentRepository.CommitCreateBuffer(destination, author, committer, message, tree, messageEncoding, parents);
+        }
+
+        /// <summary>
+        /// Creates the contents of a commit from a message that is already encoded, without writing it.
+        /// </summary>
+        /// <param name="author">Who wrote the change, and when.</param>
+        /// <param name="committer">Who made the commit, and when.</param>
+        /// <param name="message">The full message, encoded.</param>
+        /// <param name="messageEncoding">
+        /// The name of the message's encoding, written as the <c>encoding</c> header verbatim; <see langword="null"/>
+        /// for UTF-8 (no header).
+        /// </param>
+        /// <param name="tree">The tree of the commit.</param>
+        /// <param name="parents">The parents of the commit, in order; none for a root commit.</param>
+        /// <returns>The raw contents of the commit.</returns>
+        /// <exception cref="ArgumentException">
+        /// <paramref name="messageEncoding"/> is empty or contains a newline or NUL, or the parts are invalid (see
+        /// <see cref="Create(GitSignature, GitSignature, string, GitTree, GitCommitCreateOptions?,
+        /// ReadOnlySpan{GitCommit})"/>).
+        /// </exception>
+        public byte[] CreateBuffer(
+            GitSignature author,
+            GitSignature committer,
+            ReadOnlySpan<byte> message,
+            string? messageEncoding,
+            GitTree tree,
+            params ReadOnlySpan<GitCommit> parents)
+        {
+            return parentRepository.CommitCreateBufferRaw(author, committer, message, messageEncoding, tree, parents);
+        }
+
+        /// <summary>
+        /// Writes the contents of a commit from a message that is already encoded to <paramref name="destination"/>,
+        /// without writing the commit.
+        /// </summary>
+        /// <param name="destination">Where to write the raw contents of the commit.</param>
+        /// <inheritdoc cref="CreateBuffer(GitSignature, GitSignature, ReadOnlySpan{byte}, string?, GitTree,
+        /// ReadOnlySpan{GitCommit})"/>
+        public void CreateBuffer(
+            IBufferWriter<byte> destination,
+            GitSignature author,
+            GitSignature committer,
+            ReadOnlySpan<byte> message,
+            string? messageEncoding,
+            GitTree tree,
+            params ReadOnlySpan<GitCommit> parents)
+        {
+            parentRepository.CommitCreateBufferRaw(destination, author, committer, message, messageEncoding, tree, parents);
         }
 
         /// <summary>
@@ -784,7 +883,7 @@ public partial class GitRepository
 
         if (encodingName != null && (encodingName.Length == 0 || encodingName.AsSpan().IndexOfAny("\n\0") >= 0))
         {
-            throw new ArgumentException($"The message encoding name '{encodingName}' can not be written into a commit.", nameof(encodingName));
+            throw new ArgumentException($"The message encoding name '{encodingName}' can not be written into a commit.", "messageEncoding");
         }
 
         if (extraHeaders != null)
@@ -823,16 +922,137 @@ public partial class GitRepository
 
         var encoding = messageEncoding ?? Encoding.UTF8;
         byte[] messageBytes = EncodeMessage(message, encoding, nameof(message));
-        string? encodingName = GetEncodingHeaderName(encoding);
 
-        ValidateCommitParts(author, committer, messageBytes, encodingName, null);
+        this.WriteCommitBuffer(destination, author, committer, messageBytes, GetEncodingHeaderName(encoding), in tree.ObjectID, parentIds);
+    }
+
+    /// <summary>
+    /// Implements <see cref="CommitCollection.CreateBuffer(IBufferWriter{byte}, GitSignature, GitSignature, ReadOnlySpan{byte}, string?, GitTree, ReadOnlySpan{GitCommit})"/>.
+    /// </summary>
+    internal void CommitCreateBufferRaw(
+        IBufferWriter<byte> destination,
+        GitSignature author,
+        GitSignature committer,
+        ReadOnlySpan<byte> message,
+        string? messageEncoding,
+        GitTree tree,
+        ReadOnlySpan<GitCommit> parents)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+
+        var parentIds = this.GetOwnedIds(tree, parents);
+
+        this.WriteCommitBuffer(destination, author, committer, message, messageEncoding, in tree.ObjectID, parentIds);
+    }
+
+    /// <summary>
+    /// Implements <see cref="CommitCollection.CreateBuffer(GitSignature, GitSignature, ReadOnlySpan{byte}, string?, GitTree, ReadOnlySpan{GitCommit})"/>.
+    /// </summary>
+    internal byte[] CommitCreateBufferRaw(
+        GitSignature author,
+        GitSignature committer,
+        ReadOnlySpan<byte> message,
+        string? messageEncoding,
+        GitTree tree,
+        ReadOnlySpan<GitCommit> parents)
+    {
+        using var buffer = new ArrayPoolBufferWriter<byte>();
+
+        this.CommitCreateBufferRaw(buffer, author, committer, message, messageEncoding, tree, parents);
+
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    /// <summary>
+    /// Implements <see cref="CommitCollection.Create(GitSignature, GitSignature, ReadOnlySpan{byte}, string?, GitTree, GitCommitCreateOptions?, ReadOnlySpan{GitCommit})"/>.
+    /// </summary>
+    internal GitObjectID CommitCreateRaw(
+        GitSignature author,
+        GitSignature committer,
+        ReadOnlySpan<byte> message,
+        string? messageEncoding,
+        GitTree tree,
+        GitCommitCreateOptions? options,
+        ReadOnlySpan<GitCommit> parents)
+    {
+        if (options?.MessageEncoding != null)
+        {
+            throw new ArgumentException(
+                "The message is already encoded: pass the name of its encoding instead of GitCommitCreateOptions.MessageEncoding.",
+                nameof(options));
+        }
+
+        var parentIds = this.GetOwnedIds(tree, parents);
+
+        // The objects are known to exist, so they aren't validated again
+        return this.CreateCommitCore(
+            options?.UpdateReference,
+            author,
+            committer,
+            message,
+            messageEncoding,
+            in tree.ObjectID,
+            parentIds,
+            options?.ExtraHeaders,
+            options?.Signer,
+            false);
+    }
+
+    /// <summary>
+    /// Writes a commit with an encoded message, signed by <paramref name="signer"/> (when given), without updating any
+    /// reference; for the operations that create commits themselves (like rebase).
+    /// </summary>
+    internal GitObjectID CommitCreateEncoded(
+        GitSignature author,
+        GitSignature committer,
+        ReadOnlySpan<byte> message,
+        string? messageEncoding,
+        GitTree tree,
+        ReadOnlySpan<GitObjectID> parents,
+        GitCommitSigner? signer)
+    {
+        return this.CreateCommitCore(null, author, committer, message, messageEncoding, in tree.ObjectID, parents, null, signer, false);
+    }
+
+    /// <summary>
+    /// The ids of <paramref name="parents"/>, after checking that they and <paramref name="tree"/> belong to this
+    /// repository.
+    /// </summary>
+    private GitObjectID[] GetOwnedIds(GitTree tree, ReadOnlySpan<GitCommit> parents)
+    {
+        this.ThrowIfNotOwned(tree, nameof(tree));
+
+        var parentIds = new GitObjectID[parents.Length];
+
+        for (int i = 0; i < parents.Length; ++i)
+        {
+            this.ThrowIfNotOwned(parents[i], nameof(parents));
+            parentIds[i] = parents[i].ObjectID;
+        }
+
+        return parentIds;
+    }
+
+    /// <summary>
+    /// Writes the contents of a commit, after the message is encoded.
+    /// </summary>
+    private void WriteCommitBuffer(
+        IBufferWriter<byte> destination,
+        GitSignature author,
+        GitSignature committer,
+        ReadOnlySpan<byte> message,
+        string? encodingName,
+        in GitObjectID tree,
+        ReadOnlySpan<GitObjectID> parentIds)
+    {
+        ValidateCommitParts(author, committer, message, encodingName, null);
 
         // The tree and parents are validated here, although the objects are known to exist
-        this.ValidateTreeAndParents(in tree.ObjectID, parentIds, null, true);
+        this.ValidateTreeAndParents(in tree, parentIds, null, true);
 
-        GitCommit.WriteCommitHeader(destination, author, committer, encodingName, in tree.ObjectID, parentIds, null);
+        GitCommit.WriteCommitHeader(destination, author, committer, encodingName, in tree, parentIds, null);
         destination.Write("\n"u8);
-        destination.Write(messageBytes);
+        destination.Write(message);
     }
 
     /// <summary>
@@ -1027,7 +1247,7 @@ public partial class GitRepository
     /// Encodes a message, checking that the encoding writes NUL and newline as single ASCII bytes (UTF-16 and UTF-32
     /// can't be used for commit messages).
     /// </summary>
-    private static byte[] EncodeMessage(string message, Encoding encoding, string paramName)
+    internal static byte[] EncodeMessage(string message, Encoding encoding, string paramName)
     {
         Span<byte> probe = stackalloc byte[16];
 
@@ -1042,12 +1262,12 @@ public partial class GitRepository
     /// <summary>
     /// The name to write into the <c>encoding</c> header, or <see langword="null"/> for UTF-8, which needs none.
     /// </summary>
-    private static string? GetEncodingHeaderName(Encoding encoding)
+    internal static string? GetEncodingHeaderName(Encoding encoding)
     {
         return string.Equals(encoding.WebName, "utf-8", StringComparison.OrdinalIgnoreCase) ? null : encoding.WebName;
     }
 
-    private void ThrowIfNotOwned(GitObject obj, string paramName)
+    internal void ThrowIfNotOwned(GitObject obj, string paramName)
     {
         ArgumentNullException.ThrowIfNull(obj, paramName);
 

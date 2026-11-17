@@ -340,6 +340,9 @@ public sealed class GitSubmodule
     /// <param name="options">The checkout and fetch options; <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the clone.</param>
     /// <returns>The submodule's repository, which the caller disposes.</returns>
+    /// <remarks>
+    /// A failed clone leaves the submodule's working directory as it was, including the checkout of a previous clone.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">The submodule's repository isn't empty (it was cloned already).</exception>
     /// <exception cref="GitException">
     /// The submodule has no repository (see <see cref="GitRepository.SubmoduleCollection.AddSetup"/>).

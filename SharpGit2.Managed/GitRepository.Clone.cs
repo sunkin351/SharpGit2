@@ -38,12 +38,18 @@ public partial class GitRepository
     /// <summary>
     /// Clones a repository. <paramref name="useExisting"/> is set for submodules.
     /// </summary>
+    /// <param name="cleanupOnFailure">
+    /// Whether a failed clone removes what's in <paramref name="localPath"/> (all of it, or its contents when it existed
+    /// before). <see cref="GitSubmodule.CloneAsync"/> turns it off: its repository and working directory
+    /// existed before the clone.
+    /// </param>
     internal static async Task<GitRepository> CloneRepositoryAsync(
         string url,
         string localPath,
         GitCloneOptions? options,
         bool useExisting,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool cleanupOnFailure = true)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(localPath);
@@ -87,7 +93,10 @@ public partial class GitRepository
         {
             repo.Dispose();
 
-            RemoveClone(localPath, keepRoot);
+            if (cleanupOnFailure)
+            {
+                RemoveClone(localPath, keepRoot);
+            }
 
             throw;
         }

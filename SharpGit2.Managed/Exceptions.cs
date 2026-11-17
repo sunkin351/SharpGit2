@@ -506,6 +506,21 @@ public class GitUnmergedException : GitException
 }
 
 /// <summary>
+/// The change has already been applied, so applying it again would change nothing (like a rebased commit whose
+/// changes are already upstream).
+/// </summary>
+public class GitAppliedException : GitException
+{
+    public GitAppliedException(string message) : base(message)
+    {
+    }
+
+    public GitAppliedException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
 /// No repository was found at (or above) a path.
 /// </summary>
 public class GitRepositoryNotFoundException : GitException
@@ -675,6 +690,76 @@ public class GitSubmoduleInvalidConfigException : GitSubmoduleException
     }
 
     public GitSubmoduleInvalidConfigException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// A notes operation failed.
+/// </summary>
+public class GitNoteException : GitException
+{
+    public GitNoteException(string message) : base(message)
+    {
+    }
+
+    public GitNoteException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// There is no such note: the object has no note, or the notes reference doesn't exist.
+/// </summary>
+public class GitNoteNotFoundException : GitNoteException
+{
+    public GitNoteNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitNoteNotFoundException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// The object already has a note, and overwriting it wasn't allowed.
+/// </summary>
+public class GitNoteExistsException : GitNoteException
+{
+    public GitNoteExistsException(string message) : base(message)
+    {
+    }
+
+    public GitNoteExistsException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// A rebase operation failed.
+/// </summary>
+public class GitRebaseException : GitException
+{
+    public GitRebaseException(string message) : base(message)
+    {
+    }
+
+    public GitRebaseException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// There is no rebase in progress.
+/// </summary>
+public class GitRebaseNotFoundException : GitRebaseException
+{
+    public GitRebaseNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitRebaseNotFoundException(string message, Exception inner) : base(message, inner)
     {
     }
 }

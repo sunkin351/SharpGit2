@@ -1,10 +1,7 @@
-using System.Text;
-
 using SharpGit2.Managed.RefSpec;
 using SharpGit2.Managed.Remote;
 using SharpGit2.Managed.Remote.Push;
 using SharpGit2.Managed.Tests.Network.Remote;
-using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed.Tests.Network.Push;
 
@@ -357,27 +354,18 @@ public abstract class PushTestsBase : SharpGit2RepositoryTestBase
     }
 
     /// <summary>
-    /// Creates the note "hello world\n" on b6, by nulltoken.
+    /// Creates the note "hello world\n" on b6, by nulltoken. The notes commit must match the expected bytes exactly.
     /// </summary>
     private void CreateNote()
     {
-        var odb = this.Repository!.ObjectDatabase;
+        var signature = new GitSignature(
+            "nulltoken",
+            "emeric.fermas@gmail.com",
+            DateTimeOffset.FromUnixTimeSeconds(1323847743).ToOffset(TimeSpan.FromHours(1)));
 
-        var blob = odb.Write("hello world\n"u8, GitObjectType.Blob);
+        this.Repository!.Notes.Create(signature, signature, in OidB6, "hello world\n", false);
 
-        var builder = new GitTree.Builder(this.Repository);
-        builder.Insert(OidB6.ToString(), in blob, GitFileMode.Blob);
-        var tree = builder.Write();
-
-        string commit = $"tree {tree}\n"
-            + "author nulltoken <emeric.fermas@gmail.com> 1323847743 +0100\n"
-            + "committer nulltoken <emeric.fermas@gmail.com> 1323847743 +0100\n\n"
-            + "Notes added by SharpGit2";
-
-        var id = odb.Write(Encoding.UTF8.GetBytes(commit), GitObjectType.Commit);
-        Assert.Equal(NotesCommit, id);
-
-        this.Repository.References.Create("refs/notes/commits", in id, false, "Note added by test");
+        Assert.Equal(NotesCommit, this.Repository.References.NameToId("refs/notes/commits"));
     }
 
     // Finishes a push without any refspec added, which does nothing.
