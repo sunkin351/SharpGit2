@@ -564,6 +564,21 @@ public class GitCherryPickException : GitException
 }
 
 /// <summary>
+/// A revert can't be done as asked, like a mainline given for a commit that isn't a merge (or none given for a merge
+/// commit).
+/// </summary>
+public class GitRevertException : GitException
+{
+    public GitRevertException(string message) : base(message)
+    {
+    }
+
+    public GitRevertException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
 /// There is nothing to do: nothing to commit (the new commit would have the same tree as HEAD)
 /// or nothing to stash.
 /// </summary>
