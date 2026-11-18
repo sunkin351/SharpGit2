@@ -1,4 +1,4 @@
-using System.Buffers;
+﻿using System.Buffers;
 using System.Collections;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -172,7 +172,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
             if (this._referenceCache.TryLookup(referenceName, out var entry))
             {
-                reference = new GitReference(referenceName, entry.Oid, entry.Peel);
+                reference = GitReference.Create(referenceName, entry.Oid, entry.Peel);
             }
         }
 
@@ -302,7 +302,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                     continue;
                 }
 
-                yield return new GitReference(name, entry.Oid, entry.Peel);
+                yield return GitReference.Create(name, entry.Oid, entry.Peel);
             }
         }
 
@@ -597,6 +597,10 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         this.PackedDelete(referenceName);
         this.LooseDelete(referenceName);
 
+        // The loose reference's '.lock' file must be gone first, or its directory is not empty and can't be pruned
+        // (the caller's dispose is then a no-op).
+        file.Dispose();
+
         this.PruneRefs(referenceName, null);
     }
 
@@ -879,11 +883,14 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         // Moving a reference below its old name (e.g. refs/heads/br2 -> refs/heads/br2/new-name) leaves a directory
         // at the old name, which is valid. Only a file is removed here.
-        if (File.Exists(path))
+        if (!File.Exists(path))
         {
-            File.Delete(path);
+            return;
         }
 
+        File.Delete(path);
+
+        // Pruned only after the file is removed: a directory here holds the reflogs of the names below it.
         this.PruneRefs(name, Constants.ReflogDir);
     }
 
@@ -1753,10 +1760,10 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         if (fileContent.StartsWith(Constants.GitSymRef))
         {
-            return new GitReference(referenceName, LooseParseSymbolic(fileContent.TrimEnd(), referenceName).ToString());
+            return GitReference.Create(referenceName, LooseParseSymbolic(fileContent.TrimEnd(), referenceName).ToString());
         }
 
-        return new GitReference(referenceName, LooseParseObjectID(referenceName, fileContent.TrimEnd('\n'), oidType), null);
+        return GitReference.Create(referenceName, LooseParseObjectID(referenceName, fileContent.TrimEnd('\n'), oidType), null);
     }
 
     private GitReference? LooseLookup(string referenceName)
@@ -1780,13 +1787,13 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         {
             string target = Utilities.GetPooledString(LooseParseSymbolic(fileContent.TrimEnd(), referenceName));
 
-            return new GitReference(referenceName, target);
+            return GitReference.Create(referenceName, target);
         }
         else
         {
             var oid = LooseParseObjectID(referenceName, fileContent.TrimEnd('\n'), this._objectIdType);
 
-            return new GitReference(referenceName, oid, null);
+            return GitReference.Create(referenceName, oid, null);
         }
     }
 
@@ -1819,13 +1826,12 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         GitPath.ValidatePathLength(null, basePath);
 
-        try
-        {
-            Directory.Delete(Path.Join(basePath, referenceName.AsSpan(relativePath.Length)), true);
-        }
-        catch (DirectoryNotFoundException)
-        {
-        }
+        // Only empty directories are removed, so the reflogs of references below this name (e.g. refs/heads/br2/new-name,
+        // moved down from refs/heads/br2) survive.
+        FileSystemHelpers.RemoveDirectoryRecursive(
+            referenceName[relativePath.Length..],
+            basePath,
+            DirectoryRemoveOptions.EmptyParents | DirectoryRemoveOptions.SkipRoot);
     }
 
     private class SortedCache(string path)

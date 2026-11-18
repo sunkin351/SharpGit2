@@ -4,6 +4,8 @@ using BitFaster.Caching.Lru;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
+using JetBrains.Annotations;
+
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Tree;
 
@@ -11,6 +13,73 @@ namespace SharpGit2.Managed;
 
 public partial class GitRepository
 {
+
+    public ObjectCollection Objects => new(this);
+
+    [PublicAPI]
+    public readonly struct ObjectCollection(GitRepository parentRepository)
+    {
+        public GitObject Lookup(in GitObjectID id, GitObjectType type = GitObjectType.Any)
+        {
+            return parentRepository.ObjectLookup(in id, type);
+        }
+
+        public GitObject LookupPrefix(in GitObjectID id, ushort prefixLength, GitObjectType type = GitObjectType.Any)
+        {
+            return parentRepository.ObjectLookupPrefix(in id, prefixLength, type);
+        }
+
+        public bool TryLookup(in GitObjectID id, [NotNullWhen(true)] out GitObject? resultObject, GitObjectType type = GitObjectType.Any)
+        {
+            return parentRepository.TryObjectLookup(in id, type, out resultObject);
+        }
+
+        public bool TryLookupPrefix(in GitObjectID id, ushort prefixLength, [NotNullWhen(true)] out GitObject? resultObject, GitObjectType type = GitObjectType.Any)
+        {
+            return parentRepository.TryObjectLookupPrefix(in id, prefixLength, type, out resultObject);
+        }
+
+        public GitBlob LookupBlob(in GitObjectID id)
+        {
+            return (GitBlob)parentRepository.ObjectLookup(in id, GitObjectType.Blob);
+        }
+
+        public GitCommit LookupCommit(in GitObjectID id)
+        {
+            return (GitCommit)parentRepository.ObjectLookup(in id, GitObjectType.Commit);
+        }
+
+        public GitTag LookupTag(in GitObjectID id)
+        {
+            return (GitTag)parentRepository.ObjectLookup(in id, GitObjectType.Tag);
+        }
+
+        public GitTree LookupTree(in GitObjectID id)
+        {
+            return (GitTree)parentRepository.ObjectLookup(in id, GitObjectType.Tree);
+        }
+
+        public GitBlob LookupBlobPrefix(in GitObjectID id, ushort prefixLength)
+        {
+            return (GitBlob)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Blob);
+        }
+
+        public GitCommit LookupCommitPrefix(in GitObjectID id, ushort prefixLength)
+        {
+            return (GitCommit)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Commit);
+        }
+
+        public GitTag LookupTagPrefix(in GitObjectID id, ushort prefixLength)
+        {
+            return (GitTag)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Tag);
+        }
+
+        public GitTree LookupTreePrefix(in GitObjectID id, ushort prefixLength)
+        {
+            return (GitTree)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Tree);
+        }
+    }
+
     private ConcurrentLru<GitObjectID, GitObject>? objectCache;
 
     private ConcurrentLru<GitObjectID, GitObject> GetObjectCache()

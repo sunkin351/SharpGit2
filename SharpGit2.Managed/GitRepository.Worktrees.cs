@@ -1,3 +1,5 @@
+using JetBrains.Annotations;
+
 using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.ReferenceDB;
 using SharpGit2.Managed.Worktree;
@@ -6,6 +8,70 @@ namespace SharpGit2.Managed;
 
 public partial class GitRepository
 {
+
+    /// <summary>
+    /// The linked worktrees of the repository: the ones of its parent repository when it's a worktree itself.
+    /// </summary>
+    public WorktreeCollection Worktrees => new(this);
+
+    /// <summary>
+    /// The linked worktrees of a repository (see <see cref="Worktrees"/>).
+    /// </summary>
+    [PublicAPI]
+    public readonly struct WorktreeCollection(GitRepository parentRepository)
+    {
+        /// <summary>
+        /// The names of the worktrees: the directories of <c>.git/worktrees/</c> that look like worktrees (with
+        /// "commondir", "gitdir" and "HEAD" files). The main working directory isn't one.
+        /// </summary>
+        public IEnumerable<string> EnumerateNames()
+        {
+            return parentRepository.WorktreeEnumerateNames();
+        }
+
+        /// <summary>
+        /// The worktree named <paramref name="name"/>.
+        /// </summary>
+        /// <returns><see langword="null"/> if there's no worktree with that name.</returns>
+        /// <exception cref="ArgumentException"><paramref name="name"/> isn't a single valid path component.</exception>
+        /// <exception cref="GitWorktreeException">The worktree's directory exists, but isn't a valid worktree.</exception>
+        public GitWorktree? Lookup(string name)
+        {
+            return parentRepository.WorktreeLookup(name);
+        }
+
+        /// <summary>
+        /// Creates the worktree <paramref name="name"/> with its working directory at <paramref name="path"/>, which
+        /// must not exist, and checks out its branch there.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A failed add removes the directories it created, like git does: the worktree's git directory in ".git/worktrees/"
+        /// and its working directory. The name can then be reused.
+        /// </para>
+        /// <para>
+        /// The branch is created before anything else, and, like git, a failed add <b>keeps</b> a branch it created.
+        /// Retrying with the same name and no <see cref="GitWorktreeAddOptions.Reference"/> then fails because that branch
+        /// exists, unless <see cref="GitWorktreeAddOptions.CheckoutExisting"/> is set (or the branch is deleted first).
+        /// </para>
+        /// </remarks>
+        /// <param name="name">The name of the worktree, a single path component (like git, which names it after the last
+        /// component of the path).</param>
+        /// <param name="path">The working directory to create.</param>
+        /// <param name="options">What to check out and how, or <see langword="null"/> for the defaults: a new branch named
+        /// <paramref name="name"/> at the commit of HEAD.</param>
+        /// <exception cref="ArgumentException"><paramref name="name"/> isn't a single valid path component.</exception>
+        /// <exception cref="GitWorktreeException">
+        /// <see cref="GitWorktreeAddOptions.Reference"/> isn't a branch, the branch is checked out in another worktree,
+        /// or HEAD has no commit to create the branch at.
+        /// </exception>
+        /// <exception cref="OperationCanceledException">The checkout notify callback canceled the checkout.</exception>
+        public GitWorktree Add(string name, string path, GitWorktreeAddOptions? options = null)
+        {
+            return parentRepository.WorktreeAdd(name, path, options);
+        }
+    }
+
     /// <summary>
     /// A worktree name is the name of its directory in ".git/worktrees/": it is joined to the path as it is, so a
     /// name with separators or "." components would point elsewhere. Like the names git derives (from the last
@@ -62,16 +128,10 @@ public partial class GitRepository
             throw new GitWorktreeException("Cannot add a worktree to a repository without a common directory!");
         }
 
+        // The option's type guarantees that the reference is a branch
         var reference = options.Reference;
-        if (reference != null)
-        {
-            if (!reference.IsBranch)
-            {
-                throw new GitWorktreeException("Reference is not a branch!");
-            }
-        }
-        else if (!options.CheckoutExisting
-                 || (reference = this.BranchLookup(name, GitBranchType.Local)) == null)
+        if (reference == null
+            && (!options.CheckoutExisting || !this.BranchTryLookup(name, out reference)))
         {
             var headRef = this.GetHead()
                           ?? throw new GitWorktreeException("Head does not point to a commit!");
@@ -80,7 +140,7 @@ public partial class GitRepository
             reference = this.BranchCreate(name, commit, false);
         }
 
-        if (reference.BranchIsCheckedOut())
+        if (reference.IsCheckedOut)
         {
             throw new GitWorktreeException($"Reference '{reference.ReferenceName}' is already checked out!");
         }

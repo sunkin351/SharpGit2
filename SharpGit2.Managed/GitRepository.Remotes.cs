@@ -1,6 +1,9 @@
+using System.Collections;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
+
+using JetBrains.Annotations;
 
 using SharpGit2.Managed.Config;
 using SharpGit2.Managed.RefSpec;
@@ -10,6 +13,118 @@ namespace SharpGit2.Managed;
 
 public partial class GitRepository
 {
+    public RemoteCollection Remotes => new(this);
+
+    [PublicAPI]
+    public readonly struct RemoteCollection(GitRepository parentRepository) : IEnumerable<GitRemote>
+    {
+        public IEnumerator<GitRemote> GetEnumerator()
+        {
+            return parentRepository.RemoteEnumerate().GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+
+        /// <summary>
+        /// The names of all remotes, sorted.
+        /// </summary>
+        public IEnumerable<string> EnumerateNames()
+        {
+            return parentRepository.RemoteEnumerateNames();
+        }
+
+        /// <summary>
+        /// Create a new remote for this repository
+        /// </summary>
+        /// <param name="remoteName"></param>
+        /// <param name="url">A </param>
+        /// <param name="fetchSpec"></param>
+        /// <param name="flags"></param>
+        /// <returns>The newly created remote object</returns>
+        /// <exception cref="GitExistsException">Thrown when a remote of name <paramref name="remoteName"/> already exists</exception>
+        /// <exception cref="ArgumentNullException">When <paramref name="url"/> is passed as null</exception>
+        public GitRemote Create(string remoteName, string url, string? fetchSpec = null, GitRemoteCreateFlags flags = default)
+        {
+            return parentRepository.RemoteCreate(remoteName, url, fetchSpec, flags);
+        }
+
+        public GitRemote Lookup(string remoteName)
+        {
+            return parentRepository.RemoteLookup(remoteName);
+        }
+
+        public bool TryLookup(string remoteName, [NotNullWhen(true)] out GitRemote? remote)
+        {
+            return parentRepository.RemoteTryLookup(remoteName, out remote);
+        }
+
+        /// <summary>
+        /// Renames a remote: moves its configuration, its remote-tracking references and the upstream settings
+        /// of branches that track it.
+        /// </summary>
+        /// <returns>
+        /// The fetch refspecs that are not in the default form ("+refs/heads/*:refs/remotes/&lt;name&gt;/*") and
+        /// so were left unchanged; the caller may want to update them by hand.
+        /// </returns>
+        /// <exception cref="GitRemoteNotFoundException">No remote of name <paramref name="remoteName"/> exists.</exception>
+        /// <exception cref="ArgumentException"><paramref name="newName"/> is not a valid remote name.</exception>
+        /// <exception cref="GitExistsException">A remote of name <paramref name="newName"/> already exists.</exception>
+        public IReadOnlyList<string> Rename(string remoteName, string newName)
+        {
+            return parentRepository.RemoteRename(remoteName, newName);
+        }
+
+        /// <summary>
+        /// Deletes a remote: its configuration, its remote-tracking references and the upstream settings of
+        /// branches that track it.
+        /// </summary>
+        /// <exception cref="GitRemoteNotFoundException">No remote of name <paramref name="remoteName"/> exists.</exception>
+        public void Delete(string remoteName)
+        {
+            parentRepository.RemoteDelete(remoteName);
+        }
+
+        /// <summary>
+        /// Appends a push refspec to the remote's configuration.
+        /// </summary>
+        public void AddPush(string remoteName, string refSpec)
+        {
+            parentRepository.RemoteAddSpec(remoteName, refSpec, false);
+        }
+
+        /// <summary>
+        /// Sets whether tags are downloaded when fetching from the remote.
+        /// </summary>
+        public void SetAutoTag(string remoteName, GitRemoteAutoTagOption value)
+        {
+            parentRepository.RemoteSetAutoTag(remoteName, value);
+        }
+
+        /// <summary>
+        /// Sets the remote's fetch URL in the configuration, or removes it when <paramref name="url"/> is null.
+        /// </summary>
+        public void SetUrl(string remoteName, string? url)
+        {
+            parentRepository.RemoteSetUrl(remoteName, url);
+        }
+
+        /// <summary>
+        /// Sets the remote's push URL in the configuration, or removes it when <paramref name="url"/> is null.
+        /// </summary>
+        public void SetPushUrl(string remoteName, string? url)
+        {
+            parentRepository.RemoteSetPushUrl(remoteName, url);
+        }
+
+        /// <summary>
+        /// Appends a fetch refspec to the remote's configuration.
+        /// </summary>
+        public void AddFetch(string remoteName, string refSpec)
+        {
+            parentRepository.RemoteAddSpec(remoteName, refSpec, true);
+        }
+    }
+
     /// <summary>
     /// Reads the FETCH_HEAD file written by the last fetch.
     /// </summary>

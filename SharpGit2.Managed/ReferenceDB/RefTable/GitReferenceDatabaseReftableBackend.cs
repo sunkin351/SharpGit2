@@ -158,9 +158,9 @@ internal sealed class GitReferenceDatabaseReftableBackend : IGitReferenceDatabas
 
     private GitReference ReferenceFromRecord(ReftableRefRecord record) => record.Kind switch
     {
-        ReftableRefValueType.SymRef => new GitReference(record.RefName, record.SymbolicTarget!),
-        ReftableRefValueType.Val1 => new GitReference(record.RefName, record.Value, null),
-        ReftableRefValueType.Val2 => new GitReference(record.RefName, record.Value, record.TargetValue),
+        ReftableRefValueType.SymRef => GitReference.Create(record.RefName, record.SymbolicTarget!),
+        ReftableRefValueType.Val1 => GitReference.Create(record.RefName, record.Value, null),
+        ReftableRefValueType.Val2 => GitReference.Create(record.RefName, record.Value, record.TargetValue),
         _ => throw new GitReferenceException($"invalid reftable record for '{record.RefName}'"),
     };
 

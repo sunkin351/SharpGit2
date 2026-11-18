@@ -55,7 +55,7 @@ public class GitTagParseTests : SharpGit2RepositoryTestBase
         var tagger = new GitSignature("A U Thor", "author@example.com", DateTimeOffset.FromUnixTimeSeconds(1700000000));
 
         Assert.Throws<ArgumentException>(() => repo.Tags.Create("HEAD", commit, tagger, "message", false));
-        Assert.Throws<ArgumentException>(() => repo.Tags.CreateLightweight("HEAD", commit, tagger, false));
+        Assert.Throws<ArgumentException>(() => repo.Tags.CreateLightweight("HEAD", commit, false));
         Assert.False(repo.ReferenceExists("refs/tags/HEAD"));
     }
 

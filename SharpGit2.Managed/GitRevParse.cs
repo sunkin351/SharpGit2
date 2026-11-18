@@ -720,12 +720,12 @@ public static partial class GitRevParse
             baseReference = null;
         }
 
-        if (!reference.IsBranch)
+        if (reference is not GitLocalBranch branch)
         {
             throw new GitInvalidRevSpecException($"'{reference.ReferenceName}' is not a branch");
         }
 
-        if (!reference.BranchTryGetUpstream(out var tracking))
+        if (!branch.TryGetUpstream(out var tracking))
         {
             throw new GitReferenceNotFoundException($"Branch '{reference.ReferenceName}' has no upstream");
         }

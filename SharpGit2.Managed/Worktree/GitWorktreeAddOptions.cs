@@ -30,7 +30,7 @@ public sealed class GitWorktreeAddOptions
     /// (created at the commit of HEAD, unless <see cref="CheckoutExisting"/>). It must not be checked out in another
     /// worktree.
     /// </summary>
-    public GitReference? Reference { get; set; }
+    public GitLocalBranch? Reference { get; set; }
 
     /// <summary>
     /// How to check out the worktree's files, or <see langword="null"/> for the defaults

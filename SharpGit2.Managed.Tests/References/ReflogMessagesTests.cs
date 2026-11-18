@@ -301,7 +301,7 @@ public class ReflogMessagesTests : SharpGit2RepositoryTestBase
     public void MovingBranchDefaultMessage()
     {
         var branch = this.Repo.References.Lookup("refs/heads/master");
-        GitReference newBranch = ((GitBranch)branch).Move("master2", false)!;
+        GitReference newBranch = ((GitLocalBranch)branch).Move("master2", false);
 
         this.CheckEntry(newBranch.ReferenceName, 0,
             "a65fedf39aefe402d3bb6e24df4d4f5fe4547750",

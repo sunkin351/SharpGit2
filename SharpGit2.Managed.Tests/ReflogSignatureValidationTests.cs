@@ -40,7 +40,7 @@ public class ReflogSignatureValidationTests : SharpGit2RepositoryTestBase
 
     private GitReference NewReference(string name)
     {
-        return new GitReference(
+        return GitReference.Create(
             name,
             GitObjectID.Parse(CommitId, GitObjectIDType.SHA1),
             null);

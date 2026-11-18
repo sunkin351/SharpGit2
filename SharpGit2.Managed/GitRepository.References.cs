@@ -1,6 +1,9 @@
+using System.Collections;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+
+using JetBrains.Annotations;
 
 using SharpGit2.Managed.ReferenceDB;
 
@@ -8,6 +11,227 @@ namespace SharpGit2.Managed;
 
 public partial class GitRepository
 {
+    public ReferenceCollection References => new(this);
+
+    // This isn't decorated with anything like `IReadOnlyCollection<T>` because this is backed by the filesystem
+    // instead of managed memory.
+    [PublicAPI]
+    public readonly struct ReferenceCollection(GitRepository parentRepository) : IEnumerable<GitReference>
+    {
+        /// <summary>
+        /// Whether any reference exists in this repository. This is an optimization point for <c>IsEmpty()</c>.
+        /// </summary>
+        /// <returns><see langword="true"/> if any references exist in this repository, otherwise <see langword="false"/></returns>
+        public bool Any()
+        {
+            return parentRepository.ReferencesEnumerateNames(null).Any();
+        }
+
+        public GitReference Create(
+            string referenceName,
+            in GitObjectID id,
+            bool force,
+            string? logMessage = null)
+        {
+            return parentRepository.ReferenceCreate(referenceName, in id, force, logMessage);
+        }
+
+        public GitReference Create(
+            string referenceName,
+            string symbolicTarget,
+            bool force,
+            string? logMessage = null)
+        {
+            return parentRepository.ReferenceCreate(referenceName, symbolicTarget, force, logMessage);
+        }
+
+        public GitReference CreateMatching(
+            string referenceName,
+            in GitObjectID id,
+            bool force,
+            in GitObjectID oldId,
+            string? logMessage = null)
+        {
+            return parentRepository.ReferenceCreateMatching(referenceName, in id, force, in oldId, logMessage);
+        }
+
+        public GitReference CreateMatching(
+            string referenceName,
+            string symbolicTarget,
+            bool force,
+            string oldTarget,
+            string? logMessage = null)
+        {
+            return parentRepository.ReferenceCreateMatching(
+                referenceName,
+                symbolicTarget,
+                force,
+                oldTarget,
+                logMessage);
+        }
+
+        /// <summary>
+        /// Looks up a reference by its name.
+        /// </summary>
+        /// <param name="referenceName"></param>
+        /// <returns></returns>
+        public GitReference Lookup(string referenceName)
+        {
+            return parentRepository.ReferenceLookup(referenceName);
+        }
+
+        public bool TryLookup(string? referenceName, [NotNullWhen(true)] out GitReference? reference)
+        {
+            if (referenceName == null)
+            {
+                reference = null;
+                return false;
+            }
+
+            return parentRepository.ReferenceTryLookup(referenceName, out reference) && reference != null;
+        }
+
+        /// <summary>
+        /// Looks up a reference by its name, resolving symbolic references.
+        /// </summary>
+        /// <param name="referenceName"></param>
+        /// <param name="maxDereference"></param>
+        /// <returns></returns>
+        internal GitReference? LookupResolved(string referenceName, int maxDereference = -1)
+        {
+            return parentRepository.ReferenceLookupResolved(referenceName, maxDereference);
+        }
+
+        public GitReference? LookupByDWIM(string shorthand)
+        {
+            return parentRepository.ReferenceLookupByDWIM(shorthand);
+        }
+
+        /// <summary>
+        /// Attempt lookup by "Do what I mean"
+        /// </summary>
+        /// <param name="shorthand"></param>
+        /// <param name="reference"></param>
+        /// <returns></returns>
+        public bool TryLookupByDwim(string shorthand, [NotNullWhen(true)] out GitReference? reference)
+        {
+            return parentRepository.TryReferenceLookupByDWIM(shorthand, out reference);
+        }
+
+        public bool Exists(string referenceName)
+        {
+            return parentRepository.ReferenceExists(referenceName);
+        }
+
+        internal void UpdateTerminal(
+            string referenceName,
+            in GitObjectID oid,
+            GitSignature? signature,
+            string logMessage)
+        {
+            parentRepository.ReferenceUpdateTerminal(referenceName, oid, signature, logMessage);
+        }
+
+        internal void UpdateForCommit(
+            GitReference? reference,
+            string referenceName,
+            in GitObjectID id,
+            string? operation)
+        {
+            parentRepository.ReferenceUpdateForCommit(reference, referenceName, in id, operation);
+        }
+
+        public void Remove(string referenceName)
+        {
+            parentRepository.ReferenceDelete(referenceName);
+        }
+
+        public bool TryNameToId(string referenceName, out GitObjectID id)
+        {
+            return parentRepository.ReferenceTryNameToID(referenceName, out id);
+        }
+
+        public GitObjectID NameToId(string referenceName)
+        {
+            return parentRepository.ReferenceNameToID(referenceName, true);
+        }
+
+        public IEnumerator<GitReference> GetEnumerator()
+        {
+            return parentRepository.ReferencesEnumerate(null).GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator()
+        {
+            return this.GetEnumerator();
+        }
+
+        public IEnumerable<GitReference> EnumerateReferences()
+        {
+            return parentRepository.ReferencesEnumerate(null);
+        }
+
+        public IEnumerable<GitReference> EnumerateReferences(string? glob)
+        {
+            return parentRepository.ReferencesEnumerate(glob);
+        }
+
+        public IEnumerable<string> EnumerateReferenceNames()
+        {
+            return parentRepository.ReferencesEnumerateNames(null);
+        }
+
+        public IEnumerable<string> EnumerateReferenceNames(string? glob)
+        {
+            return parentRepository.ReferencesEnumerateNames(glob);
+        }
+
+        public bool HasLog(string referenceName)
+        {
+            return parentRepository.ReferenceHasLog(referenceName);
+        }
+
+        public void EnsureLog(string referenceName)
+        {
+            parentRepository.ReferenceEnsureLog(referenceName);
+        }
+    }
+
+    public ReferenceLogCollection ReferenceLogs => new(this);
+
+    public readonly struct ReferenceLogCollection(GitRepository parentRepository)
+    {
+        /// <summary>
+        /// Reads the reflog of a reference; a reference without one gets an empty log.
+        /// </summary>
+        /// <remarks>
+        /// The log is a snapshot: change it with <see cref="GitReferenceLog.Append"/> and
+        /// <see cref="GitReferenceLog.Drop"/>, then persist it with <see cref="GitReferenceLog.Write"/>.
+        /// </remarks>
+        public GitReferenceLog Read(string referenceName)
+        {
+            return parentRepository.ReferenceDatabase.ReadReferenceLog(referenceName);
+        }
+
+        /// <summary>
+        /// Moves the reflog of <paramref name="oldName"/> to <paramref name="newName"/>, replacing any reflog there.
+        /// Does nothing when <paramref name="oldName"/> has no reflog. The reference itself isn't renamed.
+        /// </summary>
+        /// <exception cref="GitInvalidReferenceNameException"><paramref name="newName"/> isn't a valid reference name.</exception>
+        public void Rename(string oldName, string newName)
+        {
+            parentRepository.ReferenceDatabase.RenameReferenceLog(oldName, newName);
+        }
+
+        /// <summary>
+        /// Deletes the reflog of a reference, if it has one. The reference itself isn't deleted.
+        /// </summary>
+        public void Delete(string referenceName)
+        {
+            parentRepository.ReferenceDatabase.DeleteReferenceLog(referenceName);
+        }
+    }
+
     internal GitReference ReferenceCreate(
         string referenceName,
         in GitObjectID id,
@@ -289,7 +513,7 @@ public partial class GitRepository
         string normalized = GitReference.ReferenceNormalizeForRepo(this, referenceName, true);
 
         this.ValidateObjectID(in oid);
-        var reference = new GitReference(normalized, oid, null);
+        var reference = GitReference.Create(normalized, oid, null);
 
         this.ReferenceDatabase.Write(reference, force, signature, logMessage);
 
@@ -307,7 +531,7 @@ public partial class GitRepository
         string normalized = GitReference.ReferenceNormalizeForRepo(this, referenceName, true);
 
         this.ValidateObjectID(in oid);
-        var reference = new GitReference(normalized, oid, null);
+        var reference = GitReference.Create(normalized, oid, null);
 
         this.ReferenceDatabase.Write(reference, force, signature, logMessage, oldId);
 
@@ -325,7 +549,7 @@ public partial class GitRepository
         string normalized = GitReference.ReferenceNormalizeForRepo(this, referenceName, true);
         string normalizedTarget = GitReference.ReferenceNormalizeForRepo(this, symbolicTarget, GitOptions.StrictSymbolicReferenceCreation);
 
-        var reference = new GitReference(normalized, normalizedTarget);
+        var reference = GitReference.Create(normalized, normalizedTarget);
 
         var database = this.ReferenceDatabase;
 

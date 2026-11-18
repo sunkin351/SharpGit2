@@ -115,7 +115,7 @@ public class WorktreeTests : WorktreeTestBase
         // Open and verify created repo
         using var repo = GitRepository.Open(path);
         Assert.EndsWith("worktree-new/", repo.WorkingDirectory);
-        Assert.NotNull(repo.Branches.Lookup("worktree-new", GitBranchType.Local));
+        Assert.True(repo.Branches.TryLookup("worktree-new", out _));
 
         // It's a worktree with HEAD's files, an index with them, and git's ref skeleton
         Assert.True(repo.IsWorktree);
@@ -138,7 +138,7 @@ public class WorktreeTests : WorktreeTestBase
         using (var repo = GitRepository.Open(path))
         {
             Assert.EndsWith("worktree-add-remove-add/", repo.WorkingDirectory);
-            Assert.NotNull(repo.Branches.Lookup("worktree-add-remove-add", GitBranchType.Local));
+            Assert.True(repo.Branches.TryLookup("worktree-add-remove-add", out _));
         }
 
         // Prune the worktree
@@ -157,7 +157,7 @@ public class WorktreeTests : WorktreeTestBase
         using (var repo = GitRepository.Open(path))
         {
             Assert.EndsWith("worktree-add-remove-add/", repo.WorkingDirectory);
-            Assert.NotNull(repo.Branches.Lookup("worktree-add-remove-add", GitBranchType.Local));
+            Assert.True(repo.Branches.TryLookup("worktree-add-remove-add", out _));
         }
     }
 
@@ -173,7 +173,7 @@ public class WorktreeTests : WorktreeTestBase
         Assert.True(wt.IsLocked());
         using var repo = GitRepository.Open(path);
         Assert.EndsWith("worktree-locked/", repo.WorkingDirectory);
-        Assert.NotNull(repo.Branches.Lookup("worktree-locked", GitBranchType.Local));
+        Assert.True(repo.Branches.TryLookup("worktree-locked", out _));
     }
 
     [Fact]
@@ -562,7 +562,7 @@ public class WorktreeTests : WorktreeTestBase
         // An invalid directory in "worktrees/" used to fail the rename after the refdb had renamed the branch
         Directory.CreateDirectory(Path.Combine(this.Repository!.RepositoryPath, "worktrees", "invalid"));
 
-        var branch = this.Repository.Branches.Lookup(WorktreeRepo, GitBranchType.Local)!;
+        var branch = this.Repository.Branches.Lookup(WorktreeRepo);
         branch.Rename("refs/heads/testrepo-worktree-moved", false);
 
         using var repo = GitRepository.Open(this.P(WorktreeRepo));

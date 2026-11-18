@@ -266,8 +266,8 @@ public sealed class GitTransaction : IDisposable
 
         var reference = node.RefType switch
         {
-            GitReferenceType.Direct => new GitReference(node.Name, node.Target_ID, null),
-            GitReferenceType.Symbolic => new GitReference(node.Name, node.Target_Symbolic!),
+            GitReferenceType.Direct => GitReference.Create(node.Name, node.Target_ID, null),
+            GitReferenceType.Symbolic => GitReference.Create(node.Name, node.Target_Symbolic!),
             _ => throw new InvalidOperationException()
         };
 
@@ -323,8 +323,8 @@ public sealed class GitTransaction : IDisposable
                 {
                     NewValue = node.Remove ? null : node.RefType switch
                     {
-                        GitReferenceType.Direct => new GitReference(node.Name, node.Target_ID, null),
-                        GitReferenceType.Symbolic => new GitReference(node.Name, node.Target_Symbolic!),
+                        GitReferenceType.Direct => GitReference.Create(node.Name, node.Target_ID, null),
+                        GitReferenceType.Symbolic => GitReference.Create(node.Name, node.Target_Symbolic!),
                         _ => null,
                     },
                     Delete = node.Remove,

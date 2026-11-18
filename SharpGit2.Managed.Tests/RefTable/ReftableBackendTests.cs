@@ -136,7 +136,7 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
     {
         var signature = new GitSignature("Zone Person", "zone@example.com", new DateTimeOffset(2024, 1, 2, 3, 4, 5, TimeSpan.FromMinutes(-150)));
 
-        this.repository.ReferenceDatabase.Write(new GitReference("refs/heads/zoned", Oid(this.first), null), false, signature, "zoned");
+        this.repository.ReferenceDatabase.Write(GitReference.Create("refs/heads/zoned", Oid(this.first), null), false, signature, "zoned");
 
         string selector = this.GitOutput("reflog", "show", "--format=%gd", "--date=raw", "refs/heads/zoned");
 
@@ -483,7 +483,7 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
         var database = this.repository.ReferenceDatabase;
         object payload = database.Lock("refs/heads/side");
 
-        database.Unlock(payload, true, true, new GitReference("refs/heads/side", Oid(this.second), null),
+        database.Unlock(payload, true, true, GitReference.Create("refs/heads/side", Oid(this.second), null),
             new GitSignature("Lock Er", "lock@example.com", DateTimeOffset.FromUnixTimeSeconds(1700000300)), "via lock");
 
         Assert.Equal(this.second, this.GitOutput("rev-parse", "refs/heads/side"));

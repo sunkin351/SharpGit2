@@ -33,7 +33,7 @@ public enum GitReferenceFormat
 }
 
 [PublicAPI]
-public sealed partial class GitReference : IComparable<GitReference>
+public partial class GitReference : IComparable<GitReference>
 {
     internal const GitReferenceFormat PrecomposeUnicodeFlag = (GitReferenceFormat)(1 << 16);
     internal const GitReferenceFormat ValidationDisableFlag = (GitReferenceFormat)(1 << 15);
@@ -64,7 +64,7 @@ public sealed partial class GitReference : IComparable<GitReference>
                                 && this.ReferenceName == Constants.GitHeadFile
                                 && this.Repository.References.LookupResolved(this.SymbolicTarget!) == null;
 
-    internal GitReference(
+    private protected GitReference(
         string referenceName,
         GitObjectID target,
         GitObjectID? peel,
@@ -79,7 +79,7 @@ public sealed partial class GitReference : IComparable<GitReference>
         this.Database = database;
     }
 
-    internal GitReference(string referenceName, string symbolicTarget, GitReferenceDatabase? database = null)
+    private protected GitReference(string referenceName, string symbolicTarget, GitReferenceDatabase? database = null)
     {
         Debug.Assert(!string.IsNullOrWhiteSpace(referenceName));
         Debug.Assert(!string.IsNullOrWhiteSpace(symbolicTarget));
@@ -88,6 +88,49 @@ public sealed partial class GitReference : IComparable<GitReference>
         this.ReferenceType = GitReferenceType.Symbolic;
         this.SymbolicTarget = symbolicTarget;
         this.Database = database;
+    }
+
+    /// <summary>
+    /// Creates a direct reference object of the right kind for its name: a <see cref="GitLocalBranch"/> under
+    /// <c>refs/heads/</c>, a <see cref="GitRemoteBranch"/> under <c>refs/remotes/</c>, a plain reference otherwise.
+    /// Every reference object must be created through here so that its type always matches its name.
+    /// </summary>
+    internal static GitReference Create(
+        string referenceName,
+        GitObjectID target,
+        GitObjectID? peel,
+        GitReferenceDatabase? database = null)
+    {
+        if (ReferenceNameIsBranch(referenceName))
+        {
+            return new GitLocalBranch(referenceName, target, peel, database);
+        }
+
+        if (ReferenceNameIsRemote(referenceName))
+        {
+            return new GitRemoteBranch(referenceName, target, peel, database);
+        }
+
+        return new GitReference(referenceName, target, peel, database);
+    }
+
+    /// <summary>
+    /// Creates a symbolic reference object of the right kind for its name. See
+    /// <see cref="Create(string, GitObjectID, GitObjectID?, GitReferenceDatabase?)"/>.
+    /// </summary>
+    internal static GitReference Create(string referenceName, string symbolicTarget, GitReferenceDatabase? database = null)
+    {
+        if (ReferenceNameIsBranch(referenceName))
+        {
+            return new GitLocalBranch(referenceName, symbolicTarget, database);
+        }
+
+        if (ReferenceNameIsRemote(referenceName))
+        {
+            return new GitRemoteBranch(referenceName, symbolicTarget, database);
+        }
+
+        return new GitReference(referenceName, symbolicTarget, database);
     }
 
     public int CompareTo(GitReference? other)
@@ -122,8 +165,8 @@ public sealed partial class GitReference : IComparable<GitReference>
     {
         return this.ReferenceType switch
         {
-            GitReferenceType.Direct => new GitReference(referenceName, this.directTarget, this.peel, this.Database),
-            GitReferenceType.Symbolic => new GitReference(referenceName, this.SymbolicTarget!, this.Database),
+            GitReferenceType.Direct => Create(referenceName, this.directTarget, this.peel, this.Database),
+            GitReferenceType.Symbolic => Create(referenceName, this.SymbolicTarget!, this.Database),
             _ => throw new InvalidOperationException("Invalid reference type!")
         };
     }

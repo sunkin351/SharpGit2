@@ -16,7 +16,7 @@ public class WorktreeRefsTests : WorktreeTestBase
 
     private static void DeleteBranch(GitRepository repo, string name)
     {
-        ((GitBranch)repo.Branches.Lookup(name, GitBranchType.Local)).Delete();
+        repo.Branches.Lookup(name).DeleteBranch();
     }
 
     [Fact]
@@ -126,7 +126,7 @@ public class WorktreeRefsTests : WorktreeTestBase
     [Fact]
     public void RenamingReferenceUpdatesWorktreeHeads()
     {
-        var branch = this.Repository!.Branches.Lookup("testrepo-worktree", GitBranchType.Local)!;
+        var branch = this.Repository!.Branches.Lookup("testrepo-worktree");
         branch.Rename("refs/heads/renamed", false);
 
         var head = this.Worktree!.References.Lookup("HEAD");
@@ -143,7 +143,7 @@ public class WorktreeRefsTests : WorktreeTestBase
         var head = this.Worktree.GetHead()!;
         var commit = this.Worktree.Objects.LookupCommit(in head.DirectTarget);
         var branch = this.Worktree.Branches.Create("testbranch", commit, false);
-        var lookup = this.Worktree.Branches.Lookup("testbranch", GitBranchType.Local)!;
+        var lookup = this.Worktree.Branches.Lookup("testbranch");
 
         Assert.Equal(0, branch.CompareTo(lookup));
 

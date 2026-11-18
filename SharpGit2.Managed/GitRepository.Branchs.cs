@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+
+using JetBrains.Annotations;
 
 using SharpGit2.Managed.Internal;
 
@@ -6,8 +9,127 @@ namespace SharpGit2.Managed;
 
 public partial class GitRepository
 {
-    // These methods
-    internal GitReference BranchCreate(string branchName, GitCommit commit, bool force)
+    public BranchCollection Branches => new(this);
+
+    [PublicAPI]
+    public readonly struct BranchCollection(GitRepository parentRepository)
+    {
+        /// <summary>
+        /// Creates a local branch pointing at <paramref name="target"/>.
+        /// </summary>
+        /// <exception cref="GitBranchExistsException">
+        /// The branch exists and <paramref name="force"/> is <see langword="false"/>.
+        /// </exception>
+        public GitLocalBranch Create(string branchName, GitCommit target, bool force)
+        {
+            return parentRepository.BranchCreate(branchName, target, force);
+        }
+
+        /// <summary>
+        /// Creates a local branch pointing at the commit of <paramref name="target"/>, using its description in the
+        /// reflog message.
+        /// </summary>
+        /// <exception cref="GitBranchExistsException">
+        /// The branch exists and <paramref name="force"/> is <see langword="false"/>.
+        /// </exception>
+        public GitLocalBranch Create(string branchName, GitAnnotatedCommit target, bool force)
+        {
+            return parentRepository.BranchCreate(branchName, target, force);
+        }
+
+        /// <summary>
+        /// The local and remote-tracking branches, in reference iteration order.
+        /// </summary>
+        public IEnumerable<GitBranch> Enumerate()
+        {
+            return parentRepository.BranchEnumerate<GitBranch>();
+        }
+
+        /// <summary>
+        /// The local branches.
+        /// </summary>
+        public IEnumerable<GitLocalBranch> EnumerateLocal()
+        {
+            return parentRepository.BranchEnumerate<GitLocalBranch>();
+        }
+
+        /// <summary>
+        /// The remote-tracking branches.
+        /// </summary>
+        public IEnumerable<GitRemoteBranch> EnumerateRemote()
+        {
+            return parentRepository.BranchEnumerate<GitRemoteBranch>();
+        }
+
+        /// <summary>
+        /// Looks up the local branch <c>refs/heads/&lt;branchName&gt;</c>.
+        /// </summary>
+        /// <exception cref="GitBranchNotFoundException">There is no such branch.</exception>
+        public GitLocalBranch Lookup(string branchName)
+        {
+            return parentRepository.BranchLookup(branchName);
+        }
+
+        /// <inheritdoc cref="Lookup"/>
+        /// <returns><see langword="false"/> when there is no such branch.</returns>
+        public bool TryLookup(string branchName, [NotNullWhen(true)] out GitLocalBranch? branch)
+        {
+            return parentRepository.BranchTryLookup(branchName, out branch);
+        }
+
+        /// <summary>
+        /// Looks up the remote-tracking branch <c>refs/remotes/&lt;branchName&gt;</c>, e.g. <c>origin/main</c>.
+        /// </summary>
+        /// <exception cref="GitBranchNotFoundException">There is no such branch.</exception>
+        public GitRemoteBranch LookupRemote(string branchName)
+        {
+            return parentRepository.BranchLookupRemote(branchName);
+        }
+
+        /// <inheritdoc cref="LookupRemote"/>
+        /// <returns><see langword="false"/> when there is no such branch.</returns>
+        public bool TryLookupRemote(string branchName, [NotNullWhen(true)] out GitRemoteBranch? branch)
+        {
+            return parentRepository.BranchTryLookupRemote(branchName, out branch);
+        }
+
+        /// <summary>
+        /// The name of the reference the local branch <paramref name="referenceName"/> tracks, from its
+        /// configuration.
+        /// </summary>
+        /// <returns><see langword="null"/> when no upstream is configured.</returns>
+        public string? GetUpstreamName(string referenceName)
+        {
+            return parentRepository.BranchUpstreamName(referenceName);
+        }
+
+        /// <summary>
+        /// The remote whose fetch refspecs map to the remote-tracking branch <paramref name="referenceName"/>.
+        /// </summary>
+        /// <returns><see langword="null"/> when no remote matches.</returns>
+        public string? GetRemoteName(string referenceName)
+        {
+            return parentRepository.BranchRemoteName(referenceName);
+        }
+
+        /// <summary>
+        /// The <c>branch.&lt;name&gt;.remote</c> value of the local branch <paramref name="referenceName"/>.
+        /// </summary>
+        public string? GetUpstreamRemote(string referenceName)
+        {
+            return parentRepository.BranchUpstreamRemote(referenceName);
+        }
+
+        /// <summary>
+        /// The <c>branch.&lt;name&gt;.merge</c> value of the local branch <paramref name="referenceName"/>.
+        /// </summary>
+        public string? GetUpstreamMerge(string referenceName)
+        {
+            return parentRepository.BranchUpstreamMerge(referenceName);
+        }
+    }
+
+    internal GitLocalBranch BranchCreate(string branchName, GitCommit commit, bool force)
     {
         Span<char> commidId = stackalloc char[GitObjectID.MaxHexSize];
 
@@ -18,101 +140,60 @@ public partial class GitRepository
         return this.CreateBranch(branchName, commit, commidId[..written], force);
     }
 
-    internal GitReference BranchCreate(string branchName, GitAnnotatedCommit commit, bool force)
+    internal GitLocalBranch BranchCreate(string branchName, GitAnnotatedCommit commit, bool force)
     {
+        ArgumentNullException.ThrowIfNull(commit);
+
         return this.CreateBranch(branchName, commit.Commit, commit.Description, force);
     }
 
-    internal IEnumerable<(GitBranch, GitBranchType)> BranchEnumerate(GitBranchType type)
+    // Enumerates the references and keeps those of the branch type
+    internal IEnumerable<TBranch> BranchEnumerate<TBranch>() where TBranch : GitBranch
     {
-        switch (type)
+        foreach (var reference in this.ReferencesEnumerate(null))
         {
-            case GitBranchType.Local:
-                return EnumerateLocal(this);
-            case GitBranchType.Remote:
-                return EnumerateRemote(this);
-            case GitBranchType.All:
-                return EnumerateAll(this);
-            default:
-                throw new ArgumentOutOfRangeException(nameof(type), type, null);
-        }
-
-        static IEnumerable<(GitBranch, GitBranchType)> EnumerateLocal(GitRepository repo)
-        {
-            var references = repo.References;
-            foreach (string referenceName in references.EnumerateReferenceNames())
+            if (reference is TBranch branch)
             {
-                if (GitReference.ReferenceNameIsRemote(referenceName))
-                {
-                    var reference = references.Lookup(referenceName);
-
-                    if (reference != null)
-                    {
-                        yield return (new GitBranch(reference), GitBranchType.Local);
-                    }
-                }
-            }
-        }
-
-        static IEnumerable<(GitBranch, GitBranchType)> EnumerateRemote(GitRepository repo)
-        {
-            var references = repo.References;
-            foreach (string referenceName in references.EnumerateReferenceNames())
-            {
-                if (GitReference.ReferenceNameIsBranch(referenceName))
-                {
-                    var reference = references.Lookup(referenceName);
-
-                    if (reference != null)
-                    {
-                        yield return (new GitBranch(reference), GitBranchType.Local);
-                    }
-                }
-            }
-        }
-
-        static IEnumerable<(GitBranch, GitBranchType)> EnumerateAll(GitRepository repo)
-        {
-            var references = repo.References;
-            foreach (string referenceName in references.EnumerateReferenceNames())
-            {
-                GitBranchType branchType;
-
-                if (GitReference.ReferenceNameIsBranch(referenceName))
-                {
-                    branchType = GitBranchType.Local;
-                }
-                else if (GitReference.ReferenceNameIsRemote(referenceName))
-                {
-                    branchType = GitBranchType.Remote;
-                }
-                else
-                {
-                    continue;
-                }
-
-                var reference = references.Lookup(referenceName);
-
-                if (reference != null) // Just in case this got deleted between when it was enumerated and when it was looked up.
-                {
-                    yield return (new GitBranch(reference), branchType);
-                }
+                yield return branch;
             }
         }
     }
 
-    internal GitReference? BranchLookup(string branchName, GitBranchType branchType)
+    internal GitLocalBranch BranchLookup(string branchName)
     {
-        switch (branchType)
-        {
-            case GitBranchType.Local:
-            case GitBranchType.Remote:
-                return this.GetBranchReference(branchName, branchType == GitBranchType.Remote);
-            case GitBranchType.All:
-                return this.GetBranchReference(branchName, false) ?? this.GetBranchReference(branchName, true);
-            default:
-                throw new ArgumentOutOfRangeException(nameof(branchType), branchType, null);
-        }
+        return this.BranchTryLookup(branchName, out var branch)
+            ? branch
+            : throw new GitBranchNotFoundException($"Cannot locate local branch '{branchName}'!");
+    }
+
+    internal bool BranchTryLookup(string branchName, [NotNullWhen(true)] out GitLocalBranch? branch)
+    {
+        branch = this.TryGetBranchReference(branchName, Constants.RefsHeadsDir) as GitLocalBranch;
+        return branch != null;
+    }
+
+    internal GitRemoteBranch BranchLookupRemote(string branchName)
+    {
+        return this.BranchTryLookupRemote(branchName, out var branch)
+            ? branch
+            : throw new GitBranchNotFoundException($"Cannot locate remote-tracking branch '{branchName}'!");
+    }
+
+    internal bool BranchTryLookupRemote(string branchName, [NotNullWhen(true)] out GitRemoteBranch? branch)
+    {
+        branch = this.TryGetBranchReference(branchName, Constants.RefsRemotesDir) as GitRemoteBranch;
+        return branch != null;
+    }
+
+    // Looks up a branch's reference from its name under the prefix
+    private GitReference? TryGetBranchReference(string branchName, string prefix)
+    {
+        ArgumentNullException.ThrowIfNull(branchName);
+
+        // An invalid name is an error, not a missing branch
+        string referenceName = GitReference.ReferenceNormalizeForRepo(this, GitPath.PosixJoin(prefix, branchName), true);
+
+        return this.References.TryLookup(referenceName, out var reference) ? reference : null;
     }
 
     internal string? BranchUpstreamName(string referenceName)
@@ -122,7 +203,7 @@ public partial class GitRepository
             GitReference.ThrowNotLocalBranch(referenceName);
         }
 
-        var configSnap = this.Config.CreateSnapshot();
+        using var configSnap = this.Config.CreateSnapshot();
         var branchName = GitReference.GetBranchName(referenceName);
 
         string? remoteName = configSnap.GetString($"branch.{branchName}.remote");
@@ -135,9 +216,16 @@ public partial class GitRepository
 
         if (remoteName != ".")
         {
-            var remote = this.RemoteLookup(remoteName);
+            // A missing remote means there is no upstream
+            if (!this.RemoteTryLookup(remoteName, out var remote))
+            {
+                return null;
+            }
 
-            return remote?.MatchingRefSpec(mergeName)?.TryTransform(mergeName, out string? name) == true ? name : null;
+            using (remote)
+            {
+                return remote.MatchingRefSpec(mergeName)?.TryTransform(mergeName, out string? name) == true ? name : null;
+            }
         }
         else
         {
@@ -156,18 +244,20 @@ public partial class GitRepository
 
         foreach (var remote in this.RemoteEnumerate())
         {
-            var fetchSpec = remote.MatchingDestinationRefSpec(referenceName);
-
-            if (fetchSpec != null)
+            using (remote)
             {
-                if (remoteName == null)
+                if (remote.MatchingDestinationRefSpec(referenceName) == null)
                 {
-                    remoteName = remote.Name;
+                    continue;
                 }
-                else
+
+                if (remoteName != null)
                 {
-                    throw new GitReferenceException($"Reference '{referenceName}' is ambiguous!");
+                    // More than one remote matches, so the reference is ambiguous
+                    throw new GitReferenceException($"reference '{referenceName}' is ambiguous");
                 }
+
+                remoteName = remote.Name;
             }
         }
 
@@ -183,7 +273,8 @@ public partial class GitRepository
 
         var nameSpan = GitReference.GetBranchName(referenceName);
 
-        return this.Config.GetString($"branch.{nameSpan}.remote");
+        // An empty value means there is no upstream
+        return this.Config.GetString($"branch.{nameSpan}.remote") is { Length: > 0 } remote ? remote : null;
     }
 
     internal string? BranchUpstreamMerge(string referenceName)
@@ -195,71 +286,51 @@ public partial class GitRepository
 
         var nameSpan = GitReference.GetBranchName(referenceName);
 
-        return this.Config.GetString($"branch.{nameSpan}.merge");
+        // An empty value means there is no upstream
+        return this.Config.GetString($"branch.{nameSpan}.merge") is { Length: > 0 } merge ? merge : null;
     }
 
 
-    private GitReference? GetBranchReference(string branchName, bool isRemote)
+    // Creates the branch, after checking its name and that the commit belongs to this repository
+    private GitLocalBranch CreateBranch(string branchName, GitCommit commit, ReadOnlySpan<char> from, bool force)
     {
-        string prefix = isRemote ? Constants.RefsRemotesDir : Constants.RefsHeadsDir;
+        ArgumentNullException.ThrowIfNull(branchName);
+        ArgumentNullException.ThrowIfNull(commit);
 
-        string referenceName = GitPath.PosixJoin(prefix, branchName);
-
-        return this.References.Lookup(referenceName);
-    }
-
-    private GitReference CreateBranch(string branchName, GitCommit commit, ReadOnlySpan<char> from, bool force)
-    {
-        bool isUnmovableHead = false, isBare = this.IsBare;
-        GitReference branchReference;
+        if (commit.Repository != this)
+        {
+            throw new ArgumentException("The commit given does not belong to this repository!", nameof(commit));
+        }
 
         if (!IsBranchNameValid(branchName))
         {
             throw new GitReferenceException($"The branch name '{branchName}' is not valid!");
         }
 
-        if (force && !isBare && (branchReference = this.BranchLookup(branchName, GitBranchType.Local)) != null)
-        {
-            isUnmovableHead = new GitBranch(branchReference).IsHead;
-        }
-
-        if (isUnmovableHead && force)
+        if (force && !this.IsBare && this.BranchTryLookup(branchName, out var existing) && existing.IsHead)
         {
             throw new GitReferenceException(
                 $"Cannot force update branch '{branchName}' as it is the current HEAD of the repository!");
         }
 
-        string cannonicalBranchName = GitPath.PosixJoin(Constants.RefsHeadsDir, branchName);
+        string canonicalBranchName = GitPath.PosixJoin(Constants.RefsHeadsDir, branchName);
 
-        return this.References.Create(cannonicalBranchName, in commit.ObjectID, force, $"branch: Created from {from}");
+        GitReference reference;
+        try
+        {
+            reference = this.References.Create(canonicalBranchName, in commit.ObjectID, force, $"branch: Created from {from}");
+        }
+        catch (GitExistsException e)
+        {
+            throw new GitBranchExistsException($"A branch named '{branchName}' already exists!", e);
+        }
+
+        return (GitLocalBranch)reference;
     }
 
+    // A branch name can't start with '-' or be HEAD
     private static bool IsBranchNameValid(string branchName)
     {
         return !branchName.StartsWith('-') && branchName != Constants.GitHeadFile;
-    }
-
-    internal bool BranchIsCheckedOut(GitReference reference)
-    {
-        Debug.Assert(reference.IsBranch);
-
-        if (this.IsBare)
-        {
-            return false;
-        }
-
-        var head = this.References.Lookup(Constants.GitHeadFile);
-
-        if (head == null) // Not found
-        {
-            return false;
-        }
-
-        if (head.ReferenceType != GitReferenceType.Symbolic)
-        {
-            return false;
-        }
-
-        return head.SymbolicTarget == reference.ReferenceName;
     }
 }

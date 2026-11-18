@@ -175,7 +175,7 @@ public class ConditionalTests : ConfigTestBase
     {
         // The fixture has no objects, so write past the object check
         this.Repository!.ReferenceDatabase.Write(
-            new GitReference("HEAD", GitObjectID.Parse("a65fedf39aefe402d3bb6e24df4d4f5fe4547750"), null),
+            GitReference.Create("HEAD", GitObjectID.Parse("a65fedf39aefe402d3bb6e24df4d4f5fe4547750"), null),
             true,
             new GitSignature("Some One", "some@one.example"),
             null);

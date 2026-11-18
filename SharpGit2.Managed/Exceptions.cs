@@ -763,3 +763,60 @@ public class GitRebaseNotFoundException : GitRebaseException
     {
     }
 }
+
+/// <summary>
+/// A branch of the given name already exists, and overwriting it wasn't allowed. It derives from
+/// <see cref="GitExistsException"/>, which the reference database throws underneath (kept as the inner exception).
+/// </summary>
+public class GitBranchExistsException : GitExistsException
+{
+    public GitBranchExistsException(string message) : base(message)
+    {
+    }
+
+    public GitBranchExistsException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// There is no branch of the given name.
+/// </summary>
+public class GitBranchNotFoundException : GitReferenceNotFoundException
+{
+    public GitBranchNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitBranchNotFoundException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// A reference with the tag's name already exists, and overwriting it wasn't allowed.
+/// </summary>
+public class GitTagExistsException : GitExistsException
+{
+    public GitTagExistsException(string message) : base(message)
+    {
+    }
+
+    public GitTagExistsException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// There is no tag of the given name.
+/// </summary>
+public class GitTagNotFoundException : GitReferenceNotFoundException
+{
+    public GitTagNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitTagNotFoundException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
