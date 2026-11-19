@@ -1,5 +1,8 @@
 namespace SharpGit2.Managed.Tests.References;
 
+/// <summary>
+/// Creating references. The fsync tests aren't covered, as they count calls to an internal fsync wrapper.
+/// </summary>
 public class ReferenceCreationTests : SharpGit2RepositoryTestBase
 {
     const string current_master_tip = "099fabac3a9ea935598528c27f866e34089c2eff";
@@ -194,6 +197,80 @@ public class ReferenceCreationTests : SharpGit2RepositoryTestBase
         {
             GitOptions.OverrideForThread(null);
         }
+    }
+
+    [Fact]
+    public void CreateDirectUnknownFailsByDefault()
+    {
+        const string newHead = "refs/heads/new-head";
+        var id = GitObjectID.Parse("deadbeef3f795b2b4353bcce3a527ad0a4f7f644", GitObjectIDType.SHA1);
+
+        // The target is a bad argument
+        Assert.Throws<ArgumentException>(() => this.Repository!.References.Create(newHead, in id, false));
+        Assert.False(this.Repository!.References.TryLookup(newHead, out _));
+    }
+
+    [Fact]
+    public void PropagateExists()
+    {
+        var id = GitObjectID.Parse(current_master_tip, GitObjectIDType.SHA1);
+
+        Assert.Throws<GitExistsException>(() => this.Repository!.References.Create(current_head_target, in id, false));
+        Assert.Throws<GitExistsException>(() => this.Repository!.References.Create("HEAD", current_head_target, false));
+    }
+
+    [Fact]
+    public void ExistingDirectoryPropagatesDirectoryError()
+    {
+        var id = GitObjectID.Parse(current_master_tip, GitObjectIDType.SHA1);
+
+        this.Repository!.References.Create("refs/heads/new-dir/new-head", in id, true);
+
+        // A directory/file conflict is a GitDirectoryException in both backends; the reftable backend checks for
+        // directory/file conflicts too
+        Assert.ThrowsAny<GitException>(() => this.Repository.References.Create("refs/heads/new-dir", in id, false));
+    }
+
+    // Creating a reference with an invalid name throws GitInvalidReferenceNameException
+    [Theory]
+    [InlineData("refs/heads/inv@{id")]
+    [InlineData("refs/heads/back\\slash")]
+    [InlineData("refs/heads/foo ")]
+    [InlineData("refs/heads/foo /bar")]
+    [InlineData("refs/heads/com1:bar/foo")]
+    [InlineData("refs/heads/e:")]
+    [InlineData("refs/heads/c:/foo")]
+    [InlineData("refs/heads/foo.")]
+    public void CreatingAReferenceWithAnInvalidName(string name)
+    {
+        var id = GitObjectID.Parse(current_master_tip, GitObjectIDType.SHA1);
+
+        Assert.Throws<GitInvalidReferenceNameException>(() => this.Repository!.References.Create(name, in id, false));
+        Assert.Throws<GitInvalidReferenceNameException>(() => this.Repository!.References.Create(name, current_head_target, false));
+    }
+
+    [Theory]
+    [InlineData("refs/heads/foo./bar")]
+    [InlineData("refs/heads/aux")]
+    [InlineData("refs/heads/aux.foo/bar")]
+    [InlineData("refs/heads/com1")]
+    public void CreatingALooseRefWithAnInvalidWindowsName(string name)
+    {
+        var id = GitObjectID.Parse(current_master_tip, GitObjectIDType.SHA1);
+
+        if (OperatingSystem.IsWindows() && RepositoryHasRefFormat(this.Repository!, "files"))
+        {
+            Assert.Throws<GitInvalidReferenceNameException>(() => this.Repository!.References.Create(name, in id, false));
+        }
+        else
+        {
+            Assert.NotNull(this.Repository!.References.Create(name, in id, false));
+        }
+    }
+
+    [Fact(Skip = "Counting fsync calls (p_fsync__cnt) has no equivalent here")]
+    public void FsyncCounts()
+    {
     }
 
     private sealed class OptionOverrides : GitOptions.IOverride

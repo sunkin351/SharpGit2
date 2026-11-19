@@ -286,6 +286,9 @@ public partial class GitRepository
                 ?? throw new GitReferenceNotFoundException($"The reference '{referenceName}' could not be found!");
         }
 
+        // An invalid name is reported as an invalid reference name, not as not found.
+        referenceName = GitReference.ReferenceNormalizeForRepo(this, referenceName, true);
+
         return this.ReferenceDatabase.Lookup(referenceName);
     }
 
@@ -296,6 +299,15 @@ public partial class GitRepository
             reference = this.LookupPseudoReference(referenceName);
             return reference != null;
         }
+
+        // An invalid name can't be found
+        if (!GitReference.IsReferenceNameValid(referenceName))
+        {
+            reference = null;
+            return false;
+        }
+
+        referenceName = GitReference.ReferenceNormalizeForRepo(this, referenceName, true);
 
         return this.ReferenceDatabase.TryLookup(referenceName, out reference);
     }
@@ -370,7 +382,7 @@ public partial class GitRepository
     {
         return this.TryReferenceLookupByDWIM(shorthand, out var reference)
             ? reference
-            : throw new GitReferenceException($"DWIM shorthand {shorthand} could not be resolved to a valid reference!");
+            : throw new GitReferenceNotFoundException($"no reference found for shorthand '{shorthand}'");
     }
 
     internal GitReference? ReferenceLookupResolved(string referenceName, int maxDereference = -1)
@@ -493,7 +505,7 @@ public partial class GitRepository
         if (reference == null)
         {
             if (throwIfNotFound)
-                throw new GitReferenceException("Reference name was not found, or did not resolve to an ID (it was unborn)!");
+                throw new GitReferenceNotFoundException($"The reference '{referenceName}' was not found, or did not resolve to an ID (it was unborn)!");
 
             return default(GitObjectID) with { IdType = this.ObjectIdType };
         }

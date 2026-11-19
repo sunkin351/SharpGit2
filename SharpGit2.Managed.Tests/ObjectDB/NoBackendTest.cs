@@ -4,6 +4,9 @@ using SharpGit2.Managed.ReferenceDB;
 
 namespace SharpGit2.Managed.Tests.ObjectDB;
 
+/// <summary>
+/// Object lookups when the database has no backends.
+/// </summary>
 public class NoBackendTest
 {
     private readonly GitRepository repository;

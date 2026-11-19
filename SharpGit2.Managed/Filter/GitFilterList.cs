@@ -87,6 +87,11 @@ public sealed class GitFilterList
     }
 
     private GitValueList<GitFilterEntry> Filters = new();
+
+    /// <summary>
+    /// The number of filters in the list.
+    /// </summary>
+    public int Count => this.Filters.Count;
     private GitFilterSource Source;
     private string? Path;
 
@@ -143,6 +148,9 @@ public sealed class GitFilterList
 
     public void ApplyToBlob(GitBlob blob, IBufferWriter<byte> output)
     {
+        // The filters see the blob's id, which the ident filter needs to expand $Id$.
+        this.Source.Oid = blob.Oid;
+
         using var destination = this.InitStream(output.AsStream());
 
         using var sourceStream = blob.GetContentStream();
@@ -172,6 +180,9 @@ public sealed class GitFilterList
 
     public void StreamFromBlob(GitBlob blob, Stream target)
     {
+        // The filters see the blob's id, which the ident filter needs to expand $Id$.
+        this.Source.Oid = blob.Oid;
+
         using var destination = this.InitStream(target);
 
         using var sourceStream = blob.GetContentStream();

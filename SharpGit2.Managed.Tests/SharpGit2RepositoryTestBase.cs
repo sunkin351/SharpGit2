@@ -412,7 +412,11 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
         private readonly List<GitObjectID> ids;
         private readonly bool supportRefresh;
 
+        // The calls made to each method of the fake backend
+        public int ReadCalls { get; private set; }
+        public int ReadHeaderCalls { get; private set; }
         public int ReadPrefixCalls { get; private set; }
+        public int ReadHeaderPrefixCalls { get; private set; }
         public int ExistsCalls { get; private set; }
         public int ExistsPrefixCalls { get; private set; }
         public int RefreshCalls { get; private set; }
@@ -463,6 +467,12 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
 
         public bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type)
         {
+            this.ReadCalls += 1;
+            return this.ReadCore(in id, destination, out type);
+        }
+
+        private bool ReadCore(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type)
+        {
             if (this.objects.TryGetValue(id, out var value))
             {
                 destination.Write(value.AsSpan());
@@ -481,11 +491,13 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
             IBufferWriter<byte> destination,
             out GitObjectType type)
         {
+            this.ReadPrefixCalls += 1;
+
             var result = this.TryFindPrefix(prefixId, prefixLength, out foundId);
 
             if (result == GitOdbPrefixResult.Found)
             {
-                bool success = this.TryRead(in foundId, destination, out type);
+                bool success = this.ReadCore(in foundId, destination, out type);
                 Debug.Assert(success);
             }
             else
@@ -497,6 +509,12 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
         }
 
         public bool TryReadHeader(in GitObjectID id, out long size, out GitObjectType type)
+        {
+            this.ReadHeaderCalls += 1;
+            return this.ReadHeaderCore(in id, out size, out type);
+        }
+
+        private bool ReadHeaderCore(in GitObjectID id, out long size, out GitObjectType type)
         {
             if (this.objects.TryGetValue(id, out var value))
             {
@@ -512,11 +530,13 @@ public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDispos
 
         public GitOdbPrefixResult TryReadHeaderPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId, out long size, out GitObjectType type)
         {
+            this.ReadHeaderPrefixCalls += 1;
+
             var result = this.TryFindPrefix(in prefixId, prefixLength, out foundId);
 
             if (result == GitOdbPrefixResult.Found)
             {
-                bool success = this.TryReadHeader(in foundId, out size, out type);
+                bool success = this.ReadHeaderCore(in foundId, out size, out type);
                 Debug.Assert(success);
             }
             else

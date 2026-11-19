@@ -1,31 +1,70 @@
-using System.Collections.Immutable;
-
 namespace SharpGit2.Managed.Tests.ObjectDB;
 
-public class NonRefreshingTests : SharpGit2RepositoryTestBase
+/// <summary>
+/// Without refresh support, every lookup asks the backend once.
+/// </summary>
+public sealed class NonRefreshingTests() : OdbRefreshTestBase(false)
 {
-    private static readonly GitObjectID ExistingHash = GitObjectID.Parse("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", GitObjectIDType.SHA1);
-    private static readonly GitObjectID NonExistingHash = GitObjectID.Parse("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", GitObjectIDType.SHA1);
-
-    private FakeBackend fake;
-
-    public NonRefreshingTests()
-    {
-        this.InitSandbox(nameof(NonRefreshingTests), null, "testrepo.git");
-
-        var backend = BuildFakeBackend([
-            new KeyValuePair<GitObjectID, ImmutableArray<byte>>(ExistingHash, [])
-        ], false);
-
-        this.Repository.ObjectDatabase.AddBackend(backend, 10);
-
-        this.fake = (FakeBackend)backend;
-    }
-
     [Fact]
     public void ExistsIsInvokedOnceOnFailure()
     {
-        Assert.False(this.Repository!.ObjectDatabase.Exists(in NonExistingHash));
-        Assert.Equal(1, this.fake.ExistsCalls);
+        Assert.False(this.Odb.Exists(in NonExistingId));
+        Assert.Equal(1, this.Fake.ExistsCalls);
+    }
+
+    [Fact]
+    public void ReadIsInvokedOnceOnFailure()
+    {
+        Assert.Throws<GitObjectNotFoundException>(() => this.Repository!.Objects.Lookup(in NonExistingId));
+        Assert.Equal(1, this.Lookups);
+    }
+
+    [Fact]
+    public void ReadPrefixIsInvokedOnceOnFailure()
+    {
+        Assert.Throws<GitObjectNotFoundException>(() => this.Repository!.Objects.LookupPrefix(in NonExistingId, 7));
+        Assert.Equal(1, this.PrefixLookups);
+    }
+
+    [Fact]
+    public void ReadHeaderIsInvokedOnceOnFailure()
+    {
+        Assert.False(this.Odb.TryReadHeader(in NonExistingId, out _, out _));
+        Assert.Equal(1, this.Fake.ReadHeaderCalls);
+    }
+
+    [Fact]
+    public void ExistsIsInvokedOnceOnSuccess()
+    {
+        Assert.True(this.Odb.Exists(in ExistingId));
+        Assert.Equal(1, this.Fake.ExistsCalls);
+    }
+
+    [Fact]
+    public void ReadIsInvokedOnceOnSuccess()
+    {
+        Assert.IsType<GitBlob>(this.Repository!.Objects.Lookup(in ExistingId));
+        Assert.Equal(1, this.Fake.ReadCalls);
+    }
+
+    [Fact]
+    public void ReadPrefixIsInvokedOnceOnSuccess()
+    {
+        Assert.IsType<GitBlob>(this.Repository!.Objects.LookupPrefix(in ExistingId, 7));
+        Assert.Equal(1, this.PrefixLookups);
+    }
+
+    [Fact]
+    public void ReadHeaderIsInvokedOnceOnSuccess()
+    {
+        Assert.True(this.Odb.TryReadHeader(in ExistingId, out _, out _));
+        Assert.Equal(1, this.Fake.ReadHeaderCalls);
+    }
+
+    [Fact]
+    public void ReadIsInvokedOnceWhenRevparsingAFullOid()
+    {
+        Assert.ThrowsAny<GitException>(() => this.Repository!.RevParseSingle("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"));
+        Assert.Equal(1, this.Lookups);
     }
 }

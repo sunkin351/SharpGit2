@@ -374,9 +374,7 @@ public class NotesReadTests : SharpGit2RepositoryTestBase
             ObjectIDType = GitObjectIDType.SHA256,
         });
 
-        Assert.SkipUnless(
-            repo.ObjectIdType == GitObjectIDType.SHA256,
-            "SHA-256 repositories are only created by the 'SHA256 GitObjectIDs' build configurations");
+        Assert.Equal(GitObjectIDType.SHA256, repo.ObjectIdType);
 
         var target = repo.ObjectDatabase.Write("annotated\n"u8, GitObjectType.Blob);
         var noteBlob = repo.ObjectDatabase.Write("a SHA-256 note\n"u8, GitObjectType.Blob);

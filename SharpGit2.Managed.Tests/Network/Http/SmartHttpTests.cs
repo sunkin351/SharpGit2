@@ -298,7 +298,6 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
 
         Assert.Single(this.credentialRequests);
     }
-
     [Fact]
     public async Task RejectedCredentialsAskTheCallbackAgain()
     {
@@ -327,7 +326,6 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
 
         Assert.Equal(3, this.credentialRequests.Count);
     }
-
     [Fact]
     public async Task CallbackExceptionIsTunnelled()
     {
@@ -371,7 +369,6 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
         var error = await Assert.ThrowsAsync<GitNetAuthException>(() => this.FetchAsync(RepoUrl, this.Options(_ => null)));
         Assert.Equal("remote authentication required but no credentials were given", error.Message);
     }
-
     [Fact]
     public async Task CredentialsInTheUrlAreTriedFirst()
     {
@@ -387,7 +384,6 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
         // The user info never goes on the wire as part of the URL
         Assert.All(this.handler.Requests, r => Assert.Empty(r.Uri.UserInfo));
     }
-
     [Fact]
     public async Task WrongCredentialsInTheUrlFallBackToTheCallback()
     {
@@ -467,7 +463,7 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
         var request = Assert.Single(this.credentialRequests);
         Assert.Equal(GitCredentialType.UserPassPlaintext | GitCredentialType.Default, request.AllowedTypes);
     }
-
+    // Proxy credentials are requested, and the proxy host and port come from the options.
     [Fact]
     public async Task ProxyAuthentication()
     {
@@ -508,7 +504,6 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
         Assert.Equal("http://proxy.test:3128/", proxyRequest.Url);
         Assert.Equal(GitCredentialType.UserPassPlaintext, proxyRequest.AllowedTypes);
     }
-
     [Fact]
     public async Task ProxyCredentialsInTheUrlAreTriedFirst()
     {
@@ -550,7 +545,6 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
 
         await Assert.ThrowsAsync<GitNetException>(() => this.FetchAsync(RepoUrl, options));
     }
-
     [Fact]
     public async Task AutoProxyWithEmptyConfigurationConnectsDirectly()
     {
@@ -628,6 +622,34 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
     }
 
     [Fact]
+    public async Task RedirectToAnotherHostIsFollowedForTheInitialRequestWhenInitialRedirectsAreAllowed()
+    {
+        this.Setup();
+        this.handler.Intercept = RedirectInitialToOtherHost;
+
+        var options = this.Options();
+        options.FollowRedirects = GitRemoteRedirectType.Initial;
+
+        await this.FetchAsync("http://old.test/testrepo.git", options);
+
+        Assert.Equal("git.test", this.handler.Requests.Last().Uri.Host);
+    }
+
+    [Fact]
+    public async Task RedirectToAnotherHostOnALaterRequestIsRefusedWhenInitialRedirectsAreAllowed()
+    {
+        this.Setup();
+        this.handler.Intercept = request => request.Method == HttpMethod.Post && request.RequestUri!.Host == "git.test"
+            ? GitHttpBackendHandler.Redirect("http://other.test/testrepo.git/git-upload-pack", HttpStatusCode.TemporaryRedirect)
+            : null;
+
+        var options = this.Options();
+        options.FollowRedirects = GitRemoteRedirectType.Initial;
+
+        await Assert.ThrowsAsync<GitNetException>(() => this.FetchAsync(RepoUrl, options));
+    }
+
+    [Fact]
     public async Task RedirectToAnotherHostOnALaterRequestIsFollowedWhenAllRedirectsAreAllowed()
     {
         this.Setup();
@@ -679,7 +701,6 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
     #endregion
 
     #region Headers and errors
-
     [Fact]
     public async Task CustomHeadersAreSent()
     {
@@ -692,7 +713,6 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
 
         Assert.All(this.handler.Requests, r => Assert.Equal("this should be ok", r.Headers["X-Custom"]));
     }
-
     [Fact]
     public async Task LongCustomHeaderIsSent()
     {
@@ -707,7 +727,6 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
 
         Assert.All(this.handler.Requests, r => Assert.Equal(value, r.Headers["X-Custom"]));
     }
-
     [Theory]
     [InlineData("")]
     [InlineData("this is a header about nothing")]
@@ -724,7 +743,6 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
         await Assert.ThrowsAsync<GitNetException>(() => this.FetchAsync(RepoUrl, options));
         Assert.Empty(this.handler.Requests);
     }
-
     [Fact]
     public async Task AuthorizationThroughACustomHeader()
     {

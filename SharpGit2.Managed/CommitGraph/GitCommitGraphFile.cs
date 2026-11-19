@@ -208,14 +208,14 @@ internal sealed class GitCommitGraphFile : IDisposable
             (bool found, uint index) = GitPack.LookupIdInternal(pointer + this.oidLookupOffset, oidSize, lo, hi, prefixId.GetReadOnlyHashSpan());
 
             byte* current = pointer + this.oidLookupOffset + index * oidSize;
-            if (!found && prefixLength != oidSize && index < this.commitCount)
+            if (!found && prefixLength != hexSize && index < this.commitCount)
             {
                 found = GitObjectID.RawEqualsCompare(in prefixId, new ReadOnlySpan<byte>(current, oidSize), prefixLength);
             }
 
             if (found)
             {
-                if (prefixLength != oidSize && index + 1 < this.commitCount)
+                if (prefixLength != hexSize && index + 1 < this.commitCount)
                 {
                     byte* next = current + oidSize;
 
@@ -256,6 +256,8 @@ internal sealed class GitCommitGraphFile : IDisposable
 
         try
         {
+            pointer += this.graphMap.PointerOffset;
+
             uint parentIndex = n == 0 || (n == 1 && entry.ParentCount == 2)
                 ? (uint)entry.ParentIndices[(int)n]
                 : Utilities.ReadUInt32BigEndianFromPointer(

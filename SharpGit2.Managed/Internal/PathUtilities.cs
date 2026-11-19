@@ -8,6 +8,23 @@ namespace SharpGit2.Managed.Internal;
 
 internal static class PathUtilities
 {
+    /// <summary>
+    /// Whether the path is a root: "/", or on Windows a drive root like "C:/" or "C:\".
+    /// </summary>
+    public static bool IsRootPath(ReadOnlySpan<char> path)
+    {
+        if (OperatingSystem.IsWindows()
+            && path.Length == 3
+            && char.IsAsciiLetter(path[0])
+            && path[1] == ':'
+            && path[2] is '/' or '\\')
+        {
+            return true;
+        }
+
+        return path is "/";
+    }
+
     public static readonly StringPool PathStringPool = new();
     public static readonly SearchValues<char> InvalidPathCharacters = SearchValues.Create(Path.GetInvalidPathChars());
 
@@ -92,16 +109,21 @@ internal static class PathUtilities
         return false;
     }
 
+    /// <summary>
+    /// Joins <paramref name="path"/> under <paramref name="base"/> unless it has a root (<see cref="GitPath.RootOffset"/>:
+    /// '/', a drive letter, or on Windows a '\' or network root). <paramref name="root_at"/> is the length of the base (or
+    /// of the base prefix of a rooted path, else its root offset).
+    /// </summary>
     public static string JoinUnrooted(string path, string? @base, out int root_at)
     {
         ArgumentNullException.ThrowIfNull(path);
 
-        int root = Path.GetPathRoot(path.AsSpan()).Length;
+        int root = GitPath.RootOffset(path);
 
         string result;
-        if (@base is not null && root == 0)
+        if (@base is not null && root < 0)
         {
-            result = Path.Join(@base, path);
+            result = GitPath.PosixJoin(@base, path);
 
             root = @base.Length;
         }
@@ -109,9 +131,13 @@ internal static class PathUtilities
         {
             result = path;
 
-            if (@base is not null)
+            if (root < 0)
             {
-                PathEqualOrPrefix(@base, path, out root);
+                root = 0;
+            }
+            else if (@base is not null && PathEqualOrPrefix(@base, path, out int prefixLength) != EqualOrPrefixResult.NotEqual)
+            {
+                root = prefixLength;
             }
         }
 

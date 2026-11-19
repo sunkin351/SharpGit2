@@ -115,8 +115,8 @@ public class RenameTests : SharpGit2RepositoryTestBase
     [Fact]
     public void CannotOverwriteAnExistingRemote()
     {
-        Assert.Throws<GitExistsException>(() => this.Repository!.Remotes.Rename(RemoteName, "test"));
-        Assert.Throws<GitExistsException>(() => this.Repository!.Remotes.Rename(RemoteName, "test_with_pushurl"));
+        Assert.Throws<GitRemoteExistsException>(() => this.Repository!.Remotes.Rename(RemoteName, "test"));
+        Assert.Throws<GitRemoteExistsException>(() => this.Repository!.Remotes.Rename(RemoteName, "test_with_pushurl"));
     }
 
     [Fact]

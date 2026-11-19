@@ -49,7 +49,7 @@ internal sealed class GitIndexIterator : GitIterator
     /// <summary>
     /// The length of the common directory of two paths, with its '/'.
     /// </summary>
-    private static int CommonDirectoryLength(string one, string two)
+    internal static int CommonDirectoryLength(string one, string two)
     {
         int separator = -1;
 

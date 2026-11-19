@@ -454,7 +454,8 @@ public static partial class GitRevParse
             return;
         }
 
-        if (MaybeShaOrAbbrev(repository, spec, out gitObject)
+        // Only a spec shorter than a full id can be an abbreviation (a full id was tried above)
+        if ((spec.Length < repository.ObjectIdType.HexSize && MaybeShaOrAbbrev(repository, spec, out gitObject))
             || MaybeDescribe(repository, spec, out gitObject))
         {
             reference = null;

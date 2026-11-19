@@ -84,7 +84,8 @@ public sealed class GitObjectDatabase : IDisposable
         }
     }
 
-    internal static bool StrictHashVerification { get; set; } = true;
+    // Whether hashes are verified strictly, from GitOptions.StrictHashVerification
+    private static bool StrictHashVerification => GitOptions.StrictHashVerification;
 
     private readonly Lock Lock = new();
 

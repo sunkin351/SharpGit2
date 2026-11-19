@@ -31,7 +31,7 @@ public abstract class GitTransport : IAsyncDisposable
     /// <remarks>
     /// Registering the "ssh" scheme also makes it handle scp-like addresses (<c>user@host:path</c>).
     /// </remarks>
-    /// <exception cref="GitExistsException">A custom transport is already registered for this scheme.</exception>
+    /// <exception cref="GitTransportExistsException">A custom transport is already registered for this scheme.</exception>
     public static void Register(string urlScheme, Func<GitRemote, GitTransport> transportCreate)
     {
         ArgumentException.ThrowIfNullOrEmpty(urlScheme);
@@ -41,7 +41,7 @@ public abstract class GitTransport : IAsyncDisposable
         {
             if (!CustomTransports.TryAdd(urlScheme, transportCreate))
             {
-                throw new GitExistsException($"A transport for the scheme '{urlScheme}' is already registered!");
+                throw new GitTransportExistsException($"A transport for the scheme '{urlScheme}' is already registered!");
             }
         }
     }

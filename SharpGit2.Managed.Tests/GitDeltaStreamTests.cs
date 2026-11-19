@@ -1,5 +1,6 @@
 using CommunityToolkit.HighPerformance.Buffers;
 
+using SharpGit2.Managed.Tests.Config;
 using SharpGit2.Managed.Tests.ObjectDB;
 
 namespace SharpGit2.Managed.Tests;
@@ -7,6 +8,8 @@ namespace SharpGit2.Managed.Tests;
 /// <summary>
 /// Reading the result of merged deltas as a stream, from bases which can and can't seek.
 /// </summary>
+// Serialized: some tests count the delta temporary files in the shared temp folder, which concurrent streaming adds to
+[Collection(SearchPathCollection.Name)]
 public sealed class GitDeltaStreamTests : SharpGit2BasicTests
 {
     private static readonly byte[] Base = MakeBase(1000);

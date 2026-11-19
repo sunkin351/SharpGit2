@@ -19,6 +19,27 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
     private static readonly Lock CacheLock = new();
     private static readonly Dictionary<string, WeakReference<GitPackFile>> PackCache = new();
 
+    /// <summary>
+    /// The packs open in the process and their reference counts, for tests.
+    /// </summary>
+    internal static List<(string Name, int RefCount)> GetCachedPacks()
+    {
+        lock (CacheLock)
+        {
+            List<(string Name, int RefCount)> packs = [];
+
+            foreach (var (name, reference) in PackCache)
+            {
+                if (reference.TryGetTarget(out var pack))
+                {
+                    packs.Add((name, pack.RefCount));
+                }
+            }
+
+            return packs;
+        }
+    }
+
     public static GitPackFile GetPack(string path, GitObjectIDType oidType)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
@@ -91,7 +112,8 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
     /// </summary>
     internal const int MaxDeltaChainDepth = 4096;
 
-    internal static bool DisablePackKeepFileChecks { get; set; } = false;
+    // Read from GitOptions.DisablePackKeepFileChecks
+    internal static bool DisablePackKeepFileChecks => GitOptions.DisablePackKeepFileChecks;
 
     public string PackName { get; }
 

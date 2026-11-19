@@ -149,6 +149,16 @@ public sealed class GitRemoteConnectOptions
 public sealed class GitFetchOptions
 {
     /// <summary>
+    /// The <see cref="Depth"/> of a fetch of the full history.
+    /// </summary>
+    public const int DepthFull = 0;
+
+    /// <summary>
+    /// The <see cref="Depth"/> that converts a shallow repository into a complete one.
+    /// </summary>
+    public const int DepthUnshallow = int.MaxValue;
+
+    /// <summary>
     /// Callbacks for progress, credentials, certificates and reference updates.
     /// </summary>
     public IGitRemoteCallbacks? Callbacks { get; set; }
@@ -172,7 +182,8 @@ public sealed class GitFetchOptions
     public GitProxyOptions? ProxyOptions { get; set; }
 
     /// <summary>
-    /// The depth of history to fetch (a shallow fetch), or 0 for the full history.
+    /// The depth of history to fetch (a shallow fetch), <see cref="DepthFull"/> (0) for the full history, or
+    /// <see cref="DepthUnshallow"/> to make a shallow repository complete.
     /// </summary>
     public int Depth { get; set; }
 

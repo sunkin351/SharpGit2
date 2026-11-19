@@ -309,12 +309,14 @@ public class RemoteTests : SharpGit2RepositoryTestBase
             this.Repository.Remotes.EnumerateNames());
     }
 
+    // Loading a missing remote is a not-found error
     [Fact]
     public void LoadingAMissingRemoteReturnsNotFound()
     {
         Assert.Throws<GitRemoteNotFoundException>(() => this.Repository!.Remotes.Lookup("just-left-few-minutes-ago"));
     }
 
+    // Loading a remote with an invalid name is rejected
     [Fact]
     public void LoadingWithAnInvalidNameIsAnError()
     {
@@ -330,6 +332,7 @@ public class RemoteTests : SharpGit2RepositoryTestBase
      *         url = http://example.com/project
      *         fetch = +refs/heads/\*:refs/remotes/addtest/\*
      */
+    // Adding a remote
     [Fact]
     public void Add()
     {
@@ -386,6 +389,7 @@ public class RemoteTests : SharpGit2RepositoryTestBase
         await Assert.ThrowsAsync<InvalidOperationException>(() => remote.ConnectAsync(GitDirection.Fetch));
     }
 
+    // A remote with neither a URL nor a push URL is a not-found error
     [Fact]
     public void NotFoundWhenNeitherUrlNorPushUrl()
     {

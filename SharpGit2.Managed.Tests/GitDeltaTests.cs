@@ -2,6 +2,9 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 namespace SharpGit2.Managed.Tests;
 
+/// <summary>
+/// Tests of <see cref="GitDelta"/>, including applying deltas and a base size header that shifts up to 63 places.
+/// </summary>
 public class GitDeltaTests
 {
     [Fact]
@@ -62,6 +65,22 @@ public class GitDeltaTests
         {
             Span<byte> @base = stackalloc byte[16];
             Span<byte> delta = [0x10, 0x70, 0xff];
+
+            using var destination = new ArrayPoolBufferWriter<byte>();
+
+            GitDelta.Apply(@base, delta, destination);
+        });
+    }
+
+    // A base size header that shifts a bit as far as 63 places
+    [Fact]
+    public void HeaderSizeShiftLimit()
+    {
+        byte[] delta = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01];
+
+        Assert.Throws<InvalidDataException>(() =>
+        {
+            Span<byte> @base = stackalloc byte[16];
 
             using var destination = new ArrayPoolBufferWriter<byte>();
 

@@ -57,7 +57,6 @@ public static unsafe partial class GitNativeApi
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial byte* git_indexer_name(Git2.Indexer* indexer);
 
-#if !GIT_EXPERIMENTAL_SHA256
     /// <summary>
     /// 
     /// </summary>
@@ -70,19 +69,6 @@ public static unsafe partial class GitNativeApi
     [LibraryImport(Git2.LibraryName, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial GitError git_indexer_new(Git2.Indexer** indexer_out, string path, uint mode, Git2.ObjectDatabase* odb, GitIndexerOptions* options);
-#else
-    /// <summary>
-    /// Create a new indexer instance
-    /// </summary>
-    /// <param name="indexer_out">where to store the indexer instance</param>
-    /// <param name="path">to the directory where the packfile should be stored</param>
-    /// <param name="oid_type">the oid type to use for objects</param>
-    /// <param name="options"></param>
-    /// <returns>0 on success, or an error code</returns>
-    [LibraryImport(Git2.LibraryName, StringMarshalling = StringMarshalling.Utf8)]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial GitError git_indexer_new(Git2.Indexer** indexer_out, string path, GitObjectIDType oid_type, Native.GitIndexerOptions* options);
-#endif
 
     /// <summary>
     /// Native Signature: <c>int git_indexer_options_init(git_indexer_options *opts, unsigned int version)</c>

@@ -146,8 +146,8 @@ internal sealed class GitReferenceDatabaseReftableBackend : IGitReferenceDatabas
         {
             ReftableError.NotExist => new GitReferenceNotFoundException(text, e),
 
-            // The files backend reports a held lock as an OS error too
-            ReftableError.Lock => new GitOSException(text, e),
+            ReftableError.Lock => new GitReferenceLockedException(text, e),
+            ReftableError.Outdated => new GitReferenceModifiedException(text, e),
             _ => new GitReferenceException(text, e),
         };
     }
@@ -187,6 +187,20 @@ internal sealed class GitReferenceDatabaseReftableBackend : IGitReferenceDatabas
     /// Compares a reference with an expected value. A zero ID matches a missing
     /// reference; no expectation at all always matches.
     /// </summary>
+    /// <summary>
+    /// The outcomes of a failed check: the reference is missing, or it has a different value.
+    /// </summary>
+    private static void ThrowIfNotMatch(RefCheck check, string name)
+    {
+        switch (check)
+        {
+            case RefCheck.NotFound:
+                throw new GitReferenceNotFoundException($"reference '{name}' not found");
+            case RefCheck.Modified:
+                throw new GitReferenceModifiedException("old reference value does not match");
+        }
+    }
+
     private static RefCheck CheckRef(ReftableStack stack, string name, GitObjectID? expectedId, string? expectedTarget)
     {
         if (expectedId == null && expectedTarget == null)
@@ -423,10 +437,7 @@ internal sealed class GitReferenceDatabaseReftableBackend : IGitReferenceDatabas
         string? newTarget = symbolic ? reference.SymbolicTarget : null;
 
         // The current state has to match the expected one for non-racy updates
-        if (CheckRef(stack, name, expectedId, expectedTarget) != RefCheck.Match)
-        {
-            throw new GitReferenceException("old reference value does not match");
-        }
+        ThrowIfNotMatch(CheckRef(stack, name, expectedId, expectedTarget), name);
 
         CheckRefnameAvailable(stack, null, name, force, deleted, created);
 
@@ -715,10 +726,7 @@ internal sealed class GitReferenceDatabaseReftableBackend : IGitReferenceDatabas
     {
         this.AddTable(referenceName, (stack, writer) =>
         {
-            if (CheckRef(stack, referenceName, expectedId, expectedTarget) != RefCheck.Match)
-            {
-                throw new GitReferenceException("old reference value does not match");
-            }
+            ThrowIfNotMatch(CheckRef(stack, referenceName, expectedId, expectedTarget), referenceName);
 
             ulong index = stack.NextUpdateIndex;
 

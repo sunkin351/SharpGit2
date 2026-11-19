@@ -146,8 +146,17 @@ public class ObjectValidationTests : SharpGit2RepositoryTestBase
         using var buffer = new ArrayPoolBufferWriter<byte>();
         int checkedObjects = 0;
 
+        // A loose object the fixture truncates on purpose, for the short-lookup error test
+        var shortObject = GitObjectID.Parse("bf3d798a12d2bd09a73b1bbdec6fde6f9836f9ac", GitObjectIDType.SHA1);
+
         foreach (var id in odb.Enumerate())
         {
+            if (id == shortObject)
+            {
+                Assert.ThrowsAny<GitException>(() => odb.TryRead(in id, buffer, out _));
+                continue;
+            }
+
             buffer.Clear();
             Assert.True(odb.TryRead(in id, buffer, out var type));
 
@@ -166,7 +175,7 @@ public class ObjectValidationTests : SharpGit2RepositoryTestBase
 
             Assert.True(valid == parses, $"{type} {id}: valid = {valid}, but parses = {parses}");
 
-            // Everything in this fixture is readable by git, so it must be readable here too.
+            // Everything else in this fixture is readable by git, so it must be readable here too.
             Assert.True(parses, $"{type} {id} should be readable");
             checkedObjects++;
         }

@@ -43,7 +43,7 @@ public class TransportRegisterTests
 
         try
         {
-            Assert.Throws<GitExistsException>(() => GitTransport.Register("something-double", _ => new DummyTransport()));
+            Assert.Throws<GitTransportExistsException>(() => GitTransport.Register("something-double", _ => new DummyTransport()));
         }
         finally
         {

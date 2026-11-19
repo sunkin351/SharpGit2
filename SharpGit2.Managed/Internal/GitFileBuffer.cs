@@ -12,6 +12,17 @@ namespace SharpGit2.Managed.Internal;
 
 internal sealed class GitFileBuffer : IDisposable
 {
+    /// <summary>
+    /// Whether opening a buffer failed because its lock file already exists, i.e. another writer holds the lock
+    /// (<c>EEXIST</c> from the exclusive create). Unlike checking for the lock file afterwards, this can't miss a lock
+    /// that was released in between.
+    /// </summary>
+    internal static bool IsAlreadyLocked(GitOSException e) => e.InnerException is IOException io && IsFileExistsError(io);
+
+    private static bool IsFileExistsError(IOException e) => OperatingSystem.IsWindows()
+        ? e.HResult is unchecked((int)0x80070050) or unchecked((int)0x800700B7) // ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
+        : e.HResult == 17; // EEXIST
+
     [Flags]
     public enum Flags
     {
@@ -83,7 +94,7 @@ internal sealed class GitFileBuffer : IDisposable
 
                 if (Directory.Exists(resolvedPath))
                 {
-                    throw new InvalidOperationException($"Path '{this.PathOriginal}' is a directory!");
+                    throw new GitDirectoryException($"path '{this.PathOriginal}' is a directory");
                 }
 
                 if ((flags & Flags.CreateLeadingDirectories) != 0)
@@ -115,7 +126,7 @@ internal sealed class GitFileBuffer : IDisposable
                 }
                 catch (IOException e)
                 {
-                    string message = Path.Exists(this.PathLock)
+                    string message = IsFileExistsError(e)
                         ? $"Failed to lock file '{this.PathLock}' for writing!"
                         : $"Failed to create locked file '{this.PathLock}'!";
 
@@ -353,21 +364,38 @@ internal sealed class GitFileBuffer : IDisposable
         }
     }
 
+    /// <summary>
+    /// Follows <paramref name="path"/> through at most <see cref="MaxSymlinkDepth"/> symlinks (relative targets are
+    /// relative to the link's directory); a path that doesn't exist is the result.
+    /// </summary>
     private static string ResolveSymlink(string path)
     {
-        try
+        string current = path;
+
+        for (int i = 0; i < MaxSymlinkDepth; i++)
         {
-            return File.ResolveLinkTarget(path, true)?.FullName ?? path;
-        }
-        catch (IOException e)
-        {
-            if (e is FileNotFoundException or DirectoryNotFoundException)
+            string? target;
+
+            try
             {
-                return path;
+                target = new FileInfo(current).LinkTarget;
+            }
+            catch (IOException e)
+            {
+                throw new GitOSException($"failed to read symlink '{current}'", e);
             }
 
-            throw;
+            if (target == null)
+            {
+                return current;
+            }
+
+            current = Path.IsPathRooted(target)
+                ? target
+                : Path.Join(Path.GetDirectoryName(current), target);
         }
+
+        throw new GitException("maximum symlink depth reached");
     }
 
     private const int WriteBufferSize = 4096 * 2;

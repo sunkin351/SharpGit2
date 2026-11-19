@@ -45,8 +45,9 @@ public sealed partial class GitRepository
     internal static readonly ImmutableArray<string> ReservedNamesWin32 = [".git", "GIT~1"];
     internal static readonly ImmutableArray<string> ReservedNamesPosix = [".git"];
 
-    internal static bool FSyncGitDir { get; set; }
-    internal static bool ValidateOwnership { get; set; }
+    // Read from GitOptions, the single source for these two settings.
+    internal static bool FSyncGitDir => GitOptions.FSyncGitDir;
+    internal static bool ValidateOwnership => GitOptions.ValidateOwnership;
 
     internal static bool EnableObjectCaching { get; set; }
 
@@ -575,10 +576,10 @@ public sealed partial class GitRepository
     /// <summary>
     /// The tree of the commit HEAD points to.
     /// </summary>
-    /// <exception cref="GitReferenceException">HEAD is unborn.</exception>
+    /// <exception cref="GitUnbornBranchException">HEAD is unborn.</exception>
     internal GitTree GetHeadTree()
     {
-        var head = this.GetHead() ?? throw new GitReferenceException("reference 'HEAD' not found");
+        var head = this.GetHead() ?? throw new GitUnbornBranchException("reference 'HEAD' is unborn");
 
         return (GitTree)head.Peel(GitObjectType.Tree);
     }
@@ -826,40 +827,63 @@ public sealed partial class GitRepository
         public string? tmp;
         public bool IsSafe;
 
+        // Config callback for the safe.directory entries of a path.
         public void ValidateOwnershipCallback(GitConfigEntry entry)
         {
-            if (entry.Value == "")
+            string? value = entry.Value;
+
+            if (string.IsNullOrEmpty(value))
             {
                 this.IsSafe = false;
             }
-            else if (entry.Value == "*")
+            else if (value == "*")
             {
                 this.IsSafe = true;
             }
             else
             {
-                string tmp = this.tmp = entry.Value!;
+                string tmp = value;
 
-                if (!Path.IsPathRooted(tmp))
+                // A value ending with "/*" is a prefix match; only the '*' is stripped, the slash stays
+                bool isPrefix = tmp.EndsWith("/*", StringComparison.Ordinal);
+
+                if (isPrefix)
                 {
-                    if (tmp.Length == 0 || tmp[^1] == '/')
+                    tmp = tmp[..^1];
+                }
+
+                if (!PathUtilities.IsRootPath(tmp))
+                {
+                    // The value must not have a trailing slash
+                    if (tmp.Length == 0 || (!isPrefix && tmp[^1] == '/'))
                     {
                         return;
                     }
 
-                    this.tmp = tmp += "/";
+                    if (!isPrefix)
+                    {
+                        tmp += "/";
+                    }
                 }
 
-                string test_path = tmp;
+                this.tmp = tmp;
 
                 // Git for Windows gives a leading "%(prefix)/" a special meaning: it stands for the install prefix. A leading
                 // "//" is needed for an absolute Unix-style path, because a single leading "/" used to mean the prefix. This
                 // emulates that for absolute paths only, without the install prefix. WSL users can skip the rule entirely by
                 // passing the literal filesystem path, "//wsl.localhost/...".
+                ReadOnlySpan<char> testPath = tmp;
 
-                bool result = (test_path.StartsWith("%(prefix)//") ? test_path.AsSpan(10) : test_path).SequenceEqual(this.RepoPath);
+                if (testPath.StartsWith("%(prefix)//", StringComparison.Ordinal))
+                {
+                    testPath = testPath["%(prefix)/".Length..];
+                }
 
-                if (result)
+                bool match = isPrefix
+                    ? this.RepoPath.AsSpan().StartsWith(testPath, StringComparison.Ordinal)
+                    : testPath.SequenceEqual(this.RepoPath);
+
+                if (match)
                 {
                     this.IsSafe = true;
                 }
@@ -947,9 +971,10 @@ public sealed partial class GitRepository
             }
         }
 
-        if (isSafe)
+        // The safe.directory allowlist is only consulted for a path that isn't safe already
+        if (!isSafe)
         {
-            ValidateOwndershipConfig(ref isSafe, validation_paths[0], this.UseEnv);
+            ValidateOwndershipConfig(ref isSafe, validation_paths[0]!, this.UseEnv);
         }
 
         if (!isSafe)
@@ -1074,7 +1099,8 @@ public sealed partial class GitRepository
                             break;
                         }
                     }
-                    else if (st.st_mode.IsRegularFile) // regular file
+                    // Only a file named .git is a gitlink (a start path that's some other file is searched from its folder)
+                    else if (st.st_mode.IsRegularFile && IsDotGitFileName(path)) // regular file
                     {
                         string repoLink = ReadGitFile(path);
 
@@ -1139,6 +1165,11 @@ public sealed partial class GitRepository
             throw new GitRepositoryNotFoundException($"Could not find repository at '{startPath}'!");
         }
     }
+
+    // The path ends with "/.git"
+    private static bool IsDotGitFileName(string path) =>
+        path.EndsWith("/" + Constants.DotGit, StringComparison.Ordinal)
+        || (OperatingSystem.IsWindows() && path.EndsWith("\\" + Constants.DotGit, StringComparison.Ordinal));
 
     private static void FindRepository(
         ref RepoPaths @out,
@@ -1525,7 +1556,7 @@ public sealed partial class GitRepository
     }
 
     // Exact, case sensitive names only
-    private static bool TryParseObjectFormat(string name, out GitObjectIDType type)
+    internal static bool TryParseObjectFormat(string name, out GitObjectIDType type)
     {
         switch (name)
         {
@@ -1991,9 +2022,10 @@ public sealed partial class GitRepository
 
         return options.Mode switch
         {
+            // The shared modes keep S_ISGID, so new files get the directory's group
             0 => AllReadWriteExecutePerms,
-            InitSharedGroup => AllReadWriteExecutePerms & ~UnixFileMode.OtherWrite,
-            InitSharedAll => AllReadWriteExecutePerms,
+            InitSharedGroup => (AllReadWriteExecutePerms & ~UnixFileMode.OtherWrite) | UnixFileMode.SetGroup,
+            InitSharedAll => AllReadWriteExecutePerms | UnixFileMode.SetGroup,
             _ => options.Mode
         };
     }
@@ -2085,7 +2117,9 @@ public sealed partial class GitRepository
             if (content == null)
             {
                 string tpath = Path.Combine(repoDir, path);
-                FileSystemHelpers.CreateDirectory(tpath, mode);
+
+                // The mode is applied with a chmod when one is given, as mkdir applies the umask and may drop S_ISGID
+                FileSystemHelpers.CreateDirectory(tpath, mode, chmod ? DirectoryCreateOptions.Default | DirectoryCreateOptions.ChangeMode : DirectoryCreateOptions.Default);
             }
             else if (!externalTemplate)
             {
@@ -2120,7 +2154,8 @@ public sealed partial class GitRepository
     {
         givenPath = GitPath.PathPool.GetOrAdd(Path.GetFullPath(givenPath).Replace('\\', '/'));
 
-        Debug.Assert(GitPath.PathStringIsValid(null, givenPath, default, GitPath.DefaultValidation));
+        // (a directory path may end in a separator, which isn't an empty component here)
+        Debug.Assert(GitPath.PathStringIsValid(null, Path.TrimEndingDirectorySeparator(givenPath.AsSpan()), default, GitPath.DefaultValidation));
 
         bool isBare = (options.Flags & GitRepositoryInitFlags.Bare) != 0;
 
@@ -2185,7 +2220,7 @@ public sealed partial class GitRepository
             /* create path #4 */
             if (!string.IsNullOrEmpty(workDirPath))
             {
-                FileSystemHelpers.CreateDirectory(workDirPath, dirmode);
+                FileSystemHelpers.CreateDirectory(workDirPath, dirmode & ~UnixFileMode.SetGroup);
             }
 
             if (!natural_wd)
@@ -2203,7 +2238,7 @@ public sealed partial class GitRepository
                     throw new DirectoryNotFoundException($"The directory '{parent}' does not exist!");
                 }
 
-                FileSystemHelpers.CreateDirectory(workDirPath, dirmode);
+                FileSystemHelpers.CreateDirectory(workDirPath, dirmode & ~UnixFileMode.SetGroup);
             }
 
             if (!natural_wd)
@@ -2231,6 +2266,14 @@ public sealed partial class GitRepository
             }
 
             FileSystemHelpers.CreateDirectory(repoPath, dirmode);
+        }
+
+        // The repository directory gets S_ISGID with a chmod, as mkdir doesn't set it
+        if ((dirmode & UnixFileMode.SetGroup) != 0
+            && !OperatingSystem.IsWindows()
+            && ((options.Flags & (GitRepositoryInitFlags.MakeDirectory | GitRepositoryInitFlags.MakePath)) != 0 || has_dotgit))
+        {
+            File.SetUnixFileMode(repoPath, dirmode);
         }
 
         repoPath = PrettifyPath_Directory(repoPath, null);

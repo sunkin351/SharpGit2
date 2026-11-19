@@ -113,6 +113,7 @@ public class DefaultBranchTests : SharpGit2RepositoryTestBase
         }
     }
 
+    // An unborn HEAD with branches present.
     [Fact]
     public async Task UnbornHeadWithBranches()
     {

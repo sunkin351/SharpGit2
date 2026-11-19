@@ -1,5 +1,9 @@
 ﻿namespace SharpGit2.Managed.Tests;
 
+/// <summary>
+/// Additional wildmatch cases. Where they disagreed with git (see <see cref="WildMatchNativeTests"/>, git's
+/// t3070-wildmatch.sh), they were corrected to git's answers.
+/// </summary>
 public sealed class WildMatchTests
 {
     private const int CaseFoldFlag = (int)WildMatch.Flags.CaseFold;
@@ -70,7 +74,7 @@ public sealed class WildMatchTests
         { "**/bar/*", "deep/foo/bar/baz", 0, true },
         { "**/bar/*", "deep/foo/bar/baz", PathNameFlag, true },
         { "**/bar/*", "deep/foo/bar/baz/", 0, true },
-        { "**/bar/*", "deep/foo/bar/baz/", PathNameFlag, true },
+        { "**/bar/*", "deep/foo/bar/baz/", PathNameFlag, false }, // git: a trailing "*" doesn't match past a slash
         { "**/bar/**", "deep/foo/bar/baz", 0, true },
         { "**/bar/**", "deep/foo/bar/baz", PathNameFlag, true },
         { "**/bar/**", "deep/foo/bar/baz/", 0, true },
@@ -106,7 +110,7 @@ public sealed class WildMatchTests
         { "\\[ab]", "[ab]", 0, true },
         { "[[]ab]", "[ab]", 0, true },
         { "[[:]ab]", "[ab]", 0, true },
-        { "[[::]ab]", "[ab]", 0, true },
+        { "[[::]ab]", "[ab]", 0, false }, // git: an empty class name is malformed
         { "[[:digit]ab]", "[ab]", 0, true },
         { "[\\[:]ab]", "[ab]", 0, true },
         { "\\??\\?b", "?a?b", 0, true },
@@ -132,7 +136,7 @@ public sealed class WildMatchTests
         { "[a-c[:digit:]x-z]", "q", 0, false },
         { "[\\\\-^]", "]", 0, true },
         { "[\\\\-^]", "[", 0, false },
-        { "a[]b", "ab", 0, true },
+        { "a[]b", "ab", 0, false }, // git: "]" first in a class is literal, so "[]b" is unterminated
         { "a[]b", "a[]b", 0, false },
         { "[!", "ab", 0, false },
         { "[-", "ab", 0, false },

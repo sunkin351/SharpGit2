@@ -139,41 +139,22 @@ internal static partial class Utilities
 
         var toLowerConst = TChar.CreateChecked(0x20);
 
+        // "0x" only counts as a hex prefix when a digit can follow it (more than two characters left);
+        // otherwise "0x" is the octal number 0 followed by an 'x'
+        bool hexPrefix = (uint)p + 2 < (uint)input.Length
+                         && input[p] == TChar.CreateChecked('0')
+                         && (input[p + 1] | toLowerConst) == TChar.CreateChecked('x');
+
         if (numberBase == 0)
         {
-            if (input[p] == TChar.CreateChecked('0'))
-            {
-                if ((uint)p + 1 < (uint)input.Length && (input[p + 1] | toLowerConst) == TChar.CreateChecked('x'))
-                {
-                    numberBase = 16;
-                    p += 2;
-
-                    if ((uint)p >= (uint)input.Length)
-                    {
-                        goto fail;
-                    }
-                }
-                else
-                {
-                    numberBase = 8;
-                }
-            }
-            else
-            {
-                numberBase = 10;
-            }
+            numberBase = input[p] != TChar.CreateChecked('0') ? 10
+                : hexPrefix ? 16
+                : 8;
         }
-        else if (numberBase == 16
-                 && (uint)p + 1 < (uint)input.Length
-                 && input[p] == TChar.CreateChecked('0')
-                 && (input[p + 1] | toLowerConst) == TChar.CreateChecked('x'))
+
+        if (numberBase == 16 && hexPrefix)
         {
             p += 2;
-
-            if ((uint)p >= (uint)input.Length)
-            {
-                goto fail;
-            }
         }
 
         long result = 0;

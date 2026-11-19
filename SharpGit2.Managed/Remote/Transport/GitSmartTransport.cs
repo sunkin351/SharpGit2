@@ -657,10 +657,10 @@ public sealed class GitSmartTransport : GitTransport
                     switch (packet)
                     {
                         case GitPacketShallow shallow:
-                            this.shallowRoots.Add(shallow.Oid);
+                            AddShallowRoot(ref this.shallowRoots, shallow.Oid);
                             break;
                         case GitPacketUnshallow unshallow:
-                            this.shallowRoots.Remove(unshallow.Oid);
+                            RemoveShallowRoot(ref this.shallowRoots, unshallow.Oid);
                             break;
                         case GitPacketFlush:
                             complete = true;
@@ -1071,9 +1071,10 @@ public sealed class GitSmartTransport : GitTransport
 
                     break;
                 case '#':
+                    // A comment packet keeps the whole line, '#' included
                     return new GitPacketComment()
                     {
-                        Comment = Encoding.UTF8.GetString(span[1..])
+                        Comment = Encoding.UTF8.GetString(span)
                     };
 
                 case 'o':
@@ -1255,7 +1256,7 @@ public sealed class GitSmartTransport : GitTransport
                     }
                     else
                     {
-                        throw new GitNetException("Unknown remote object format!");
+                        throw new GitNetException($"unknown remote object format '{Encoding.UTF8.GetString(formatString)}'");
                     }
                 }
 
@@ -1327,6 +1328,34 @@ public sealed class GitSmartTransport : GitTransport
         {
             this.capabilities.Shallow = false;
         }
+    }
+
+    /// <summary>
+    /// Adds <paramref name="id"/> unless it's already there (a server may repeat a "shallow" line).
+    /// </summary>
+    internal static void AddShallowRoot(ref GitValueList<GitObjectID> roots, in GitObjectID id)
+    {
+        if (roots.FindIndex(id) < 0)
+        {
+            roots.Add(id);
+        }
+    }
+
+    /// <summary>
+    /// Removes <paramref name="id"/>, keeping the order of the others.
+    /// </summary>
+    /// <returns>Whether it was there.</returns>
+    internal static bool RemoveShallowRoot(ref GitValueList<GitObjectID> roots, in GitObjectID id)
+    {
+        int index = roots.FindIndex(id);
+
+        if (index < 0)
+        {
+            return false;
+        }
+
+        roots.RemoveAt(index);
+        return true;
     }
 
     private void SetupShallowRoots(in GitFetchNegotiation fetchData)

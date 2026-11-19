@@ -5,12 +5,16 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.ObjectDB.Backends.Pack;
+using SharpGit2.Managed.Tests.Config;
 
 namespace SharpGit2.Managed.Tests.ObjectDB;
 
 /// <summary>
 /// Streaming objects out of a pack: plain objects, and deltas which read their base in order or not.
 /// </summary>
+// Serialized: LargeRandomAccessBaseUsesFile counts the delta temporary files in the shared temp folder, which a
+// concurrent test streaming a large delta adds to
+[Collection(SearchPathCollection.Name)]
 public sealed class PackObjectStreamTests : SharpGit2BasicTests, IDisposable
 {
     private const byte BaseLabel = 0x10, SequentialLabel = 0x20, RandomLabel = 0x30, ChainLabel = 0x40, LargeLabel = 0x50;

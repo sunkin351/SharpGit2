@@ -7,6 +7,9 @@ using TerraFX.Interop.Windows;
 
 namespace SharpGit2.Managed.Tests.References;
 
+/// <summary>
+/// Basic reference operations on a repository.
+/// </summary>
 public class BasicReferenceRepositoryTests : SharpGit2RepositoryTestBase
 {
     private string LooseTagRefName = "refs/tags/e90810b";

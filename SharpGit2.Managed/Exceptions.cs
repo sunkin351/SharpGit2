@@ -101,6 +101,35 @@ public class GitReferenceException : GitException
 }
 
 /// <summary>
+/// A reference (or the packed-refs file, a reflog or the reftable stack) is locked by another writer.
+/// </summary>
+public class GitReferenceLockedException : GitReferenceException
+{
+    public GitReferenceLockedException(string message) : base(message)
+    {
+    }
+
+    public GitReferenceLockedException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// A reference doesn't have the value an update expected (it changed underneath), or the reftable stack changed
+/// while compacting it.
+/// </summary>
+public class GitReferenceModifiedException : GitReferenceException
+{
+    public GitReferenceModifiedException(string message) : base(message)
+    {
+    }
+
+    public GitReferenceModifiedException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
 /// Thrown when an object being created already exists. See <see cref="GitRepository.RemoteCollection.Create(string, string, string?, Remote.GitRemoteCreateFlags)"/>
 /// </summary>
 public class GitExistsException : GitReferenceException
@@ -287,6 +316,20 @@ public class GitNetException
     }
 }
 
+/// <summary>
+/// A custom transport is already registered for the URL scheme.
+/// </summary>
+public class GitTransportExistsException : GitNetException
+{
+    public GitTransportExistsException(string message) : base(message)
+    {
+    }
+
+    public GitTransportExistsException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
 public class GitNetAuthException : GitNetException
 {
     public GitNetAuthException(string message) : base(message)
@@ -323,6 +366,20 @@ public class GitRemoteNotFoundException : GitException
     }
 
     public GitRemoteNotFoundException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// The repository already has a remote of the given name.
+/// </summary>
+public class GitRemoteExistsException : GitException
+{
+    public GitRemoteExistsException(string message) : base(message)
+    {
+    }
+
+    public GitRemoteExistsException(string message, Exception? innerException) : base(message, innerException)
     {
     }
 }
@@ -817,6 +874,48 @@ public class GitTagNotFoundException : GitReferenceNotFoundException
     }
 
     public GitTagNotFoundException(string message, Exception? innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// A filter operation failed.
+/// </summary>
+public class GitFilterException : GitException
+{
+    public GitFilterException(string message) : base(message)
+    {
+    }
+
+    public GitFilterException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// A filter of that name is already registered.
+/// </summary>
+public class GitFilterExistsException : GitFilterException
+{
+    public GitFilterExistsException(string message) : base(message)
+    {
+    }
+
+    public GitFilterExistsException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// No filter of that name is registered.
+/// </summary>
+public class GitFilterNotFoundException : GitFilterException
+{
+    public GitFilterNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitFilterNotFoundException(string message, Exception inner) : base(message, inner)
     {
     }
 }

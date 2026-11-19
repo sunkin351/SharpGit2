@@ -400,7 +400,7 @@ public sealed class GitTree : GitObject
     {
         if (index.HasConflicts())
         {
-            throw new GitIndexException("cannot create a tree from a not fully merged index.");
+            throw new GitUnmergedException("cannot create a tree from a not fully merged index.");
         }
 
         if (index.Tree is { EntryCount: >= 0 } cache)

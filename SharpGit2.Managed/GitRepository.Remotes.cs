@@ -41,7 +41,7 @@ public partial class GitRepository
         /// <param name="fetchSpec"></param>
         /// <param name="flags"></param>
         /// <returns>The newly created remote object</returns>
-        /// <exception cref="GitExistsException">Thrown when a remote of name <paramref name="remoteName"/> already exists</exception>
+        /// <exception cref="GitRemoteExistsException">Thrown when a remote of name <paramref name="remoteName"/> already exists</exception>
         /// <exception cref="ArgumentNullException">When <paramref name="url"/> is passed as null</exception>
         public GitRemote Create(string remoteName, string url, string? fetchSpec = null, GitRemoteCreateFlags flags = default)
         {
@@ -68,7 +68,7 @@ public partial class GitRepository
         /// </returns>
         /// <exception cref="GitRemoteNotFoundException">No remote of name <paramref name="remoteName"/> exists.</exception>
         /// <exception cref="ArgumentException"><paramref name="newName"/> is not a valid remote name.</exception>
-        /// <exception cref="GitExistsException">A remote of name <paramref name="newName"/> already exists.</exception>
+        /// <exception cref="GitRemoteExistsException">A remote of name <paramref name="newName"/> already exists.</exception>
         public IReadOnlyList<string> Rename(string remoteName, string newName)
         {
             return parentRepository.RemoteRename(remoteName, newName);
@@ -379,7 +379,7 @@ public partial class GitRepository
 
         if (this.RemoteExists(newName))
         {
-            throw new GitExistsException($"Remote of name '{newName}' already exists!");
+            throw new GitRemoteExistsException($"remote '{newName}' already exists");
         }
 
         GitConfig.RenameSection(this, $"remote.{name}", $"remote.{newName}");

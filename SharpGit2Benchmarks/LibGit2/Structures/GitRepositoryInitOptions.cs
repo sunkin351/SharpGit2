@@ -13,9 +13,6 @@ namespace SharpGit2Benchmarks.LibGit2
             public byte* InitialHead;
             public byte* OriginUrl;
 
-#if GIT_EXPERIMENTAL_SHA256
-            public GitObjectIDType ObjectIDType;
-#endif
 
             public GitRepositoryInitOptions()
             {

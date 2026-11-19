@@ -59,6 +59,32 @@ public enum GitRemoteCreateFlags
 }
 
 /// <summary>
+/// Options for <see cref="GitRemote.Create(string, GitRemoteCreateOptions?)"/>.
+/// </summary>
+[PublicAPI]
+public sealed class GitRemoteCreateOptions
+{
+    /// <summary>
+    /// The repository the remote belongs to, or <see langword="null"/> for a detached remote.
+    /// </summary>
+    public GitRepository? Repository { get; set; }
+
+    /// <summary>
+    /// The remote's name, or <see langword="null"/> for an anonymous remote. A named remote with a repository is
+    /// saved to the repository's configuration.
+    /// </summary>
+    public string? Name { get; set; }
+
+    /// <summary>
+    /// The fetch refspec, or <see langword="null"/> for the default one of a named remote
+    /// ("+refs/heads/*:refs/remotes/&lt;name&gt;/*").
+    /// </summary>
+    public string? FetchSpec { get; set; }
+
+    public GitRemoteCreateFlags Flags { get; set; }
+}
+
+/// <summary>
 /// A remote's capabilities
 /// </summary>
 [Flags, PublicAPI]

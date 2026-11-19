@@ -6,9 +6,6 @@ public unsafe struct GitObjectDatabaseStream
     public uint Mode;
     public void* HashContext;
 
-#if GIT_EXPERIMENTAL_SHA256
-    public GitObjectIDType ObjectIdType;
-#endif
 
     public ulong DeclaredSize;
     public ulong ReceivedBytes;

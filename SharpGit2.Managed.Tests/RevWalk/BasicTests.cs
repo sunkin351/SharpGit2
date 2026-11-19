@@ -338,9 +338,7 @@ public class BasicTests : SharpGit2RepositoryTestBase
         Assert.Equal(15, this.CountWalk());
     }
 
-    /*
-     * $ git rev-list br2 master e908
-     */
+    // Expected: git rev-list br2 master e908
     [Fact]
     public void MimicGitRevList()
     {

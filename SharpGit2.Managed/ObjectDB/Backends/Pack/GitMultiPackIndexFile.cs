@@ -824,7 +824,8 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable, IReadGated
             BinaryPrimitives.WriteInt64BigEndian(chunkHeaderSpan[4..], offset);
             Write(chunkHeaderSpan);
 
-            offset += (long)objectEntries.Count * 12;
+            // OOFF: a pack index and an offset, two 32-bit values per object
+            offset += (long)objectEntries.Count * (sizeof(uint) * 2);
 
             if (largeObjectCount != 0)
             {

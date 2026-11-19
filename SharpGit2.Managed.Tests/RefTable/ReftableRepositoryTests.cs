@@ -142,7 +142,7 @@ public class ReftableRepositoryTests : ReftableDirectoryTestBase
                             repository.References.Create($"refs/heads/thread-{t:D3}-{i:D2}", in id, force: false);
                             break;
                         }
-                        catch (GitOSException)
+                        catch (GitReferenceLockedException)
                         {
                             // Locked by another writer
                         }
@@ -157,9 +157,13 @@ public class ReftableRepositoryTests : ReftableDirectoryTestBase
                                 repository.ReferenceDatabase.Compress();
                                 break;
                             }
-                            catch (GitException)
+                            catch (GitReferenceLockedException)
                             {
-                                // Locked, or the stack changed while compacting
+                                // Locked
+                            }
+                            catch (GitReferenceModifiedException)
+                            {
+                                // The stack changed while compacting
                             }
                         }
                     }

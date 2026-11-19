@@ -167,7 +167,7 @@ internal static class WildMatch
 
                     if ((uint)pattern_pos >= (uint)pattern.Length)
                     {
-                        if (!match_slash && text.Slice(text_pos).TrimEnd('/').Contains('/'))
+                        if (!match_slash && text.Slice(text_pos).Contains('/'))
                         {
                             return Result.NoMatch;
                         }
@@ -204,9 +204,16 @@ internal static class WildMatch
                                 p_ch = char.ToLower(p_ch);
                             }
 
-                            while ((uint)text_pos < (uint)text.Length && (match_slash || text[text_pos] != '/'))
+                            // t_ch is the character the scan stopped
+                            // at (the end, or a slash it can't pass), not the last one it compared
+                            while (true)
                             {
-                                t_ch = text[text_pos];
+                                t_ch = (uint)text_pos < (uint)text.Length ? text[text_pos] : '\0';
+
+                                if ((uint)text_pos >= (uint)text.Length || (!match_slash && t_ch == '/'))
+                                {
+                                    break;
+                                }
 
                                 if ((flags & Flags.CaseFold) != 0 && char.IsAsciiLetterUpper(t_ch))
                                 {
@@ -240,7 +247,9 @@ internal static class WildMatch
                             return Result.AbortToStarStar;
                         }
 
+                        // Advance to the next text character
                         text_pos += 1;
+                        t_ch = (uint)text_pos < (uint)text.Length ? text[text_pos] : '\0';
                     }
 
                     return Result.AbortAll;
@@ -269,14 +278,8 @@ internal static class WildMatch
                     char prev_ch = '\0';
                     bool matched = false;
 
-                    // This statement was added to conform to tests found online
-                    if (pattern[pattern_pos] == ']') // empty character class
-                    {
-                        // Rewind by one character and continue matching the rest of the pattern.
-                        // It is debatable whether empty character classes should be allowed like this.
-                        text_pos -= 1;
-                        continue;
-                    }
+                    // Like git, the first character of a class is taken literally even when it's ']' ("[]]" matches
+                    // "]"), so there's no empty class
 
                     do
                     {
@@ -333,7 +336,7 @@ internal static class WildMatch
                                 return Result.AbortAll;
                             }
 
-                            if (pattern_pos - 2 < s || pattern[pattern_pos - 1] != ':')
+                            if (pattern_pos - 1 < s || pattern[pattern_pos - 1] != ':')
                             {
                                 pattern_pos = s - 2;
                                 p_ch = '[';
@@ -537,8 +540,13 @@ internal static class WildMatch
                     }
                     while ((uint)pattern_pos < (uint)pattern.Length && pattern[pattern_pos] != ']');
 
-                    if ((uint)pattern_pos >= (uint)pattern.Length
-                        || matched == negated
+                    // An unterminated class is malformed
+                    if ((uint)pattern_pos >= (uint)pattern.Length)
+                    {
+                        return Result.AbortAll;
+                    }
+
+                    if (matched == negated
                         || ((flags & Flags.PathName) != 0 && t_ch == '/'))
                     {
                         return Result.NoMatch;

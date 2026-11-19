@@ -106,6 +106,7 @@ public class CloneLocalTests : SharpGit2RepositoryTestBase
             GitRepository.CloneAsync(Fixture("testrepo.git"), Path.Combine(this.SandboxPath, "clone.git"), options));
     }
 
+    // The SHA-256 object format is propagated in each local clone mode.
     [Theory]
     [InlineData(GitCloneLocal.NoLocal)] // file:// URL + NoLocal -> remote code path
     [InlineData(GitCloneLocal.Local)] // file:// URL + Local -> local code path with hardlinks
@@ -117,5 +118,49 @@ public class CloneLocalTests : SharpGit2RepositoryTestBase
         using var repo = await GitRepository.CloneAsync(new Uri(Fixture("testrepo_256.git")).AbsoluteUri, Path.Combine(this.SandboxPath, "clone.git"), options);
 
         Assert.Equal(GitObjectIDType.SHA256, repo.ObjectIdType);
+    }
+
+    // Git-style UNC path: //host/C$/path
+    private static string GitStyleUncPath(string host, string path)
+    {
+        path = path.Replace('\\', '/').TrimStart('/');
+
+        if (path.Length > 2 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '/')
+        {
+            path = $"{path[0]}$/{path[3..]}";
+        }
+
+        return $"//{host}/{path}";
+    }
+
+    // UNC path: \\host\C$\path
+    private static string UncPath(string host, string path) => GitStyleUncPath(host, path).Replace('/', '\\');
+
+    private async Task AssertUncCloneUrl(string url, string expected)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("UNC paths are Windows only");
+        }
+
+        using var repo = await GitRepository.CloneAsync(url, Path.Combine(this.SandboxPath, "clone.git"), new GitCloneOptions());
+
+        Assert.Equal(expected, repo.Remotes.Lookup("origin").Url);
+    }
+
+    [Fact]
+    public Task StandardUncPathsAreWrittenGitStyle()
+    {
+        string path = Path.GetFullPath(Fixture("testrepo.git"));
+
+        return this.AssertUncCloneUrl(UncPath("localhost", path), GitStyleUncPath("localhost", path));
+    }
+
+    [Fact]
+    public Task GitStyleUncPaths()
+    {
+        string path = Path.GetFullPath(Fixture("testrepo.git"));
+
+        return this.AssertUncCloneUrl(GitStyleUncPath("localhost", path), GitStyleUncPath("localhost", path));
     }
 }

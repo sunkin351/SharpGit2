@@ -10,7 +10,7 @@ public class GitSignatureTests
         Assert.True(GitSignature.TryParse("X <xyz@gmail.com>", out GitSignature sig1));
         Assert.Equal("X", sig1.Name);
         Assert.Equal("xyz@gmail.com", sig1.Email);
-        Assert.Equal(default, sig1.When);
+        Assert.Equal(DateTimeOffset.UnixEpoch, sig1.When); // no time is time 0
 
         Assert.False(GitSignature.TryParse("X<xyz@gmail.com>", out _));
         Assert.False(GitSignature.TryParse("X <xyz@gmail.com>5000000", out _));

@@ -115,6 +115,16 @@ internal sealed class GitHttpBackendHandler(string projectRoot) : HttpMessageHan
         };
 
         var environment = startInfo.Environment;
+
+        // Nothing the test process has in its environment may change which repository or refs the backend serves:
+        // tests set these process wide (GIT_NAMESPACE once made a concurrent fetch fail with "not our ref")
+        foreach (string inherited in (string[])["GIT_DIR", "GIT_WORK_TREE", "GIT_NAMESPACE", "GIT_OBJECT_DIRECTORY",
+                     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES",
+                     "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_SYSTEM", "GIT_PROTOCOL"])
+        {
+            environment.Remove(inherited);
+        }
+
         environment["GIT_PROJECT_ROOT"] = projectRoot;
         environment["GIT_HTTP_EXPORT_ALL"] = "1";
         environment["GIT_CONFIG_NOSYSTEM"] = "1";
@@ -153,7 +163,50 @@ internal sealed class GitHttpBackendHandler(string projectRoot) : HttpMessageHan
         string error = await readError;
         await process.WaitForExitAsync(cancellationToken);
 
+        LogBackendCall(request, body, process.ExitCode, stdout.ToArray(), error);
+
         return ParseCgiResponse(stdout.ToArray(), error);
+    }
+
+    private static readonly Lock LogLock = new();
+
+    /// <summary>
+    /// When <c>SHARPGIT2_HTTP_BACKEND_LOG</c> names a file, every <c>git http-backend</c> call is appended to it (request,
+    /// exit code, output size and stderr), to diagnose intermittent failures that the client only sees as a bad
+    /// response.
+    /// </summary>
+    private void LogBackendCall(HttpRequestMessage request, byte[] requestBody, int exitCode, byte[] output, string error)
+    {
+        if (Environment.GetEnvironmentVariable("SHARPGIT2_HTTP_BACKEND_LOG") is not { Length: > 0 } logPath)
+        {
+            return;
+        }
+
+        string entry = $"{DateTime.UtcNow:O} root={projectRoot} {request.Method} {request.RequestUri} in={requestBody.Length} " +
+                       $"exit={exitCode} out={output.Length}{(error.Length > 0 ? "\n  stderr: " + error.TrimEnd().Replace("\n", "\n  stderr: ") : "")}\n";
+
+        // A failed call: the whole exchange, with control bytes escaped (pkt-lines are mostly text; packs aren't)
+        if (exitCode != 0)
+        {
+            entry += $"  request: {Escape(requestBody)}\n  response: {Escape(output)}\n";
+        }
+
+        static string Escape(byte[] data)
+        {
+            var builder = new StringBuilder(data.Length);
+
+            foreach (byte b in data)
+            {
+                builder.Append(b is >= 0x20 and < 0x7f && b != (byte)'\\' ? (char)b : $"\\x{b:x2}");
+            }
+
+            return builder.ToString();
+        }
+
+        lock (LogLock)
+        {
+            File.AppendAllText(logPath, entry);
+        }
     }
 
     private static HttpResponseMessage ParseCgiResponse(byte[] output, string error)

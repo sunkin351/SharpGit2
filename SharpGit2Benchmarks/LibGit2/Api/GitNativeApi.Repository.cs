@@ -422,16 +422,6 @@ public static unsafe partial class GitNativeApi
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial GitError git_repository_odb(Git2.ObjectDatabase** db_out, Git2.Repository* repository);
 
-#if GIT_EXPERIMENTAL_SHA256
-    /// <summary>
-    /// Gets the object type used by this repository.
-    /// </summary>
-    /// <param name="repository">the repository</param>
-    /// <returns>the object id type</returns>
-    [LibraryImport(Git2.LibraryName)]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial GitObjectType git_repository_oid_type(Git2.Repository* repository);
-#endif
 
     /// <summary>
     /// Open a git repository.

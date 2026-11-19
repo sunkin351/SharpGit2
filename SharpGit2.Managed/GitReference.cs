@@ -361,7 +361,7 @@ public partial class GitReference : IComparable<GitReference>
 
     public static string NormalizeReferenceName(string referenceName, GitReferenceFormat format)
     {
-        ArgumentException.ThrowIfNullOrEmpty(referenceName);
+        ArgumentNullException.ThrowIfNull(referenceName);
 
         using var builder = new ArrayPoolBufferWriter<char>(Math.Max(256, referenceName.Length));
 
@@ -374,9 +374,10 @@ public partial class GitReference : IComparable<GitReference>
     }
 
     private static readonly SearchValues<char> _invalidChars = SearchValues.Create(
-        "\0\u0001\u0002\u0003\u0004\u0005\u0006\a\b\t\n\v\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\e\u001c\u001d\u001e\u001f ~^:\\?[");
+        "\0\u0001\u0002\u0003\u0004\u0005\u0006\a\b\t\n\v\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\e\u001c\u001d\u001e\u001f ~^:\\?[\u007f");
 
-    private static readonly SearchValues<string> _invalidSequences = SearchValues.Create(["..", "@{", "//"], StringComparison.Ordinal);
+    private static readonly SearchValues<string> _invalidSequences = SearchValues.Create(["..", "@{"], StringComparison.Ordinal);
+    private static readonly SearchValues<string> _invalidSequences_NoEmptySegments = SearchValues.Create(["..", "@{", "//"], StringComparison.Ordinal);
 
     internal static bool NormalizeReferenceName(
         IBufferWriter<char>? buffer,
@@ -464,11 +465,14 @@ public partial class GitReference : IComparable<GitReference>
                 return false;
             }
 
-            if (referenceName.ContainsAny(_invalidSequences))
+            if (referenceName.ContainsAny(buffer == null ? _invalidSequences_NoEmptySegments : _invalidSequences))
             {
                 if (throwIfInvalid)
                 {
-                    ThrowInvalidSpec("Reference name cannot contain the sequences \"..\", \"@{\" or \"//\" (empty segment)");
+                    ThrowInvalidSpec(
+                        buffer == null
+                            ? "Reference name cannot contain the sequences \"..\" or \"@{\", or have empty path segments"
+                            : "Reference name cannot contain the sequences \"..\" or \"@{\"");
                 }
 
                 return false;
@@ -506,7 +510,7 @@ public partial class GitReference : IComparable<GitReference>
 
             Span<Range> segments = segmentCount > 8 ? new Range[segmentCount] : stackalloc Range[8];
 
-            segmentCount = referenceName.Split(segments, '/', StringSplitOptions.None);
+            segmentCount = referenceName.Split(segments, '/', buffer == null ? StringSplitOptions.None : StringSplitOptions.RemoveEmptyEntries);
 
             if (segmentCount == 1)
             {
@@ -523,7 +527,7 @@ public partial class GitReference : IComparable<GitReference>
                 if ((format & GitReferenceFormat.RefSpecShorthand) == 0
                     && !(IsValidNormalizedName(referenceName)
                          || ((format & GitReferenceFormat.RefSpecPattern) != 0
-                             && referenceName.SequenceEqual("*"))))
+                             && referenceName is "*")))
                 {
                     if (throwIfInvalid)
                     {
@@ -559,8 +563,6 @@ public partial class GitReference : IComparable<GitReference>
             {
                 var segment = referenceName[range];
 
-                Debug.Assert(segment.Length > 0);
-
                 if (segment.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
                 {
                     if (throwIfInvalid)
@@ -571,11 +573,11 @@ public partial class GitReference : IComparable<GitReference>
                     return false;
                 }
 
-                if (segment[^1] == '.')
+                if (segment.StartsWith('.'))
                 {
                     if (throwIfInvalid)
                     {
-                        ThrowInvalidSpec("Reference name segment cannot end with '.'");
+                        ThrowInvalidSpec("Reference name segment cannot start with '.'");
                     }
 
                     return false;

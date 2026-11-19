@@ -142,7 +142,7 @@ public static class GitFilterRegistry
 
             if (NameLookup.ContainsKey(name))
             {
-                throw new InvalidOperationException($"Attempted to reregister existing filter '{name}'");
+                throw new GitFilterExistsException($"attempt to reregister existing filter '{name}'");
             }
 
             Insert(name, filter, priority);
@@ -171,7 +171,7 @@ public static class GitFilterRegistry
         {
             if (!NameLookup.Remove(name, out var definition))
             {
-                throw new KeyNotFoundException($"Cannot find filter '{name}' to unregister");
+                throw new GitFilterNotFoundException($"cannot find filter '{name}' to unregister");
             }
 
             bool success = FilterRegistry.Remove(definition);

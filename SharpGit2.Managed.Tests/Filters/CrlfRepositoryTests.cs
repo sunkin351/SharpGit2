@@ -4,6 +4,9 @@ using SharpGit2.Managed.Filter;
 
 namespace SharpGit2.Managed.Tests.Filters;
 
+/// <summary>
+/// Tests of CRLF conversion in a repository.
+/// </summary>
 public class CrlfRepositoryTests : SharpGit2RepositoryTestBase
 {
     private const string CrlfFilterName = "crlf";

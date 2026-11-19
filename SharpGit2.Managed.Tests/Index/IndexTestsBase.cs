@@ -72,14 +72,11 @@ public abstract class IndexTestsBase : SharpGit2RepositoryTestBase
         return this.CheckObjectIdType(GitRepository.InitRepository(Path.Combine(this.SandboxPath, name), in options));
     }
 
-    // The SHA-256 variant, which is only built when SHA-256 is enabled
     private GitRepository CheckObjectIdType(GitRepository repo)
     {
         this.Repository = repo;
 
-        Assert.SkipUnless(
-            repo.ObjectIdType == this.ObjectIdType,
-            "SHA-256 repositories are only created by the 'SHA256 GitObjectIDs' build configurations");
+        Assert.Equal(this.ObjectIdType, repo.ObjectIdType);
 
         return repo;
     }

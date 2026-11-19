@@ -278,6 +278,25 @@ public class FetchHeadTests : SharpGit2RepositoryTestBase
         Assert.Equal("https://github.com/libgit2/TestGitRepository", entry.RemoteUrl);
     }
 
+    [Fact]
+    public async Task CreateWhenRefspecsGiven()
+    {
+        this.InitTest1();
+
+        var remote = this.Repository!.Remotes.Create("origin", Fixture("testrepo.git"));
+
+        Assert.False(File.Exists(this.FetchHeadPath));
+        await remote.FetchAsync(["refs/heads/master", "refs/heads/haacked"]);
+        Assert.True(File.Exists(this.FetchHeadPath));
+
+        var entries = this.Repository.ReadFetchHead().ToList();
+        Assert.NotEmpty(entries);
+
+        // Asserts that master and haacked are both marked for merge.
+        Assert.True(entries.Single(e => e.ReferenceName == "refs/heads/master").IsMerge);
+        Assert.True(entries.Single(e => e.ReferenceName == "refs/heads/haacked").IsMerge);
+    }
+
     private sealed class LenientDirectoryValidation : GitOptions.IOverride
     {
         public bool? StrictGitDirectoryValidation => false;

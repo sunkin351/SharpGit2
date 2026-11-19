@@ -3,7 +3,7 @@ using SharpGit2.Managed.Internal;
 namespace SharpGit2.Managed.Tests.UtilityTests;
 
 /// <summary>
-/// Tests of <c>GitPriorityQueue</c>. The fixed-size heap tests are left out because that mode isn't implemented.
+/// Tests of <c>GitPriorityQueue</c>. The fixed-size heap mode isn't implemented, so its tests are skipped.
 /// </summary>
 public class PriorityQueueTests
 {
@@ -105,5 +105,15 @@ public class PriorityQueueTests
         Assert.Equal(1, pq.Pop()!.Value);
         Assert.Equal(2, pq.Pop()!.Value);
         Assert.Null(pq.Pop());
+    }
+
+    [Fact(Skip = "The fixed-size heap (GIT_PQUEUE_FIXED_SIZE) isn't ported")]
+    public void MaxHeapSize()
+    {
+    }
+
+    [Fact(Skip = "The fixed-size heap (GIT_PQUEUE_FIXED_SIZE) isn't ported")]
+    public void MaxHeapSizeWithoutComparison()
+    {
     }
 }

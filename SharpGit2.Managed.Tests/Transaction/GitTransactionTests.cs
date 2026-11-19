@@ -111,7 +111,7 @@ public class GitTransactionTests : SharpGit2RepositoryTestBase
 
         using var tx = new GitTransaction(this.Repository!);
 
-        Assert.Throws<GitOSException>(() => tx.LockRef("refs/heads/master"));
+        Assert.Throws<GitReferenceLockedException>(() => tx.LockRef("refs/heads/master"));
         Assert.Throws<ArgumentException>(() => tx.SetTarget("refs/heads/master", in id, null, null));
     }
 

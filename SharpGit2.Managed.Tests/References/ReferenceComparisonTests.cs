@@ -1,5 +1,8 @@
 namespace SharpGit2.Managed.Tests.References;
 
+/// <summary>
+/// Comparing references.
+/// </summary>
 public class ReferenceComparisonTests : SharpGit2RepositoryTestBase
 {
     public ReferenceComparisonTests()

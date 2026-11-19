@@ -6,6 +6,9 @@ using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed.Tests.ObjectDB;
 
+/// <summary>
+/// Tests of the loose object backend.
+/// </summary>
 public class LooseBackendTests : SharpGit2RepositoryTestBase
 {
     private readonly GitObjectDatabase odb;

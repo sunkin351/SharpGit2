@@ -3,7 +3,8 @@ using SharpGit2.Managed.Remote;
 namespace SharpGit2.Managed.Tests.Network;
 
 /// <summary>
-/// Joining paths and redirects of remote URLs, plus checks for the remote URL string helpers.
+/// Joining paths, redirects and patterns of remote URLs, and the remote URL string helpers. URL parsing itself isn't here:
+/// remote URLs are strings, and HTTP URLs are <see cref="Uri"/>s.
 /// </summary>
 public class UrlTests
 {
@@ -36,7 +37,6 @@ public class UrlTests
     [InlineData("http://example.com?query")]
     public void JoinPath_SourceWithoutPath(string source)
     {
-        // Joining onto a source that has no path, a slash path, or a query
         AssertPathAndQuery(Join(source, "/"), "/", null);
         AssertPathAndQuery(Join(source, ""), "/", null);
         AssertPathAndQuery(Join(source, "asdf"), "/asdf", null);
@@ -168,7 +168,6 @@ public class UrlTests
     [InlineData("/baz/info/refs?service=git-upload-pack")]
     public void Redirect_ServiceQuery(string location)
     {
-        // A redirect's service query, with and without query parameters in the location
         var url = Redirect("https://foo.com/bar/info/refs?service=git-upload-pack", location, true, "/info/refs?service=git-upload-pack");
 
         Assert.Equal("/baz", url.AbsolutePath);
@@ -207,5 +206,87 @@ public class UrlTests
     public void FileUrlToPath_Invalid(string url)
     {
         Assert.Throws<ArgumentException>(() => GitNetUrl.FileUrlToPath(url));
+    }
+
+    [Fact]
+    public void Valid()
+    {
+        Assert.True(GitNetUrl.IsUrl("http://example.com/"));
+        Assert.True(GitNetUrl.IsUrl("file://localhost/tmp/foo/"));
+        Assert.True(GitNetUrl.IsUrl("ssh://user@host:42/tmp"));
+        Assert.True(GitNetUrl.IsUrl("git+ssh://user@host:42/tmp"));
+        Assert.True(GitNetUrl.IsUrl("ssh+git://user@host:42/tmp"));
+        Assert.True(GitNetUrl.IsUrl("https://user:pass@example.com/foo/bar"));
+
+        Assert.False(GitNetUrl.IsUrl("host:foo.git"));
+        Assert.False(GitNetUrl.IsUrl("host:/foo.git"));
+        Assert.False(GitNetUrl.IsUrl("[host:42]:/foo.git"));
+        Assert.False(GitNetUrl.IsUrl("[user@host:42]:/foo.git"));
+    }
+
+    [Theory]
+    // Wildcard matches
+    [InlineData("https://example.com/", "", false)]
+    [InlineData("https://example.com/", "*", true)]
+    // Literal and wildcard matches
+    [InlineData("https://example.com/", "example.com", true)]
+    [InlineData("https://example.com/", ".example.com", true)]
+    [InlineData("https://example.com/", "*.example.com", true)]
+    [InlineData("https://www.example.com/", "www.example.com", true)]
+    [InlineData("https://www.example.com/", ".example.com", true)]
+    [InlineData("https://www.example.com/", "*.example.com", true)]
+    // Literal and wildcard failures
+    [InlineData("https://example.com/", "example.org", false)]
+    [InlineData("https://example.com/", ".example.org", false)]
+    [InlineData("https://example.com/", "*.example.org", false)]
+    [InlineData("https://foo.example.com/", "www.example.com", false)]
+    // The port in a pattern is optional: without one, the pattern matches all ports
+    [InlineData("https://example.com/", "example.com:443", true)]
+    [InlineData("https://example.com/", "example.com:80", false)]
+    [InlineData("https://example.com:1443/", "example.com", true)]
+    // Failures with similar prefix/suffix
+    [InlineData("https://texample.com/", "example.com", false)]
+    [InlineData("https://example.com/", "mexample.com", false)]
+    [InlineData("https://example.com:44/", "example.com:443", false)]
+    [InlineData("https://example.com:443/", "example.com:44", false)]
+    public void PatternSingle(string url, string pattern, bool matches)
+    {
+        Assert.Equal(matches, GitNetUrl.MatchesPattern(new Uri(url), pattern));
+    }
+
+    [Theory]
+    // Wildcard matches
+    [InlineData("https://example.com/", "", false)]
+    [InlineData("https://example.com/", "*", true)]
+    [InlineData("https://example.com/", ",example.com,", true)]
+    [InlineData("https://example.com/", "foo,,example.com,,bar", true)]
+    [InlineData("https://example.com/", "foo,,zzz,,*,,bar", true)]
+    // Literals
+    [InlineData("https://example.com/", "example.com", true)]
+    [InlineData("https://example.com/", "foo.bar,example.com", true)]
+    [InlineData("https://example.com/", "foo.bar", false)]
+    [InlineData("https://example.com/", "foo.bar,example.org", false)]
+    [InlineData("https://www.example.com/", "foo.example.com,www.example.com,bar.example.com", true)]
+    [InlineData("https://www.example.com/", "foo.example.com,baz.example.com,bar.example.com", false)]
+    [InlineData("https://foo.example.com/", "www.example.com", false)]
+    [InlineData("https://foo.example.com/", "bar.example.com,www.example.com,", false)]
+    // Wildcards
+    [InlineData("https://example.com/", ".example.com", true)]
+    [InlineData("https://example.com/", "*.example.com", true)]
+    [InlineData("https://example.com/", "foo.com,bar.com,.example.com", true)]
+    [InlineData("https://example.com/", ".foo.com,.bar.com,.example.com", true)]
+    [InlineData("https://example.com/", ".foo.com,.bar.com,asdf.com", false)]
+    [InlineData("https://example.com/", "*.foo,*.bar,*.example.com,*.asdf", true)]
+    [InlineData("https://example.com/", "*.foo,*.bar,*.asdf", false)]
+    // Port matching
+    [InlineData("https://example.com/", "example.com:443", true)]
+    [InlineData("https://example.com/", "example.com:42,example.com:443,example.com:99", true)]
+    [InlineData("https://example.com/", "example.com:42,example.com:80,example.org:443", false)]
+    [InlineData("https://example.com:1443/", "example.com", true)]
+    [InlineData("https://example.com:44/", "example.com:443", false)]
+    [InlineData("https://example.com:443/", "example.com:44", false)]
+    public void PatternList(string url, string patternList, bool matches)
+    {
+        Assert.Equal(matches, GitNetUrl.MatchesPatternList(new Uri(url), patternList));
     }
 }

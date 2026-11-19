@@ -490,7 +490,8 @@ public sealed partial class GitIndex
     }
 
     /// <summary>
-    /// Encodes a number in the variable-length offset encoding of git.
+    /// Encodes a number in the variable-length offset encoding of git: writes it to <paramref name="destination"/> and
+    /// returns its length; -1 when it doesn't fit. An empty destination only measures it.
     /// </summary>
     internal static int EncodeVarint(Span<byte> destination, ulong value)
     {
@@ -508,6 +509,11 @@ public sealed partial class GitIndex
 
         if (!destination.IsEmpty)
         {
+            if (destination.Length < length)
+            {
+                return -1;
+            }
+
             varint[pos..].CopyTo(destination);
         }
 

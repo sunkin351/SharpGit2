@@ -41,7 +41,7 @@ internal sealed class GitIndexWriter : IDisposable
         {
             this.file = new GitFileBuffer(path, 0, IndexFileMode);
         }
-        catch (GitOSException e) when (Path.Exists(path + ".lock"))
+        catch (GitOSException e) when (GitFileBuffer.IsAlreadyLocked(e))
         {
             throw new GitIndexLockedException(
                 "the index is locked; this might be due to a concurrent or crashed process", e);

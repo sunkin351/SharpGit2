@@ -77,6 +77,8 @@ public sealed class MergeBaseTests : IDisposable
         AssertAheadBehind(this.repo2, two, one, 2, 8);
     }
 
+    // Two commits without a common ancestor have no merge base
+
     [Fact]
     public void NoCommonAncestorReturnsNotFound()
     {
@@ -161,6 +163,8 @@ public sealed class MergeBaseTests : IDisposable
         }
     }
 
+    // Many commits without a common ancestor have no merge base
+
     [Fact]
     public void ManyNoCommonAncestorReturnsNotFound()
     {
@@ -202,6 +206,8 @@ public sealed class MergeBaseTests : IDisposable
             Assert.Equal(Oid(expectedSha), oid);
         }
     }
+
+    // An octopus merge without a common ancestor has no merge base
 
     [Fact]
     public void OctopusNoCommonAncestorReturnsNotFound()

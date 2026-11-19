@@ -3,16 +3,19 @@ using SharpGit2.Managed.Remote;
 
 namespace SharpGit2.Managed.Tests.Network;
 
+/// <summary>
+/// Parsing, transforming and matching refspecs.
+/// </summary>
 public class RefSpecsTests
 {
     [Theory]
     [InlineData(GitDirection.Push, "", false)]
-    [InlineData(GitDirection.Fetch, "", true)]
     [InlineData(GitDirection.Push, ":", true)]
-    [InlineData(GitDirection.Fetch, ":", true)]
     [InlineData(GitDirection.Push, "::", false)]
-    [InlineData(GitDirection.Fetch, "::", false)]
     [InlineData(GitDirection.Push, "+:", true)]
+    [InlineData(GitDirection.Fetch, "", true)]
+    [InlineData(GitDirection.Fetch, ":", true)]
+    [InlineData(GitDirection.Fetch, "::", false)]
     [InlineData(GitDirection.Push, "refs/heads/*:refs/remotes/frotz/*", true)]
     [InlineData(GitDirection.Push, "refs/heads/*:refs/remotes/frotz", false)]
     [InlineData(GitDirection.Push, "refs/heads:refs/remotes/frotz/*", false)]
@@ -29,24 +32,28 @@ public class RefSpecsTests
     [InlineData(GitDirection.Fetch, "HEAD~4:refs/remotes/frotz/new", false)]
     [InlineData(GitDirection.Push, "HEAD", true)]
     [InlineData(GitDirection.Fetch, "HEAD", true)]
+    [InlineData(GitDirection.Push, "refs/heads/ nitfol", false)]
+    [InlineData(GitDirection.Fetch, "refs/heads/ nitfol", false)]
+    [InlineData(GitDirection.Push, "HEAD:", false)]
+    [InlineData(GitDirection.Fetch, "HEAD:", true)]
     [InlineData(GitDirection.Push, "refs/heads/ nitfol:", false)]
     [InlineData(GitDirection.Fetch, "refs/heads/ nitfol:", false)]
     [InlineData(GitDirection.Push, ":refs/remotes/frotz/deleteme", true)]
     [InlineData(GitDirection.Fetch, ":refs/remotes/frotz/HEAD-to-me", true)]
     [InlineData(GitDirection.Push, ":refs/remotes/frotz/delete me", false)]
     [InlineData(GitDirection.Fetch, ":refs/remotes/frotz/HEAD to me", false)]
-    [InlineData(GitDirection.Push, "refs/heads/*/for-linus:refs/remotes/mine/*-blah", true)]
     [InlineData(GitDirection.Fetch, "refs/heads/*/for-linus:refs/remotes/mine/*-blah", true)]
-    [InlineData(GitDirection.Push, "refs/heads*/for-linus:refs/remotes/mine/*", true)]
+    [InlineData(GitDirection.Push, "refs/heads/*/for-linus:refs/remotes/mine/*-blah", true)]
     [InlineData(GitDirection.Fetch, "refs/heads*/for-linus:refs/remotes/mine/*", true)]
-    [InlineData(GitDirection.Push, "refs/heads/*/*/for-linus:refs/remotes/mine/*", false)]
+    [InlineData(GitDirection.Push, "refs/heads*/for-linus:refs/remotes/mine/*", true)]
     [InlineData(GitDirection.Fetch, "refs/heads/*/*/for-linus:refs/remotes/mine/*", false)]
-    [InlineData(GitDirection.Push, "refs/heads/*g*/for-linus:refs/remotes/mine/*", false)]
+    [InlineData(GitDirection.Push, "refs/heads/*/*/for-linus:refs/remotes/mine/*", false)]
     [InlineData(GitDirection.Fetch, "refs/heads/*g*/for-linus:refs/remotes/mine/*", false)]
-    [InlineData(GitDirection.Push, "refs/heads/*/for-linus:refs/remotes/mine/*", true)]
+    [InlineData(GitDirection.Push, "refs/heads/*g*/for-linus:refs/remotes/mine/*", false)]
     [InlineData(GitDirection.Fetch, "refs/heads/*/for-linus:refs/remotes/mine/*", true)]
-    [InlineData(GitDirection.Push, "master", true)]
+    [InlineData(GitDirection.Push, "refs/heads/*/for-linus:refs/remotes/mine/*", true)]
     [InlineData(GitDirection.Fetch, "master", true)]
+    [InlineData(GitDirection.Push, "master", true)]
     [InlineData(GitDirection.Fetch, "refs/pull/*/head:refs/remotes/origin/pr/*", true)]
     public void Parsing(GitDirection direction, string input, bool isExpectedToBeValid)
     {
@@ -62,6 +69,7 @@ public class RefSpecsTests
         }
     }
 
+    // Transforms: a star in the middle, a loosened star, a nested star, and a refspec without a destination.
     [Theory]
     [InlineData("refs/pull/*/head:refs/remotes/origin/pr/*", "refs/pull/23/head", "refs/remotes/origin/pr/23")]
     [InlineData("refs/heads/*:refs/remotes/origin/*", "refs/heads/master", "refs/remotes/origin/master")]
@@ -114,5 +122,14 @@ public class RefSpecsTests
         Assert.Equal(":", spec.InputString);
         Assert.Equal("", spec.Source);
         Assert.Equal("", spec.Destination);
+    }
+
+    [Fact]
+    public void ParseFree()
+    {
+        Assert.Throws<ArgumentException>(() => GitRefSpec.Parse("", false));
+        Assert.Throws<ArgumentException>(() => GitRefSpec.Parse(":::", false));
+
+        Assert.NotNull(GitRefSpec.Parse("HEAD:", true));
     }
 }

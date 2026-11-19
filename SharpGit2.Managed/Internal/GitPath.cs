@@ -122,9 +122,16 @@ internal static class GitPath
             return true;
         }
 
-        if (Path.IsPathRooted(path)) // allow validating fully qualified windows paths
+        // Allow validating fully qualified windows paths. Not when slashes are rejected: such a path is a single name
+        // (a tree entry), and a root like "/" must still fail.
+        if ((flags & ValidationFlags.RejectSlash) == 0 && Path.IsPathRooted(path))
         {
             path = path.Slice(Path.GetPathRoot(path).Length);
+
+            if (path.IsEmpty)
+            {
+                return true;
+            }
         }
 
         int start = 0;
@@ -162,17 +169,15 @@ internal static class GitPath
             start = i + 1;
         }
 
-        if ((uint)start < (uint)path.Length)
+        // The last component is validated even when it's empty (a trailing slash, or an empty path)
+        if (!ValidateComponent(path.Slice(start), flags))
         {
-            if (!ValidateComponent(path.Slice(start), flags))
-            {
-                return false;
-            }
+            return false;
+        }
 
-            if (!validator.ValidateComponent(path.Slice(start)))
-            {
-                return false;
-            }
+        if (!validator.ValidateComponent(path.Slice(start)))
+        {
+            return false;
         }
 
         if (OperatingSystem.IsWindows() && (flags & ValidationFlags.RejectLongPaths) != 0)
@@ -268,7 +273,8 @@ internal static class GitPath
                     return true;
                 }
 
-                if (trailingNum && !char.IsBetween(component[3], '0', '9'))
+                // COM0 and LPT0 aren't device names
+                if (trailingNum && !char.IsBetween(component[3], '1', '9'))
                 {
                     return true;
                 }
@@ -757,15 +763,28 @@ internal static class GitPath
         return new string(buffer, 0, to);
     }
 
+    /// <summary>
+    /// The length of a drive prefix ("C:"). Any one character can be a drive letter, even a non-ASCII one (Windows'
+    /// <c>subst</c> allows that), so this is one code point and a colon.
+    /// </summary>
+    private static int DosDrivePrefixLength(ReadOnlySpan<char> path)
+    {
+        int letter = path.Length >= 2 && char.IsSurrogatePair(path[0], path[1]) ? 2 : 1;
+
+        return path.Length > letter && path[letter] == ':' ? letter + 1 : 0;
+    }
+
     /// <summary>The offset of the root separator, or -1 for a relative path.</summary>
     internal static int RootOffset(ReadOnlySpan<char> path)
     {
         int offset = 0;
 
         // Is the root of the path a Windows drive?
-        if (path.Length >= 2 && char.IsAscii(path[0]) && path[1] == ':')
+        int prefixLength = DosDrivePrefixLength(path);
+
+        if (prefixLength > 0)
         {
-            offset = 2;
+            offset = prefixLength;
         }
         else if (OperatingSystem.IsWindows()
                  && path.Length >= 3
@@ -878,27 +897,29 @@ internal static class GitPath
         return new WalkUpEnumerator(path, ceiling);
     }
 
+    /// <summary>
+    /// The path itself, then each parent (each step drops the last component and the separators before it, keeping the
+    /// trailing separator), down to the ceiling when the path is under it. A relative path (walked without a ceiling)
+    /// ends with the empty path.
+    /// </summary>
     public ref struct WalkUpEnumerator
     {
+        private readonly ReadOnlySpan<char> _path;
         private ReadOnlySpan<char> _span;
         private readonly int _stop;
         private int _state;
 
         public WalkUpEnumerator(ReadOnlySpan<char> path, ReadOnlySpan<char> ceiling)
         {
-            this._span = path;
+            this._path = path;
+            this._span = default;
             this._state = 0;
 
             if (!ceiling.IsEmpty)
             {
-                if (path.StartsWith(ceiling, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                {
-                    this._stop = ceiling.Length;
-                }
-                else
-                {
-                    this._stop = path.Length;
-                }
+                this._stop = path.StartsWith(ceiling, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                    ? ceiling.Length
+                    : path.Length;
             }
             else
             {
@@ -908,51 +929,48 @@ internal static class GitPath
 
         public bool MoveNext()
         {
-            if (this._state < 0)
+            switch (this._state)
             {
-                return false;
-            }
+                case 0:
+                    // The path itself (an empty path is yielded only once)
+                    this._span = this._path;
+                    this._state = this._path.IsEmpty ? -1 : 1;
+                    return true;
 
-            if (this._state == 0)
-            {
-                this._state = this._span.IsEmpty ? -1 : 1; // Return original path once
-                return true;
-            }
+                case 1:
+                    // Skip the trailing separators, then the last component
+                    var span = this._span;
+                    int idx = span.Length - 1;
 
-            // This assumes that a path only uses one directory separator to separate directories.
-            var span = Path.TrimEndingDirectorySeparator(this._span);
+                    while (idx >= 0 && IsDirectorySeparator(span[idx]))
+                    {
+                        idx--;
+                    }
 
-            int idx;
-            idx = Path.DirectorySeparatorChar == Path.AltDirectorySeparatorChar
-                ? span.LastIndexOf(Path.DirectorySeparatorChar)
-                : span.LastIndexOfAny(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    while (idx >= 0 && !IsDirectorySeparator(span[idx]))
+                    {
+                        idx--;
+                    }
 
-            if (idx >= 0)
-            {
-                if (idx + 1 < this._stop)
-                {
+                    if (idx >= 0 && idx + 1 >= this._stop)
+                    {
+                        this._span = this._path[..(idx + 1)];
+                        return true;
+                    }
+
                     this._state = -1;
+
+                    // A relative path ends with the empty path (its root).
+                    if (this._stop == 0 && !Path.IsPathRooted(this._path))
+                    {
+                        this._span = [];
+                        return true;
+                    }
+
                     return false;
-                }
 
-                this._span = span = span.Slice(0, idx + 1);
-
-                if (Path.GetPathRoot(span) == span)
-                {
-                    this._state = -1;
-                }
-
-                return true;
-            }
-            else
-            {
-                this._state = -1;
-
-                // A relative path ends with the empty path (its root).
-                bool yieldRoot = this._stop == 0 && !Path.IsPathRooted(span);
-                this._span = [];
-
-                return yieldRoot;
+                default:
+                    return false;
             }
         }
 
@@ -2271,8 +2289,9 @@ internal static class GitPath
                 }
             }
 
-            if ((sourceAttributes & FileAttributes.Normal) == 0
-                && ((sourceAttributes & FileAttributes.ReparsePoint) == 0 || (flags & CopyDirectoryFlags.CopySymlinks) == 0))
+            // A symlink is only copied with CopySymlinks. (FileAttributes.Normal can't tell a regular file: it's only
+            // reported for a file with no other attribute, and dot files are Hidden on Unix.)
+            if ((sourceAttributes & FileAttributes.ReparsePoint) != 0 && (flags & CopyDirectoryFlags.CopySymlinks) == 0)
             {
                 return;
             }
@@ -2288,10 +2307,11 @@ internal static class GitPath
             {
                 File.CreateSymbolicLink(target, source);
             }
+            // The link's text is copied as it is, not the path it resolves to
             else if ((sourceAttributes & FileAttributes.ReparsePoint) != 0
-                     && File.ResolveLinkTarget(source, false) is { } link)
+                     && new FileInfo(source).LinkTarget is { } linkTarget)
             {
-                File.CreateSymbolicLink(target, link.FullName);
+                File.CreateSymbolicLink(target, linkTarget);
             }
             else
             {
@@ -2307,8 +2327,9 @@ internal static class GitPath
                         Share = FileShare.None
                     };
 
+                    // Simple mode: 0777 when the source is executable, otherwise 0666
                     targetOptions.UnixCreateMode = (flags & CopyDirectoryFlags.SimpleTargetMode) != 0
-                        ? (sourceMode & (UnixFileMode)0x100) != 0
+                        ? (sourceMode & UnixFileMode.UserExecute) != 0
                             ? (UnixFileMode)0x1ff /*0777*/
                             : (UnixFileMode)0x1B6 /*0666*/
                         : sourceMode;

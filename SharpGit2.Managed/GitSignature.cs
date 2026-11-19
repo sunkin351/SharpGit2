@@ -433,7 +433,8 @@ public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFor
             goto Fail; // A bad name or email
         }
 
-        time = default;
+        // A missing time is the epoch (time 0)
+        time = DateTimeOffset.UnixEpoch;
 
         if (emailEnd + 1 < value.Length)
         {

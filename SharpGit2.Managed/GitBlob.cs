@@ -3,7 +3,11 @@ using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
+using CommunityToolkit.HighPerformance;
+
 using JetBrains.Annotations;
+
+using SharpGit2.Managed.Filter;
 
 namespace SharpGit2.Managed;
 
@@ -87,6 +91,80 @@ public sealed class GitBlob : GitObject
     /// Whether <paramref name="data"/> looks binary.
     /// </summary>
     public static bool IsBinaryData(ReadOnlySpan<byte> data) => Utilities.IsBinaryData(data);
+
+    /// <summary>
+    /// The blob's contents as they would be checked out to <paramref name="path"/>: the filters its attributes select
+    /// (CRLF, ident, custom filters) applied in the work tree direction.
+    /// </summary>
+    /// <param name="path">The path of the file the blob is checked out to, relative to the work tree; it selects the
+    /// attributes and need not exist.</param>
+    /// <param name="output">Receives the filtered contents. Nothing is written for a binary blob when
+    /// <see cref="GitBlobFilterFlags.CheckForBinary"/> is set (the output is left empty).</param>
+    /// <param name="options">The options, or <see langword="null"/> for the defaults
+    /// (<see cref="GitBlobFilterFlags.CheckForBinary"/>).</param>
+    public void Filter(string path, IBufferWriter<byte> output, GitBlobFilterOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(output);
+
+        var flags = options?.Flags ?? GitBlobFilterFlags.CheckForBinary;
+
+        if ((flags & GitBlobFilterFlags.CheckForBinary) != 0 && this.IsBinary)
+        {
+            return;
+        }
+
+        var filterOptions = default(GitFilterOptions);
+
+        if ((flags & GitBlobFilterFlags.NoSystemAttributes) != 0)
+        {
+            filterOptions.Flags |= GitFilterFlags.NoSystemAttributes;
+        }
+
+        if ((flags & GitBlobFilterFlags.AttributesFromHead) != 0)
+        {
+            filterOptions.Flags |= GitFilterFlags.AttributesFromHead;
+        }
+
+        if ((flags & GitBlobFilterFlags.AttributesFromCommit) != 0)
+        {
+            filterOptions.Flags |= GitFilterFlags.AttributesFromCommit;
+            filterOptions.AttributeCommitId = options!.AttributeCommitId;
+        }
+
+        var filters = GitFilterList.Load(this.Repository, this, path, GitFilterMode.ToWorktree, in filterOptions);
+
+        if (filters != null)
+        {
+            filters.ApplyToBlob(this, output);
+            return;
+        }
+
+        // Without any filters, the raw contents
+        if (this.TryGetSpan(out var span))
+        {
+            output.Write(span);
+            return;
+        }
+
+        using var source = this.GetContentStream();
+        using var destination = output.AsStream();
+
+        source.CopyTo(destination);
+    }
+
+    /// <summary>
+    /// The blob's contents as they would be checked out to <paramref name="path"/>.
+    /// See <see cref="Filter(string, IBufferWriter{byte}, GitBlobFilterOptions?)"/>.
+    /// </summary>
+    public byte[] Filter(string path, GitBlobFilterOptions? options = null)
+    {
+        var output = new ArrayBufferWriter<byte>();
+
+        this.Filter(path, output, options);
+
+        return output.WrittenSpan.ToArray();
+    }
 
     /// <summary>
     /// The whole contents, read from the object database when the blob is too large

@@ -340,13 +340,8 @@ public sealed class GitCommit : GitObject
             return false;
         }
 
+        // Extra committer lines are skipped with the other unknown headers below; only the first one is read
         data = data.Slice(header.Length + endOfLine + 1);
-
-        if (data.StartsWith(header)) // Multiple committers are not tolerated.
-        {
-            error = BadCommit;
-            return false;
-        }
 
         ReadOnlySpan<byte> encodingName = default;
         bool encodingFound = false;
@@ -670,6 +665,12 @@ public sealed class GitCommit : GitObject
 
         while (n > 0)
         {
+            // Running out of parents means the ancestor doesn't exist
+            if (current.Parents.IsDefaultOrEmpty)
+            {
+                throw new GitObjectNotFoundException($"Commit {current.ObjectID} has no parent; the ancestor does not exist.");
+            }
+
             current = current.GetParent(0);
 
             n -= 1;

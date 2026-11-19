@@ -155,13 +155,20 @@ public sealed partial class GitRepository : IDisposable
         return Open(repoPath, GitRepositoryOpenFlags.NoSearch, null);
     }
 
-    public static GitRepository Open(string repoPath, GitRepositoryOpenFlags flags, string? ceilingDirectories = null)
+    /// <param name="repoPath">
+    /// Where to start looking. May be <see langword="null"/> with <see cref="GitRepositoryOpenFlags.FromEnvironment"/>:
+    /// then <c>GIT_DIR</c>, or else the current directory.
+    /// </param>
+    public static GitRepository Open(string? repoPath, GitRepositoryOpenFlags flags, string? ceilingDirectories = null)
     {
-        ArgumentException.ThrowIfNullOrEmpty(repoPath);
+        if ((flags & GitRepositoryOpenFlags.FromEnvironment) == 0)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(repoPath);
+        }
 
         RepoPaths paths = default;
 
-        FindRepository(ref paths, repoPath, ceilingDirectories, flags);
+        FindRepository(ref paths, repoPath ?? "", ceilingDirectories, flags);
 
         var repo = new GitRepository()
         {
@@ -287,10 +294,8 @@ public sealed partial class GitRepository : IDisposable
     {
         var oid_type = GitObjectIDType.Default;
 
-#if GIT_EXPERIMENTAL_SHA256
         if (options.ObjectIDType != 0)
             oid_type = options.ObjectIDType;
-#endif
 
         var refdbType = options.ReferenceDatabaseType != 0 ? options.ReferenceDatabaseType : GitReferenceDatabaseType.Files;
         string? initialHead = null;
@@ -451,7 +456,11 @@ public sealed partial class GitRepository : IDisposable
         this.IdentityEmail = email;
     }
 
-    internal GitObjectIDType ObjectIdType { get; private set; } = GitObjectIDType.Default;
+    /// <summary>
+    /// The object format of the repository, from <c>extensions.objectformat</c>. Every object ID in the
+    /// repository has this type.
+    /// </summary>
+    public GitObjectIDType ObjectIdType { get; private set; } = GitObjectIDType.Default;
 
     /// <summary>How the repository stores its references, from <c>extensions.refStorage</c>.</summary>
     internal GitReferenceDatabaseType ReferenceDatabaseType { get; private set; } = GitReferenceDatabaseType.Files;
@@ -696,6 +705,11 @@ public sealed partial class GitRepository : IDisposable
         else if (GitReference.ReferenceNameIsBranch(referenceName))
         {
             this.References.Create(Constants.GitHeadFile, referenceName, true, logMessage);
+        }
+        else
+        {
+            // Only a branch may be unborn; anything else that doesn't exist is reported as not found
+            throw new GitReferenceNotFoundException($"The reference '{referenceName}' could not be found!");
         }
     }
 

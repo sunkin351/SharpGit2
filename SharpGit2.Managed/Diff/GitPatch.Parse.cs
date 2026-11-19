@@ -243,7 +243,7 @@ public sealed partial class GitPatch
     /// <summary>
     /// The state of one patch being parsed.
     /// </summary>
-    private sealed class PatchParser
+    internal sealed class PatchParser
     {
         private const int HunkHeaderSize = 128;
 
@@ -414,7 +414,7 @@ public sealed partial class GitPatch
         /// <summary>
         /// Unquotes a path that is in double quotes with C-style escapes, in place.
         /// </summary>
-        private static Span<byte> Unquote(Span<byte> buffer)
+        internal static Span<byte> Unquote(Span<byte> buffer)
         {
             // Trailing whitespace is dropped.
             while (buffer.Length > 0 && GitParseContext.IsSpace(buffer[^1]))
@@ -470,8 +470,9 @@ public sealed partial class GitPatch
 
                             if (buffer[j + 1] is < (byte)'0' or > (byte)'7' || buffer[j + 2] is < (byte)'0' or > (byte)'7')
                             {
+                                // (the message shows up to three characters, as many as there are)
                                 throw new GitPatchException(
-                                    $"truncated quoted character \\{(char)buffer[j]}{(char)buffer[j + 1]}{(char)buffer[j + 2]}");
+                                    $"truncated quoted character \\{Encoding.Latin1.GetString(buffer[j..Math.Min(j + 3, buffer.Length)])}");
                             }
 
                             ch = (byte)(((buffer[j] - '0') << 6) | ((buffer[j + 1] - '0') << 3) | (buffer[j + 2] - '0'));

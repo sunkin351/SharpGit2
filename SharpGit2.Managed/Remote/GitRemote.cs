@@ -185,6 +185,19 @@ public sealed partial class GitRemote : IDisposable, ICloneable
     }
 
     /// <summary>
+    /// Creates a remote from the given options: named and saved to the configuration of
+    /// <see cref="GitRemoteCreateOptions.Repository"/>, anonymous (a repository but no name) or detached (no
+    /// repository).
+    /// </summary>
+    /// <exception cref="ArgumentException">The name is not a valid remote name, or <paramref name="url"/> is
+    /// empty.</exception>
+    /// <exception cref="GitRemoteExistsException">The repository already has a remote of that name.</exception>
+    public static GitRemote Create(string url, GitRemoteCreateOptions? options = null)
+    {
+        return Create(options?.Repository, options?.Name, url, options?.FetchSpec, options?.Flags ?? default);
+    }
+
+    /// <summary>
     /// Creates a remote from its parts, checking that the name is valid and that the repository has no
     /// remote of that name yet.
     /// </summary>
@@ -198,14 +211,16 @@ public sealed partial class GitRemote : IDisposable, ICloneable
 
             if (repository != null && repository.RemoteExists(remoteName))
             {
-                throw new GitExistsException($"Remote of name '{remoteName}' already exists!");
+                throw new GitRemoteExistsException($"remote '{remoteName}' already exists");
             }
         }
 
-        string canonicalUrl = CanonicalizeUrl(url);
+        // Without a repository, the 'insteadOf' rules come from the global, XDG and system configuration
+        using var configReadOnly = repository != null
+            ? repository.Config.CreateSnapshot()
+            : (flags & GitRemoteCreateFlags.SkipInsteadOf) == 0 ? GitConfig.OpenDefault() : null;
 
-        // TODO: Without a repository, 'insteadOf' should also use the global and system configuration.
-        using var configReadOnly = repository?.Config.CreateSnapshot();
+        string canonicalUrl = CanonicalizeUrl(url);
 
         var remote = new GitRemote(repository, remoteName, null, null,
             remoteName == null ? GitRemoteAutoTagOption.None : GitRemoteAutoTagOption.Auto);

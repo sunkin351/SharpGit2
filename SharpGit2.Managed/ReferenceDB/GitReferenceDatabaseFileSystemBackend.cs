@@ -568,10 +568,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         string? message,
         string oldSymbolicTarget)
     {
-        if (!this.DoesOldValueMatch(reference.ReferenceName, oldSymbolicTarget))
-        {
-            throw new GitReferenceException("Old reference value does not match!");
-        }
+        this.CheckOldValue(reference.ReferenceName, oldSymbolicTarget);
 
         this.WriteTail(reference, file, updateReflog, signature, message);
     }
@@ -584,10 +581,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         string? message,
         in GitObjectID oldDirectTarget)
     {
-        if (!this.DoesOldValueMatch(reference.ReferenceName, in oldDirectTarget))
-        {
-            throw new GitReferenceException("Old reference value does not match!");
-        }
+        this.CheckOldValue(reference.ReferenceName, in oldDirectTarget);
 
         this.WriteTail(reference, file, updateReflog, signature, message);
     }
@@ -606,22 +600,50 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     private void DeleteTail(GitFileBuffer file, string referenceName, string oldSymbolicTarget)
     {
-        if (!this.DoesOldValueMatch(referenceName, oldSymbolicTarget))
-        {
-            throw new GitReferenceException("Old reference value does not match!");
-        }
+        this.CheckOldValue(referenceName, oldSymbolicTarget);
 
         this.DeleteTail(file, referenceName);
     }
 
     private void DeleteTail(GitFileBuffer file, string referenceName, in GitObjectID oldDirectTarget)
     {
-        if (!this.DoesOldValueMatch(referenceName, in oldDirectTarget))
-        {
-            throw new GitReferenceException("Old reference value does not match!");
-        }
+        this.CheckOldValue(referenceName, in oldDirectTarget);
 
         this.DeleteTail(file, referenceName);
+    }
+
+    /// <summary>
+    /// Checks the expected old value of a reference: a reference that is gone is not found (unless the expected
+    /// old id is zero), and one with another value is reported as modified.
+    /// </summary>
+    private void CheckOldValue(string referenceName, in GitObjectID oldTarget)
+    {
+        var reference = this.Lookup(referenceName);
+
+        if (reference == null)
+        {
+            if (oldTarget.IsZero)
+                return;
+
+            throw new GitReferenceNotFoundException($"reference '{referenceName}' not found");
+        }
+
+        if (reference.ReferenceType != GitReferenceType.Direct || !GitObjectID.Equals(in reference.DirectTarget, in oldTarget))
+        {
+            throw new GitReferenceModifiedException("old reference value does not match");
+        }
+    }
+
+    /// <inheritdoc cref="CheckOldValue(string, in GitObjectID)"/>
+    private void CheckOldValue(string referenceName, string oldTarget)
+    {
+        var reference = this.Lookup(referenceName)
+            ?? throw new GitReferenceNotFoundException($"reference '{referenceName}' not found");
+
+        if (reference.ReferenceType != GitReferenceType.Symbolic || reference.SymbolicTarget != oldTarget)
+        {
+            throw new GitReferenceModifiedException("old reference value does not match");
+        }
     }
 
     private bool DoesOldValueMatch(string referenceName, in GitObjectID oldTarget)
@@ -924,7 +946,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             throw new GitFileSystemException($"Log file for reference '{referenceName}' doesn't exist");
         }
 
-        return new GitFileBuffer(logPath, 0, Constants.ReflogMode);
+        return OpenLocked(logPath, 0, Constants.ReflogMode);
     }
 
     private void ReflogAppend(
@@ -1327,7 +1349,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         {
             cache.ValidateStructure();
 
-            using var file = new GitFileBuffer(cache.Path, _fsync ? GitFileBuffer.Flags.FSync : 0, PackedRefsFileMode);
+            using var file = OpenLocked(cache.Path, _fsync ? GitFileBuffer.Flags.FSync : 0, PackedRefsFileMode);
 
             using (var writer = new StreamWriter(file.GetWriteStream(), leaveOpen: true)) // UTF-8 by default
             {
@@ -1499,7 +1521,23 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             flags |= GitFileBuffer.Flags.FSync;
         }
 
-        return new GitFileBuffer(refPath, flags, Constants.RefsFileMode);
+        return OpenLocked(refPath, flags, Constants.RefsFileMode);
+    }
+
+    /// <summary>
+    /// Locks <paramref name="path"/> for writing; a lock file that already exists belongs to another writer
+    /// (reported as a locked reference).
+    /// </summary>
+    private static GitFileBuffer OpenLocked(string path, GitFileBuffer.Flags flags, UnixFileMode mode)
+    {
+        try
+        {
+            return new GitFileBuffer(path, flags, mode);
+        }
+        catch (GitOSException e) when (GitFileBuffer.IsAlreadyLocked(e))
+        {
+            throw new GitReferenceLockedException($"failed to lock file '{path}.lock' for writing", e);
+        }
     }
 
     private bool LooseDelete(string referenceName)
@@ -1607,7 +1645,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         var referenceName = fileContent.Slice(Constants.GitSymRef.Length);
 
-        if (GitOptions.StrictGitDirectoryValidation && !GitReference.IsReferenceNameValid(referenceName, GitReferenceFormat.Normal)) // Sanity check
+        // Sanity check. One-level names like HEAD are valid targets.
+        if (GitOptions.StrictGitDirectoryValidation && !GitReference.IsReferenceNameValid(referenceName, GitReferenceFormat.AllowOneLevel))
         {
             ThrowCorruptedLooseReference(filename);
         }

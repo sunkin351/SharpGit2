@@ -1,5 +1,6 @@
 using SharpGit2.Managed.ReferenceDB;
 using SharpGit2.Managed.ReferenceDB.RefTable;
+using SharpGit2.Managed.Tests.Config;
 using SharpGit2.Managed.Transaction;
 
 using static SharpGit2.Managed.Tests.RefTable.ReftableTestHelpers;
@@ -198,7 +199,7 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
     [Fact]
     public void OldValueMustMatch()
     {
-        Assert.Throws<GitReferenceException>(() =>
+        Assert.Throws<GitReferenceModifiedException>(() =>
             this.repository.References.CreateMatching(Branch, Oid(this.first), true, Oid(this.first)));
 
         this.repository.References.CreateMatching(Branch, Oid(this.first), true, Oid(this.second));
@@ -206,7 +207,7 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
 
         // A zero ID expects the reference not to exist
         this.repository.References.CreateMatching("refs/heads/fresh", Oid(this.first), false, new GitObjectID(GitObjectIDType.SHA1));
-        Assert.Throws<GitReferenceException>(() =>
+        Assert.Throws<GitReferenceModifiedException>(() =>
             this.repository.References.CreateMatching("refs/heads/fresh", Oid(this.second), true, new GitObjectID(GitObjectIDType.SHA1)));
     }
 
@@ -322,25 +323,6 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
         Assert.Equal("refs/heads/other", this.GitOutput("symbolic-ref", "HEAD"));
     }
 
-    [Fact]
-    public void NamespacesAreNotSupported()
-    {
-        string? previous = Environment.GetEnvironmentVariable("GIT_NAMESPACE");
-        Environment.SetEnvironmentVariable("GIT_NAMESPACE", "space");
-
-        try
-        {
-            using var spaced = GitRepository.Open(this.repositoryPath, GitRepositoryOpenFlags.FromEnvironment | GitRepositoryOpenFlags.NoSearch);
-
-            Assert.Equal("space", spaced.Namespace);
-            Assert.Throws<GitReferenceException>(() => spaced.ReferenceDatabase);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("GIT_NAMESPACE", previous);
-        }
-    }
-
     #endregion
 
     #region Transactions
@@ -437,7 +419,7 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
             holder.LockRef(Branch);
 
             using var tx = new GitTransaction(this.repository);
-            Assert.Throws<GitOSException>(() => tx.LockRef("refs/heads/side"));
+            Assert.Throws<GitReferenceLockedException>(() => tx.LockRef("refs/heads/side"));
         }
 
         // Released by disposing
@@ -491,4 +473,35 @@ public class ReftableBackendTests : ReftableDirectoryTestBase
     }
 
     #endregion
+}
+
+/// <summary>
+/// The reftable backend with <c>GIT_NAMESPACE</c>. The variable is process wide and is inherited by every git process
+/// the tests start (a concurrent <c>git http-backend</c> serving a fetch then only sees the namespace's refs and refuses
+/// the client's wants), so this runs in the serialized collection with the other environment variable tests.
+/// </summary>
+[Collection(SearchPathCollection.Name)]
+public sealed class ReftableNamespaceTests : ReftableDirectoryTestBase
+{
+    [Fact]
+    public void NamespacesAreNotSupported()
+    {
+        string repositoryPath = Path.Combine(this.Directory, "repo");
+        Git(this.Directory, "init", "-q", "--ref-format=reftable", "-b", "main", repositoryPath);
+
+        string? previous = Environment.GetEnvironmentVariable("GIT_NAMESPACE");
+        Environment.SetEnvironmentVariable("GIT_NAMESPACE", "space");
+
+        try
+        {
+            using var spaced = GitRepository.Open(repositoryPath, GitRepositoryOpenFlags.FromEnvironment | GitRepositoryOpenFlags.NoSearch);
+
+            Assert.Equal("space", spaced.Namespace);
+            Assert.Throws<GitReferenceException>(() => spaced.ReferenceDatabase);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GIT_NAMESPACE", previous);
+        }
+    }
 }
