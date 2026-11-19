@@ -323,6 +323,51 @@ public sealed class PackBackendConcurrencyTests : SharpGit2RepositoryTestBase
         }
     }
 
+    [Fact(DisplayName = "A read racing Dispose either finds the object or throws ObjectDisposedException, never misses it")]
+    public void ReadRacingDisposeNeverMisses()
+    {
+        // Dispose marks the backend disposed and then swaps in an empty set; a read that checked the mark just before, and
+        // took the set just after, used to search the empty set and report the object missing. The window is a few
+        // instructions wide, so this races many short-lived backends.
+        string indexFile = Path.Combine(this.packDirectory, this.packNames[0] + ".idx");
+        var id = this.ObjectsOf(this.packNames[0]).First();
+        int misses = 0;
+
+        for (int round = 0; round < 3000; ++round)
+        {
+            var backend = GitObjectDatabase.OnePackBackend(indexFile, new GitObjectDatabasePackBackendOptions(GitObjectIDType.SHA1));
+            using var start = new Barrier(3);
+
+            var readers = Enumerable.Range(0, 2).Select(worker => Task.Run(() =>
+            {
+                start.SignalAndWait(TestContext.Current.CancellationToken);
+
+                try
+                {
+                    while (true)
+                    {
+                        if (!backend.TryRead(in id, new ArrayBufferWriter<byte>(), out _))
+                        {
+                            Interlocked.Increment(ref misses);
+                            return;
+                        }
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }, TestContext.Current.CancellationToken)).ToArray();
+
+            start.SignalAndWait(TestContext.Current.CancellationToken);
+            Thread.SpinWait(round % 64 * 10);
+            backend.Dispose();
+
+            Task.WaitAll(readers, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(0, misses);
+    }
+
     [Fact(DisplayName = "Several threads refreshing at once end up with every pack once")]
     public void ConcurrentRefresh()
     {

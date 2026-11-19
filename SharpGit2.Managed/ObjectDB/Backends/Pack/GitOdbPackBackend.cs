@@ -191,11 +191,18 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     }
 
     /// <summary>Gets the set to read from.</summary>
+    /// <remarks>
+    /// The set is read before the disposed check: <see cref="Dispose"/> marks the backend disposed and only then swaps in the
+    /// empty set, so a reader that gets the empty set is sure to see the mark too. Checking first left a window where a read
+    /// passed the check, then took the empty set and reported the object missing instead of failing.
+    /// </remarks>
     private PackSet Snapshot()
     {
+        var set = Volatile.Read(ref this.current);
+
         ObjectDisposedException.ThrowIf(this.disposed, this);
 
-        return Volatile.Read(ref this.current);
+        return set;
     }
 
     /// <summary>
