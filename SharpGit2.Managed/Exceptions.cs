@@ -919,3 +919,31 @@ public class GitFilterNotFoundException : GitFilterException
     {
     }
 }
+
+/// <summary>
+/// A describe failed.
+/// </summary>
+public class GitDescribeException : GitException
+{
+    public GitDescribeException(string message) : base(message)
+    {
+    }
+
+    public GitDescribeException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>
+/// No tag or reference can describe the commit.
+/// </summary>
+public class GitDescribeNotFoundException : GitDescribeException
+{
+    public GitDescribeNotFoundException(string message) : base(message)
+    {
+    }
+
+    public GitDescribeNotFoundException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}

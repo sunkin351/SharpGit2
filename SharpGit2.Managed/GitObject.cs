@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 
 using JetBrains.Annotations;
 
+using SharpGit2.Managed.Describe;
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Tree;
 
@@ -128,6 +129,14 @@ public closed class GitObject : IEquatable<GitObject>
         throw new GitException(
             $"The GitObject of id '{this.Oid}' can not be successfully peeled into a {targetType}!");
     }
+
+    /// <summary>
+    /// Describes this committish (a commit, or a tag pointing to one) by the closest tag or reference, like
+    /// <c>git describe</c>.
+    /// </summary>
+    /// <exception cref="GitDescribeNotFoundException">No tag or reference can describe the commit.</exception>
+    /// <exception cref="GitDescribeException">The repository has no reference that could describe anything.</exception>
+    public GitDescribeResult Describe(GitDescribeOptions? options = null) => GitDescribe.DescribeCommit(this, options);
 
     public GitObject LookupByPath(string path, GitObjectType type)
     {
