@@ -279,13 +279,19 @@ public sealed class TraceTests : SharpGit2RepositoryTestBase
         var handler = this.SetupBackend();
         handler.GitConfig["http.receivepack"] = "true";
 
+        // receive-pack's automatic gc/maintenance runs detached, after http-backend exits, and could still be writing
+        // in the server repository when the sandbox is deleted
+        handler.GitConfig["receive.autogc"] = "false";
+        handler.GitConfig["gc.auto"] = "0";
+        handler.GitConfig["maintenance.auto"] = "false";
+
         using (var origin = this.Repository!.Remotes.Create("origin", RepoUrl))
         {
             await origin.FetchAsync(null, Options(handler));
         }
 
         var tree = GitRevParse.RevParseSingle(this.Repository, "refs/remotes/origin/master^{tree}").Oid;
-        var commit = Network.Remote.PushTests.WriteCommit(this.Repository, in tree, "pushed\n");
+        var commit = PushTests.WriteCommit(this.Repository, in tree, "pushed\n");
         this.Repository.References.Create("refs/heads/pushed", in commit, true);
 
         using var recorder = new Recorder(ActivitySamplingResult.AllDataAndRecorded);

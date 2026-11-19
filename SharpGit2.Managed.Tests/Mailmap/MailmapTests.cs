@@ -1,5 +1,7 @@
 using System.Text;
 
+using SharpGit2.Managed.Blame;
+
 namespace SharpGit2.Managed.Tests.Mailmap;
 
 internal sealed record MailmapEntry(string? RealName, string? RealEmail, string? ReplaceName, string ReplaceEmail);
@@ -345,19 +347,55 @@ public sealed class MailmapParsingTests : SharpGit2RepositoryTestBase
 }
 
 /// <summary>
-/// Tests of blame's use of the mailmap.
+/// Tests of blame's use of the mailmap (<see cref="Managed.Blame.GitBlameFlags.UseMailmap"/>).
 /// </summary>
-public sealed class MailmapBlameTests
+public sealed class MailmapBlameTests : SharpGit2RepositoryTestBase
 {
-    private const string NotPorted = "Blame isn't ported yet (F5)";
+    private static readonly MailmapEntry[] Resolved =
+    [
+        new("Brad", "cto@company.xx", "Brad", "cto@coompany.xx"),
+        new("Brad L", "cto@company.xx", "Brad L", "cto@coompany.xx"),
+        new("Some Dude", "some@dude.xx", "nick1", "bugs@company.xx"),
+        new("Other Author", "other@author.xx", "nick2", "bugs@company.xx"),
+        new("nick3", "bugs@company.xx", "nick3", "bugs@company.xx"),
+        new("Other Author", "other@author.xx", "Some Garbage", "nick2@company.xx"),
+        new("Phil Hill", "phil@company.xx", "unknown", "phil@company.xx"),
+        new("Joseph", "joseph@company.xx", "Joseph", "bugs@company.xx"),
+        new("Santa Claus", "santa.claus@northpole.xx", "Clause", "me@company.xx"),
+        new("Charles", "charles@charles.xx", "Charles", "charles@charles.xx"),
+    ];
 
-    [Fact(Skip = NotPorted)]
+    [Fact]
     public void Hunks()
     {
+        this.InitSandbox(nameof(MailmapBlameTests), null, "mailmap");
+        var blame = this.Repository.BlameFile("file.txt", new GitBlameOptions { Flags = GitBlameFlags.UseMailmap });
+
+        for (int idx = 0; idx < Resolved.Length; ++idx)
+        {
+            var hunk = blame.GetHunkByLine(idx + 1)!;
+
+            Assert.NotNull(hunk.FinalSignature);
+            Assert.NotNull(hunk.OrigSignature);
+            Assert.Equal(Resolved[idx].RealName, hunk.FinalSignature.Value.Name);
+            Assert.Equal(Resolved[idx].RealEmail, hunk.FinalSignature.Value.Email);
+        }
     }
 
-    [Fact(Skip = NotPorted)]
+    [Fact]
     public void HunksNoMailmap()
     {
+        this.InitSandbox(nameof(MailmapBlameTests), null, "mailmap");
+        var blame = this.Repository.BlameFile("file.txt");
+
+        for (int idx = 0; idx < Resolved.Length; ++idx)
+        {
+            var hunk = blame.GetHunkByLine(idx + 1)!;
+
+            Assert.NotNull(hunk.FinalSignature);
+            Assert.NotNull(hunk.OrigSignature);
+            Assert.Equal(Resolved[idx].ReplaceName, hunk.FinalSignature.Value.Name);
+            Assert.Equal(Resolved[idx].ReplaceEmail, hunk.FinalSignature.Value.Email);
+        }
     }
 }

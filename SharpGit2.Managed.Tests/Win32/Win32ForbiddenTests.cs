@@ -132,8 +132,9 @@ public sealed class Win32ForbiddenTests : SharpGit2RepositoryTestBase
         }
     }
 
-    [Fact(Skip = "Blame isn't ported (F5)")]
+    [Fact]
     public void CanBlameFile()
     {
+        this.repo.BlameFile("aux");
     }
 }
