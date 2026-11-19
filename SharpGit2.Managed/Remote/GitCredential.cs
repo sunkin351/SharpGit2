@@ -116,6 +116,61 @@ public sealed class GitUserPassCredential : GitCredential
     public string Password { get; }
 
     public override string ToString() => $"{nameof(GitUserPassCredential)} {{ Username = {this.Username} }}";
+
+    /// <summary>
+    /// Answers a credential request with a user name and password: a <see cref="GitUserPassCredential"/>, or a
+    /// <see cref="GitUsernameCredential"/> when the server asks for just a user name (SSH's first step).
+    /// </summary>
+    /// <remarks>
+    /// The user name is <paramref name="username"/>, or else the one in the URL
+    /// (<see cref="GitCredentialRequest.UsernameFromUrl"/>);
+    /// a password in the URL has already been tried and rejected by the time the callback is asked, so it's ignored.
+    /// The same credential is returned every time it's asked, even after it was rejected.
+    /// </remarks>
+    /// <param name="request">The credential request.</param>
+    /// <param name="username">The user name, or null to use the one in the URL.</param>
+    /// <param name="password">The password (or access token).</param>
+    /// <returns>
+    /// The credential, or null (giving up, which fails the operation) when there's no user name or the server accepts neither
+    /// a user name nor a user name and password.
+    /// </returns>
+    public static GitCredential? FromRequest(GitCredentialRequest request, string? username, string password)
+    {
+        ArgumentNullException.ThrowIfNull(password);
+
+        // The user name comes from the payload when given, else from the URL; with neither, there is no credential.
+        string? effectiveUsername = username ?? request.UsernameFromUrl;
+
+        if (effectiveUsername == null)
+        {
+            return null;
+        }
+
+        if ((request.AllowedTypes & GitCredentialType.Username) != 0)
+        {
+            return new GitUsernameCredential(effectiveUsername);
+        }
+
+        if ((request.AllowedTypes & GitCredentialType.UserPassPlaintext) == 0)
+        {
+            return null;
+        }
+
+        return new GitUserPassCredential(effectiveUsername, password);
+    }
+
+    /// <summary>
+    /// A credential callback (for <see cref="IGitRemoteCallbacks.GetCredentialsAsync"/> or
+    /// <see cref="GitProxyOptions.Credentials"/>) that answers with <see cref="FromRequest"/>.
+    /// </summary>
+    /// <param name="username">The user name, or null to use the one in the URL.</param>
+    /// <param name="password">The password (or access token).</param>
+    public static GitCredentialAcquireCallback Callback(string? username, string password)
+    {
+        ArgumentNullException.ThrowIfNull(password);
+
+        return (request, _) => ValueTask.FromResult(FromRequest(request, username, password));
+    }
 }
 
 /// <summary>

@@ -379,11 +379,32 @@ public sealed partial class GitRemote : IDisposable, ICloneable
         GitRemoteConnectOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        using var activity = GitTrace.StartOperation(GitTrace.ActivityNames.Connect);
+        activity?.SetTag(GitTrace.TagNames.Direction, direction == GitDirection.Push ? "push" : "fetch");
+
+        try
+        {
+            await this.ConnectCoreAsync(direction, options, activity, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            GitTrace.Failed(activity, e);
+            throw;
+        }
+    }
+
+    private async Task ConnectCoreAsync(
+        GitDirection direction,
+        GitRemoteConnectOptions? options,
+        System.Diagnostics.Activity? activity,
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
 
         var transport = this.transport;
 
         var url = this.UrlForDirection(direction, options?.Callbacks);
+        GitTrace.TagRemote(activity, this.Name, url);
 
         transport ??= options?.Callbacks?.GetTransportForRemote(this, url) ?? GitTransport.Create(this, url);
 

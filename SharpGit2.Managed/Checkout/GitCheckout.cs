@@ -50,6 +50,9 @@ internal sealed partial class GitCheckout
     private GitDiff? diff;
 
     private int totalSteps;
+
+    /// <summary>How many of each action the checkout has (or would have, for a dry run), for tracing.</summary>
+    private int[]? counts;
     private int completedSteps;
 
     /// <summary>
@@ -219,19 +222,39 @@ internal sealed partial class GitCheckout
     /// <returns>False when <see cref="GitCheckoutOptions.Notify"/> canceled the checkout.</returns>
     internal static bool Run(GitIterator target, GitIndex index, GitCheckoutOptions? options)
     {
-        var data = new GitCheckout(target, options);
+        using var activity = GitTrace.StartOperation(GitTrace.ActivityNames.Checkout);
 
-        if (!data.Run(index))
+        try
         {
-            return false;
-        }
+            var data = new GitCheckout(target, options);
+            activity?.SetTag(GitTrace.TagNames.Strategy, data.strategy.ToString());
 
-        if ((data.strategy & IndexDontWriteMask) == 0)
+            if (!data.Run(index))
+            {
+                activity?.SetTag(GitTrace.TagNames.Canceled, true);
+                return false;
+            }
+
+            if (activity != null && data.counts is { } counts)
+            {
+                activity.SetTag(GitTrace.TagNames.Removed, counts[(int)CheckoutAction.Remove] + counts[(int)CheckoutAction.RemoveConflict]);
+                activity.SetTag(GitTrace.TagNames.Updated, counts[(int)CheckoutAction.UpdateBlob]);
+                activity.SetTag(GitTrace.TagNames.Submodules, counts[(int)CheckoutAction.UpdateSubmodule]);
+                activity.SetTag(GitTrace.TagNames.Conflicts, counts[(int)CheckoutAction.UpdateConflict]);
+            }
+
+            if ((data.strategy & IndexDontWriteMask) == 0)
+            {
+                data.index.Write();
+            }
+
+            return true;
+        }
+        catch (Exception e)
         {
-            data.index.Write();
+            GitTrace.Failed(activity, e);
+            throw;
         }
-
-        return true;
     }
 
     /// <summary>
@@ -308,6 +331,7 @@ internal sealed partial class GitCheckout
         try
         {
             this.GetActions(workDir, out actions, out counts);
+            this.counts = counts;
         }
         catch (CanceledException)
         {

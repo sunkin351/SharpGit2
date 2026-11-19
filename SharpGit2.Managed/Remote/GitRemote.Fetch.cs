@@ -28,6 +28,38 @@ public sealed partial class GitRemote
         GitFetchOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        using var activity = this.StartFetchActivity(refSpecs, options);
+
+        try
+        {
+            await this.DownloadCoreAsync(refSpecs, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            GitTrace.Failed(activity, e);
+            throw;
+        }
+    }
+
+    private System.Diagnostics.Activity? StartFetchActivity(IEnumerable<string>? refSpecs, GitFetchOptions? options)
+    {
+        var activity = GitTrace.StartOperation(GitTrace.ActivityNames.Fetch);
+
+        if (activity != null)
+        {
+            GitTrace.TagRemote(activity, this.Name, this.Url);
+            activity.SetTag(GitTrace.TagNames.RefSpecs, refSpecs?.ToArray() ?? []);
+            activity.SetTag(GitTrace.TagNames.Depth, options?.Depth ?? 0);
+        }
+
+        return activity;
+    }
+
+    private async Task DownloadCoreAsync(
+        IEnumerable<string>? refSpecs = null,
+        GitFetchOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
         this.ThrowIfDetached();
 
         await this.ConnectOrResetOptionsAsync(GitDirection.Fetch, GitRemoteConnectOptions.FromFetchOptions(options), cancellationToken)
@@ -46,6 +78,25 @@ public sealed partial class GitRemote
     /// <param name="cancellationToken">Cancels the download.</param>
     /// <exception cref="InvalidOperationException">The remote has no repository (see <see cref="CreateDetached"/>).</exception>
     public async Task FetchAsync(
+        IEnumerable<string>? refSpecs = null,
+        GitFetchOptions? options = null,
+        string? reflogMessage = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var activity = this.StartFetchActivity(refSpecs, options);
+
+        try
+        {
+            await this.FetchCoreAsync(refSpecs, options, reflogMessage, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            GitTrace.Failed(activity, e);
+            throw;
+        }
+    }
+
+    private async Task FetchCoreAsync(
         IEnumerable<string>? refSpecs = null,
         GitFetchOptions? options = null,
         string? reflogMessage = null,
@@ -106,6 +157,26 @@ public sealed partial class GitRemote
         GitRemoteAutoTagOption downloadTags = GitRemoteAutoTagOption.Unspecified,
         string? reflogMessage = null)
     {
+        using var activity = GitTrace.StartOperation(GitTrace.ActivityNames.UpdateTips);
+        GitTrace.TagRemote(activity, this.Name, this.Url);
+
+        try
+        {
+            this.UpdateTipsCore(callbacks, updateFlags, downloadTags, reflogMessage);
+        }
+        catch (Exception e)
+        {
+            GitTrace.Failed(activity, e);
+            throw;
+        }
+    }
+
+    private void UpdateTipsCore(
+        IGitRemoteCallbacks? callbacks = null,
+        GitRemoteUpdateFlags updateFlags = GitRemoteUpdateFlags.FetchHead,
+        GitRemoteAutoTagOption downloadTags = GitRemoteAutoTagOption.Unspecified,
+        string? reflogMessage = null)
+    {
         var repository = this.ThrowIfDetached();
 
         // When pushing, the push object updates its own tips
@@ -150,6 +221,22 @@ public sealed partial class GitRemote
     /// </summary>
     /// <param name="callbacks">Receives <see cref="IGitRemoteCallbacks.UpdateReference"/> calls, may be null.</param>
     public void Prune(IGitRemoteCallbacks? callbacks = null)
+    {
+        using var activity = GitTrace.StartOperation(GitTrace.ActivityNames.Prune);
+        GitTrace.TagRemote(activity, this.Name, this.Url);
+
+        try
+        {
+            this.PruneCore(callbacks);
+        }
+        catch (Exception e)
+        {
+            GitTrace.Failed(activity, e);
+            throw;
+        }
+    }
+
+    private void PruneCore(IGitRemoteCallbacks? callbacks = null)
     {
         var repository = this.ThrowIfDetached();
         var zeroId = new GitObjectID(repository.ObjectIdType);
@@ -261,6 +348,24 @@ public sealed partial class GitRemote
     /// </summary>
     internal async ValueTask NegotiateFetchAsync(GitFetchOptions? options, CancellationToken cancellationToken = default)
     {
+        using var activity = GitTrace.StartOperation(GitTrace.ActivityNames.Negotiate);
+
+        try
+        {
+            await this.NegotiateFetchCoreAsync(options, cancellationToken).ConfigureAwait(false);
+
+            activity?.SetTag(GitTrace.TagNames.Wants, this.references.Count);
+            activity?.SetTag(GitTrace.TagNames.NeedPack, this.needPack);
+        }
+        catch (Exception e)
+        {
+            GitTrace.Failed(activity, e);
+            throw;
+        }
+    }
+
+    private async ValueTask NegotiateFetchCoreAsync(GitFetchOptions? options, CancellationToken cancellationToken = default)
+    {
         var repository = this.ThrowIfDetached();
         var transport = this.TransportOrThrow();
 
@@ -299,6 +404,39 @@ public sealed partial class GitRemote
     /// Downloads the pack with the objects that were asked for, unless there is nothing to download.
     /// </summary>
     private async ValueTask DownloadPackAsync(CancellationToken cancellationToken)
+    {
+        // Nothing to download: no activity, like there's no pack
+        if (!this.needPack)
+        {
+            return;
+        }
+
+        using var activity = GitTrace.StartOperation(GitTrace.ActivityNames.DownloadPack);
+
+        try
+        {
+            await this.DownloadPackCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            GitTrace.Failed(activity, e);
+            throw;
+        }
+        finally
+        {
+            if (activity != null)
+            {
+                var stats = this.stats;
+                activity.SetTag(GitTrace.TagNames.TotalObjects, (long)stats.TotalObjects);
+                activity.SetTag(GitTrace.TagNames.ReceivedObjects, (long)stats.ReceivedObjects);
+                activity.SetTag(GitTrace.TagNames.LocalObjects, (long)stats.LocalObjects);
+                activity.SetTag(GitTrace.TagNames.TotalDeltas, (long)stats.TotalDeltas);
+                activity.SetTag(GitTrace.TagNames.ReceivedBytes, (long)stats.ReceivedBytes);
+            }
+        }
+    }
+
+    private async ValueTask DownloadPackCoreAsync(CancellationToken cancellationToken)
     {
         if (!this.needPack)
         {

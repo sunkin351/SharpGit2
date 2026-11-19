@@ -89,6 +89,13 @@ public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFor
     }
 
     /// <summary>
+    /// The signature with another name and email and the same time, without the checks for new signatures (for a
+    /// mailmap's resolution of a signature read from an object).
+    /// </summary>
+    internal static GitSignature WithIdentity(GitSignature signature, string name, string email) =>
+        new(name, email, signature.When, true);
+
+    /// <summary>
     /// Parses a signature given by user code, in the form <c>Name &lt;email&gt; [seconds [+hhmm]]</c>.
     /// </summary>
     /// <remarks>

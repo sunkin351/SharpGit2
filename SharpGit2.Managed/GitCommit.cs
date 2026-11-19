@@ -88,6 +88,18 @@ public sealed class GitCommit : GitObject
     public GitSignature Author { get; private set; }
     public GitSignature Committer { get; private set; }
 
+    /// <summary>
+    /// The author, with the name and email the mailmap maps them to.
+    /// </summary>
+    /// <param name="mailmap">The mailmap, or null for the recorded author.</param>
+    public GitSignature GetAuthor(GitMailmap? mailmap) => mailmap?.ResolveSignature(this.Author) ?? this.Author;
+
+    /// <summary>
+    /// The committer, with the name and email the mailmap maps them to.
+    /// </summary>
+    /// <param name="mailmap">The mailmap, or null for the recorded committer.</param>
+    public GitSignature GetCommitter(GitMailmap? mailmap) => mailmap?.ResolveSignature(this.Committer) ?? this.Committer;
+
     // Whitespace, and whitespace other than a line feed
     private static bool IsSpace(char c) => c is ' ' or '\t' or '\n' or '\v' or '\f' or '\r';
 

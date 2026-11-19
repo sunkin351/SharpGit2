@@ -51,6 +51,35 @@ public partial class GitRepository
         CancellationToken cancellationToken,
         bool cleanupOnFailure = true)
     {
+        using var activity = GitTrace.StartOperation(GitTrace.ActivityNames.Clone);
+
+        if (activity != null && url != null)
+        {
+            GitTrace.TagRemote(activity, null, url);
+            activity.SetTag(GitTrace.TagNames.Bare, options?.Bare ?? false);
+            activity.SetTag(GitTrace.TagNames.Local, ShouldCloneLocal(url, options?.Local ?? default));
+            activity.SetTag(GitTrace.TagNames.Depth, options?.FetchOptions?.Depth ?? 0);
+        }
+
+        try
+        {
+            return await CloneRepositoryCoreAsync(url!, localPath, options, useExisting, cancellationToken, cleanupOnFailure).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            GitTrace.Failed(activity, e);
+            throw;
+        }
+    }
+
+    private static async Task<GitRepository> CloneRepositoryCoreAsync(
+        string url,
+        string localPath,
+        GitCloneOptions? options,
+        bool useExisting,
+        CancellationToken cancellationToken,
+        bool cleanupOnFailure = true)
+    {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(localPath);
 

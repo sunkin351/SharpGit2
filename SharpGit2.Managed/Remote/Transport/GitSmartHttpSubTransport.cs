@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -43,6 +45,18 @@ internal sealed class HttpService
 
     /// <summary>True when the POST body is sent with Transfer-Encoding: chunked.</summary>
     public bool Chunked { get; }
+
+    /// <summary>The git service ("git-upload-pack" or "git-receive-pack"), for tracing.</summary>
+    public string ServiceName
+    {
+        get
+        {
+            const string ServiceQuery = "service=";
+            int query = this.PathAndQuery.IndexOf(ServiceQuery, StringComparison.Ordinal);
+
+            return query >= 0 ? this.PathAndQuery[(query + ServiceQuery.Length)..] : this.PathAndQuery.TrimStart('/');
+        }
+    }
 
     private HttpService(
         HttpMethod method,
@@ -181,6 +195,28 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
         }
     }
 
+    /// <summary>
+    /// Opens a connection like the default <see cref="SocketsHttpHandler.ConnectCallback"/> does, recording it on the
+    /// request's activity first.
+    /// </summary>
+    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        GitTrace.Connecting(context.InitialRequestMessage, context.DnsEndPoint.Host, context.DnsEndPoint.Port);
+
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+
+        try
+        {
+            await socket.ConnectAsync(context.DnsEndPoint, cancellationToken).ConfigureAwait(false);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
     private HttpMessageHandler CreateHandler()
     {
         var proxyType = this.owner.connectOptions.ProxyOptions?.ProxyType ?? GitProxyType.None;
@@ -197,7 +233,8 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
             SslOptions = new SslClientAuthenticationOptions
             {
                 RemoteCertificateValidationCallback = this.ValidateCertificate
-            }
+            },
+            ConnectCallback = ConnectAsync
         };
 
         return this.handlerFactory?.Invoke(handler) ?? handler;
@@ -260,45 +297,64 @@ internal sealed class GitSmartHttpSubTransport : IGitSmartSubTransport
         {
             HttpResponseMessage response;
 
-            using (var request = this.BuildRequest(service, body))
-            {
-                Volatile.Write(ref this.certificateFailure, null);
-
-                try
-                {
-                    response = await this.HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch (HttpRequestException e) when (Volatile.Read(ref this.certificateFailure) is { } failure)
-                {
-                    if (failure is GitNetCertificateException)
-                    {
-                        throw new GitNetCertificateException(failure.Message, e);
-                    }
-
-                    // The certificate callback threw; surface its exception
-                    ExceptionDispatchInfo.Throw(failure);
-                    throw;
-                }
-            }
-
-            bool complete = false;
+            // Each request (redirects and authentication replays included) is an activity, from sending it until its
+            // response was looked at; the body is read after that
+            Activity? requestActivity = null;
 
             try
             {
-                complete = await this.HandleResponseAsync(response, service, cancellationToken).ConfigureAwait(false);
-
-                if (complete)
+                using (var request = this.BuildRequest(service, body))
                 {
-                    return response;
+                    requestActivity = GitTrace.StartHttpRequest(request, service.ServiceName, this.currentProxy, body.Length);
+                    Volatile.Write(ref this.certificateFailure, null);
+
+                    try
+                    {
+                        response = await this.HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    catch (HttpRequestException e) when (Volatile.Read(ref this.certificateFailure) is { } failure)
+                    {
+                        if (failure is GitNetCertificateException)
+                        {
+                            throw new GitNetCertificateException(failure.Message, e);
+                        }
+
+                        // The certificate callback threw; surface its exception
+                        ExceptionDispatchInfo.Throw(failure);
+                        throw;
+                    }
+
+                    GitTrace.HttpResponse(requestActivity, response);
                 }
+
+                bool complete = false;
+
+                try
+                {
+                    complete = await this.HandleResponseAsync(response, service, cancellationToken).ConfigureAwait(false);
+
+                    if (complete)
+                    {
+                        return response;
+                    }
+                }
+                finally
+                {
+                    if (!complete)
+                    {
+                        response.Dispose();
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                GitTrace.Failed(requestActivity, e);
+                throw;
             }
             finally
             {
-                if (!complete)
-                {
-                    response.Dispose();
-                }
+                requestActivity?.Dispose();
             }
         }
 

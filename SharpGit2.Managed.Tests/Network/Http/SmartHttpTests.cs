@@ -289,6 +289,20 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
     }
 
     [Fact]
+    public async Task StockUserPassCallbackAuthenticates()
+    {
+        // GitUserPassCredential.FromRequest with the user name from the URL.
+        this.Setup();
+        this.handler.Intercept = request => RequireBasic(request, "bob", "pass");
+
+        await this.FetchAsync("http://bob@git.test/testrepo.git", this.Options(request => GitUserPassCredential.FromRequest(request, null, "pass")));
+
+        var request = Assert.Single(this.credentialRequests);
+        Assert.Equal("bob", request.UsernameFromUrl);
+        Assert.Equal(this.ServerReferences("refs/heads/"), this.ClientReferences("refs/remotes/test/"));
+    }
+
+    [Fact]
     public async Task BasicAuthenticationWithUnicodeCredentials()
     {
         this.Setup();

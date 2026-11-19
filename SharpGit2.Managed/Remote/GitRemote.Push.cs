@@ -33,6 +33,34 @@ public sealed partial class GitRemote
         GitPushOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        using var activity = GitTrace.StartOperation(GitTrace.ActivityNames.Upload);
+        GitTrace.TagRemote(activity, this.Name, this.PushUrl ?? this.Url);
+        activity?.SetTag(GitTrace.TagNames.RefSpecs, refSpecs?.ToArray() ?? []);
+
+        try
+        {
+            await this.UploadCoreAsync(refSpecs, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            GitTrace.Failed(activity, e);
+            throw;
+        }
+        finally
+        {
+            if (activity != null && this.push is { } push)
+            {
+                activity.SetTag(GitTrace.TagNames.PushedReferences, push.Status.Count);
+                activity.SetTag(GitTrace.TagNames.RejectedReferences, push.Status.Count(status => !status.Accepted));
+            }
+        }
+    }
+
+    private async Task UploadCoreAsync(
+        IEnumerable<string>? refSpecs = null,
+        GitPushOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
         this.ThrowIfDetached();
 
         var connectOptions = GitRemoteConnectOptions.FromPushOptions(options);
@@ -109,6 +137,26 @@ public sealed partial class GitRemote
     /// <inheritdoc cref="UploadAsync" path="/remarks"/>
     /// <inheritdoc cref="UploadAsync" path="/exception"/>
     public async Task PushAsync(
+        IEnumerable<string>? refSpecs = null,
+        GitPushOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var activity = GitTrace.StartOperation(GitTrace.ActivityNames.Push);
+        GitTrace.TagRemote(activity, this.Name, this.PushUrl ?? this.Url);
+        activity?.SetTag(GitTrace.TagNames.RefSpecs, refSpecs?.ToArray() ?? []);
+
+        try
+        {
+            await this.PushCoreAsync(refSpecs, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            GitTrace.Failed(activity, e);
+            throw;
+        }
+    }
+
+    private async Task PushCoreAsync(
         IEnumerable<string>? refSpecs = null,
         GitPushOptions? options = null,
         CancellationToken cancellationToken = default)
