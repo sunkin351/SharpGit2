@@ -24,10 +24,10 @@ public class CloneNoNetworkTests : SharpGit2RepositoryTestBase
 
     private static string FixtureUrl(string name) => new Uri(Fixture(name)).AbsoluteUri;
 
-    private async Task Clone(string url, string? path = null, GitCloneOptions? cloneOptions = null)
+    private async Task Clone(string url, string? path = null, GitCloneOptions? cloneOptions = null, CancellationToken cancellationToken = default)
     {
         this.Repository?.Dispose();
-        this.Repository = await GitRepository.CloneAsync(url, path ?? this.Foo, cloneOptions ?? this.options);
+        this.Repository = await GitRepository.CloneAsync(url, path ?? this.Foo, cloneOptions ?? this.options, cancellationToken);
     }
 
     [Fact]
@@ -43,7 +43,12 @@ public class CloneNoNetworkTests : SharpGit2RepositoryTestBase
 
         await Assert.ThrowsAnyAsync<Exception>(() => this.Clone("git://example.com:asdf"));
         await Assert.ThrowsAnyAsync<Exception>(() => this.Clone("https://example.com:asdf/foo"));
-        await Assert.ThrowsAnyAsync<Exception>(() => this.Clone("git://github.com/git://github.com/foo/bar.git.git"));
+        // This one really connects (to github.com:9418, which drops the packets). There's no connect timeout, so the clone
+        // is canceled instead of waiting for the system to give up.
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => this.Clone("git://github.com/git://github.com/foo/bar.git.git", cancellationToken: timeout.Token));
+        }
         await Assert.ThrowsAnyAsync<Exception>(() => this.Clone("arrbee:my/bad:password@github.com:1111/strange:words.git"));
     }
 

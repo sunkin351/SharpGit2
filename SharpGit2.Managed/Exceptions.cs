@@ -947,3 +947,17 @@ public class GitDescribeNotFoundException : GitDescribeException
     {
     }
 }
+
+/// <summary>
+/// A bundle file is malformed, or the repository lacks a commit it requires.
+/// </summary>
+public class GitBundleException : GitException
+{
+    public GitBundleException(string message) : base(message)
+    {
+    }
+
+    public GitBundleException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}

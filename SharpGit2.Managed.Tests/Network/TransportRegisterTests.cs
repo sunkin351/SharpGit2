@@ -6,11 +6,23 @@ using SharpGit2.Managed.Remote.Transport;
 namespace SharpGit2.Managed.Tests.Network;
 
 /// <summary>
-/// Transport registration. The bundle cases are left out because the bundle transport isn't supported yet.
+/// The tests that register built-in schemes ("ssh", "bundle"): registration is process-wide, so they don't run in
+/// parallel with the tests that use those transports.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class TransportRegistryCollection
+{
+    public const string Name = "Transport registry";
+}
+
+/// <summary>
+/// Transport registration.
 /// </summary>
 /// <remarks>
-/// Transport registration is process-wide, so every test here uses its own scheme, except for "ssh".
+/// Transport registration is process-wide, so every test here uses its own scheme, except for "ssh" and "bundle"
+/// (hence <see cref="TransportRegistryCollection"/>).
 /// </remarks>
+[Collection(TransportRegistryCollection.Name)]
 public class TransportRegisterTests
 {
     private const string ProxyUrl = "https://proxy";
@@ -91,6 +103,98 @@ public class TransportRegisterTests
         foreach (string url in urls)
         {
             Assert.Throws<NotSupportedException>(() => GitTransport.Create(DetachedRemote(), url));
+        }
+    }
+
+    private static string NewTemporaryDirectory()
+    {
+        string path = Path.Combine(SharpGit2RepositoryTestBase.TemporaryDirectory, $"register-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    [FactOnUnix]
+    public void CustomSshPrecedesColonBundlePath()
+    {
+        string directory = NewTemporaryDirectory();
+
+        try
+        {
+            string path = Path.Combine(directory, "colon-path", "host:like.bundle");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Copy(SharpGit2BasicTests.Fixture("bundle/testrepo.bundle"), path);
+
+            var dummy = new DummyTransport();
+            GitTransport.Register("ssh", _ => dummy);
+
+            try
+            {
+                Assert.Same(dummy, GitTransport.Create(DetachedRemote(), path));
+            }
+            finally
+            {
+                Assert.True(GitTransport.Unregister("ssh"));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    // A custom bundle transport overrides the built-in one: registration has the last word
+    [Fact]
+    public void CustomBundleOverridesProbe()
+    {
+        string directory = NewTemporaryDirectory();
+
+        try
+        {
+            string path = Path.Combine(directory, "bundle-path", "probed.bundle");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Copy(SharpGit2BasicTests.Fixture("bundle/testrepo.bundle"), path);
+
+            var dummy = new DummyTransport();
+            GitTransport.Register("bundle", _ => dummy);
+
+            try
+            {
+                Assert.Same(dummy, GitTransport.Create(DetachedRemote(), path));
+            }
+            finally
+            {
+                Assert.True(GitTransport.Unregister("bundle"));
+            }
+
+            // without it, the built-in one
+            var transport = GitTransport.Create(DetachedRemote(), path);
+            Assert.IsType<GitBundleTransport>(transport);
+            transport.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    // A custom bundle transport overrides the absolute-path probe: on Windows, the drive-rooted probe
+    // runs before the colon check
+    [Fact]
+    public void CustomBundleOverridesAbsoluteProbe()
+    {
+        string path = Path.GetFullPath(SharpGit2BasicTests.Fixture("bundle/testrepo.bundle"));
+        Assert.True(Path.IsPathRooted(path));
+
+        var dummy = new DummyTransport();
+        GitTransport.Register("bundle", _ => dummy);
+
+        try
+        {
+            Assert.Same(dummy, GitTransport.Create(DetachedRemote(), path));
+        }
+        finally
+        {
+            Assert.True(GitTransport.Unregister("bundle"));
         }
     }
 

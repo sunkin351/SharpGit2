@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 
@@ -79,6 +80,9 @@ public static class GitTrace
     {
         /// <summary>A connection is opened for the request; tagged with the host, the port and whether it's a proxy.</summary>
         public const string Connect = "git.http.connect";
+
+        /// <summary>A git:// connection is opened; tagged with the host and the port.</summary>
+        public const string GitConnect = "git.git.connect";
 
         /// <summary>The request line and headers that are sent (with all data only).</summary>
         public const string RequestHeaders = "git.http.request.headers";
@@ -275,7 +279,7 @@ public static class GitTrace
         if (status >= 400)
         {
             activity.SetStatus(ActivityStatusCode.Error);
-            activity.SetTag("error.type", status.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            activity.SetTag("error.type", status.ToString(CultureInfo.InvariantCulture));
         }
 
         if (activity.IsAllDataRequested)
@@ -319,6 +323,24 @@ public static class GitTrace
             ["server.address"] = host,
             ["server.port"] = port,
             [TagNames.IsProxy] = isProxy
+        }));
+    }
+
+    /// <summary>
+    /// Records on the current activity (the operation's, like <see cref="ActivityNames.Connect"/>) that a connection
+    /// is being opened by a transport without requests of its own (git://).
+    /// </summary>
+    internal static void Connecting(string host, int port)
+    {
+        if (Activity.Current is not { } activity || activity.Source != Source)
+        {
+            return;
+        }
+
+        activity.AddEvent(new ActivityEvent(EventNames.GitConnect, tags: new ActivityTagsCollection
+        {
+            ["server.address"] = host,
+            ["server.port"] = port
         }));
     }
 

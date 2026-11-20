@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 
 using JetBrains.Annotations;
 
+using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.Remote.Push;
 
@@ -85,11 +86,26 @@ public abstract class GitTransport : IAsyncDisposable
 
     public delegate IGitSmartSubTransport GitSmartSubtransportCallback(GitSmartTransport transport);
 
+    public static GitTransport CreateBundle(GitRemote remote)
+    {
+        return new GitBundleTransport(remote);
+    }
+
     /// <summary>
-    /// Finds the transport registered for the URL's scheme, or null when there is none.
+    /// The transport for bundles. A custom transport registered under the "bundle" scheme takes precedence
+    /// over the built-in transport for any path detected as a bundle.
     /// </summary>
+    private static Func<GitRemote, GitTransport> BundleTransport() => FindTransportByScheme("bundle") ?? CreateBundle;
+
+    /// <summary>
+    /// Finds the transport for a URL. Bundles are recognized by their contents, not by a scheme
+    /// (see <see cref="GitBundleTransport.Probe"/>).
+    /// </summary>
+    /// <exception cref="GitOSException">A file that may be a bundle can't be read.</exception>
     internal static Func<GitRemote, GitTransport>? FindTransportByUrl(string url)
     {
+        bool bundleProbed = false;
+
         if (GitNetUrl.TryGetScheme(url, out var scheme))
         {
             var found = FindTransportByScheme(scheme.ToString());
@@ -107,10 +123,27 @@ public abstract class GitTransport : IAsyncDisposable
             return CreateLocal;
         }
 
+        // Check for a bundle before the colon test, so a drive letter isn't read as an SSH host
+        if (OperatingSystem.IsWindows() && GitPath.RootOffset(url) > 0)
+        {
+            bundleProbed = true;
+
+            if (GitBundleTransport.Probe(url))
+            {
+                return BundleTransport();
+            }
+        }
+
         // scp-like SSH address: "user@host:path"
         if (url.Contains(':') && !GitNetUrl.IsUrl(url))
         {
             return FindTransportByScheme("ssh");
+        }
+
+        // A bundle is an ordinary file, so the directory checks do not apply to it
+        if (!bundleProbed && GitBundleTransport.Probe(url))
+        {
+            return BundleTransport();
         }
 
         if (!OperatingSystem.IsWindows() && Directory.Exists(url))
@@ -141,7 +174,7 @@ public abstract class GitTransport : IAsyncDisposable
 
     public static IGitSmartSubTransport CreateSmartGitSubTransport(GitTransport owner)
     {
-        return new GitSmartSubTransport((GitSmartTransport)owner);
+        return new GitSmartGitSubTransport((GitSmartTransport)owner);
     }
 
     public static IGitSmartSubTransport CreateSmartSSHSubTransport(GitTransport owner)

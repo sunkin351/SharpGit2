@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using SharpGit2.Managed.Remote;
 using SharpGit2.Managed.Remote.Push;
 using SharpGit2.Managed.Remote.Transport;
+using SharpGit2.Managed.Tests.Network.GitProtocol;
 using SharpGit2.Managed.Tests.Network.Remote;
 
 namespace SharpGit2.Managed.Tests.Network.Http;
@@ -334,5 +335,32 @@ public sealed class TraceTests : SharpGit2RepositoryTestBase
             Assert.Equal(ActivityStatusCode.Error, a.Status);
             Assert.Contains(a.Events, e => e.Name == "exception");
         });
+    }
+
+    // git:// has no requests: its connection is an event of the connect activity
+    [Fact]
+    public async Task GitProtocolConnectionIsTraced()
+    {
+        Assert.SkipUnless(GitHttpBackendHandler.IsGitAvailable, "git is not installed");
+
+        this.CreateSandbox(nameof(TraceTests), null);
+        string served = Path.Combine(this.SandboxPath, "served");
+        FileSystemCopy(Fixture("testrepo.git"), Path.Combine(served, "testrepo.git"));
+        this.Repository = GitRepository.InitRepository(Path.Combine(this.SandboxPath, "client.git"), true);
+
+        using var daemon = GitDaemon.Start(served);
+        using var recorder = new Recorder(ActivitySamplingResult.AllDataAndRecorded);
+
+        using (var remote = GitRemote.CreateAnonymous(this.Repository, daemon.Url("testrepo.git")))
+        {
+            await remote.ConnectAsync(GitDirection.Fetch);
+            remote.Disconnect();
+        }
+
+        var connect = Assert.Single(recorder.Stopped, a => a.OperationName == GitTrace.ActivityNames.Connect);
+        var connecting = Assert.Single(connect.Events, e => e.Name == GitTrace.EventNames.GitConnect);
+        Assert.Equal("127.0.0.1", connecting.Tags.Single(t => t.Key == "server.address").Value);
+        Assert.Equal(daemon.Port, connecting.Tags.Single(t => t.Key == "server.port").Value);
+        Assert.DoesNotContain(recorder.Stopped, a => a.OperationName == GitTrace.ActivityNames.HttpRequest);
     }
 }
