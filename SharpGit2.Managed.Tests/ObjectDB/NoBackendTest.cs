@@ -13,7 +13,7 @@ public class NoBackendTest
 
     public NoBackendTest()
     {
-        this.repository = new GitRepository(GitObjectIDType.SHA1);
+        this.repository = GitRepository.CreateInMemory(GitObjectIDType.SHA1);
 
         this.repository.SetConfig(new GitConfig(), repositoryOwns: true);
         this.repository.SetObjectDatabase(new GitObjectDatabase(GitObjectIDType.SHA1), repositoryOwns: true);

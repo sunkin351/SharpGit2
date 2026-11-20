@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.RefSpec;
 
@@ -41,7 +43,7 @@ public sealed partial class GitRemote
         }
     }
 
-    private System.Diagnostics.Activity? StartFetchActivity(IEnumerable<string>? refSpecs, GitFetchOptions? options)
+    private Activity? StartFetchActivity(IEnumerable<string>? refSpecs, GitFetchOptions? options)
     {
         var activity = GitTrace.StartOperation(GitTrace.ActivityNames.Fetch);
 
@@ -567,7 +569,7 @@ public sealed partial class GitRemote
     /// </summary>
     private static void TruncateFetchHead(GitRepository repository, GitRemoteUpdateFlags updateFlags)
     {
-        string path = Path.Combine(repository.RepositoryPath, Constants.GitFetchHeadFile);
+        string path = Path.Combine(repository.RequireGitDirectory(), Constants.GitFetchHeadFile);
 
         // When the update is suppressed, don't create an empty file
         if ((updateFlags & GitRemoteUpdateFlags.FetchHead) == 0 && !File.Exists(path))

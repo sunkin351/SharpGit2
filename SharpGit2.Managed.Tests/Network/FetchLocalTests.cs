@@ -98,7 +98,7 @@ public class FetchLocalTests : SharpGit2RepositoryTestBase
     {
         var (options, callCount) = TransferCountingOptions();
         var remoteRepo = this.InitRemoteSandbox();
-        string url = PathUrl(remoteRepo.RepositoryPath);
+        string url = PathUrl(remoteRepo.RepositoryPath!);
         var repo = this.InitLocal();
 
         using (var origin = repo.Remotes.Create("origin", url))
@@ -135,7 +135,7 @@ public class FetchLocalTests : SharpGit2RepositoryTestBase
     {
         var (options, _) = TransferCountingOptions();
         var remoteRepo = this.InitRemoteSandbox();
-        string url = PathUrl(remoteRepo.RepositoryPath);
+        string url = PathUrl(remoteRepo.RepositoryPath!);
 
         var target = remoteRepo.References.NameToId("refs/heads/master");
         remoteRepo.References.Create("refs/pull/42/head", in target, true);
@@ -189,7 +189,7 @@ public class FetchLocalTests : SharpGit2RepositoryTestBase
     {
         var (options, callCount) = TransferCountingOptions();
         var remoteRepo = this.InitRemoteSandbox();
-        string url = PathUrl(remoteRepo.RepositoryPath);
+        string url = PathUrl(remoteRepo.RepositoryPath!);
         var repo = this.InitLocal();
 
         using (var origin = repo.Remotes.Create("origin", url))
@@ -228,7 +228,7 @@ public class FetchLocalTests : SharpGit2RepositoryTestBase
     {
         var (options, _) = TransferCountingOptions();
         var remoteRepo = this.InitRemoteSandbox();
-        string url = PathUrl(remoteRepo.RepositoryPath);
+        string url = PathUrl(remoteRepo.RepositoryPath!);
         var repo = this.InitLocal();
 
         using (var origin = repo.Remotes.Create("origin", url))
@@ -348,7 +348,7 @@ public class FetchLocalTests : SharpGit2RepositoryTestBase
     public void PruneLoadRemotePruneConfig()
     {
         var remoteRepo = this.InitRemoteSandbox();
-        string url = PathUrl(remoteRepo.RepositoryPath);
+        string url = PathUrl(remoteRepo.RepositoryPath!);
         var repo = this.InitLocal();
 
         repo.Config.Set("remote.origin.prune", true);
@@ -361,7 +361,7 @@ public class FetchLocalTests : SharpGit2RepositoryTestBase
     public void PruneLoadFetchPruneConfig()
     {
         var remoteRepo = this.InitRemoteSandbox();
-        string url = PathUrl(remoteRepo.RepositoryPath);
+        string url = PathUrl(remoteRepo.RepositoryPath!);
         var repo = this.InitLocal();
 
         repo.Config.Set("fetch.prune", true);

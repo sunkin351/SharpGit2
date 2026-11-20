@@ -26,7 +26,7 @@ public sealed class OdbAlternatesTests : SharpGit2RepositoryTestBase
     {
         using var repo = GitRepository.InitRepository(P(path), true);
 
-        string info = Path.Combine(repo.RepositoryPath, "objects/info");
+        string info = Path.Combine(repo.RepositoryPath!, "objects/info");
         Directory.CreateDirectory(info);
         File.WriteAllText(Path.Combine(info, "alternates"), Path.Combine(Path.GetFullPath(alternate, this.SandboxPath), "objects") + "\n");
     }

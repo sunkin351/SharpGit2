@@ -137,7 +137,7 @@ public class BranchDeleteTests : SharpGit2RepositoryTestBase
     {
         Assert.SkipUnless(RepositoryHasRefFormat(this.Repo, "files"), "Only the files backend has folders");
 
-        string commonDirectory = this.Repo.CommonDirectory ?? this.Repo.RepositoryPath;
+        string commonDirectory = this.Repo.CommonDirectory ?? this.Repo.RepositoryPath!;
 
         // Create a branch with a nested name
         var commit = this.Repo.Objects.LookupCommit(GitObjectID.Parse("a65fedf39aefe402d3bb6e24df4d4f5fe4547750", GitObjectIDType.SHA1));

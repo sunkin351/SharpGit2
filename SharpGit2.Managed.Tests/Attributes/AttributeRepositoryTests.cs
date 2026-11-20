@@ -253,7 +253,7 @@ public class AttributeRepositoryTests : AttributeSandboxTestBase
     [Fact]
     public void InMemoryRepoWithoutIndex()
     {
-        var inMemory = GitRepository.WrapObjectDatabase(new GitObjectDatabase());
+        var inMemory = GitRepository.WrapObjectDatabase(new GitObjectDatabase(), repositoryOwns: true);
         var values = new GitAttributeValue[1];
 
         // Attributes can be queried without an index

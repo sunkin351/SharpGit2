@@ -488,7 +488,7 @@ public class StatusWorktreeTests : StatusTestBase
     private void AssertIgnoreCase(bool shouldIgnoreCase, GitStatusFlags expectedLowerCased, GitStatusFlags expectedCamelCased)
     {
         var repo = this.Sandbox("empty_standard_repo");
-        RemovePlaceholders(repo.RepositoryPath, "dummy-marker.txt");
+        RemovePlaceholders(repo.RepositoryPath!, "dummy-marker.txt");
 
         repo.Config.Set("core.ignorecase", shouldIgnoreCase);
 

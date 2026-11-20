@@ -728,7 +728,7 @@ public sealed partial class GitRepository
 
         if (this.IsWorktree)
         {
-            string gitlink = GitWorktree.ReadLink(this.GitDirectory, Constants.GitDirFile)!;
+            string gitlink = GitWorktree.ReadLink(this.GitDirectory!, Constants.GitDirFile)!;
 
             this.WorkingDirectory = string.Concat(Path.GetDirectoryName(gitlink.AsSpan()), "/");
         }
@@ -1370,18 +1370,6 @@ public sealed partial class GitRepository
         return Path.Exists(gitdir_link);
     }
 
-    internal static GitRepository WrapObjectDatabase(GitObjectDatabase odb)
-    {
-        Debug.Assert(Enum.IsDefined(odb.Options_OID_Type));
-
-        var repo = new GitRepository { ObjectIdType = odb.Options_OID_Type };
-
-        // Wrapping the object database leaves the caller its own reference; the internal callers hand theirs over.
-        repo.SetObjectDatabase(odb, repositoryOwns: true);
-
-        return repo;
-    }
-
     private static int? CheckRepositoryFormatVersion(GitConfig config)
     {
         int? version = config.GetInt32("core.repositoryformatversion");
@@ -1907,7 +1895,7 @@ public sealed partial class GitRepository
 
     internal void ReinitFilesystem(bool recurse)
     {
-        string repoDir = this.GitDirectory;
+        string repoDir = this.GitDirectory!;
 
         var config = LocalConfig(this, repoDir, out string path);
 

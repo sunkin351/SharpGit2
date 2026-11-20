@@ -19,7 +19,7 @@ public abstract class RefsWriteTestBase : SharpGit2RepositoryTestBase
 
     protected bool IsFiles => RepositoryHasRefFormat(this.Repo, "files");
 
-    protected string RefPath(string name) => Path.Combine(this.Repo.RepositoryPath, name);
+    protected string RefPath(string name) => Path.Combine(this.Repo.RepositoryPath!, name);
 
     protected GitObjectID MasterTip => this.Repo.References.Lookup("refs/heads/master").DirectTarget;
 }
@@ -192,7 +192,7 @@ public class RefsPackTests : RefsWriteTestBase
         }
 
         // pack with an empty folder in refs/heads
-        Directory.CreateDirectory(Path.Combine(this.Repo.RepositoryPath, "refs/heads/empty_dir"));
+        Directory.CreateDirectory(Path.Combine(this.Repo.RepositoryPath!, "refs/heads/empty_dir"));
 
         this.Repo.ReferenceDatabase.Compress();
     }

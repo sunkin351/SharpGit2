@@ -46,7 +46,7 @@ public class ReferenceCreationTests : SharpGit2RepositoryTestBase
         Assert.Equal(id, resolvedRef.DirectTarget);
         Assert.Null(resolvedRef.SymbolicTarget);
 
-        using var repo2 = GitRepository.Open(this.Repository.RepositoryPath);
+        using var repo2 = GitRepository.Open(this.Repository.RepositoryPath!);
 
         lookedUpReference = repo2.References.Lookup(newHeadTracker);
 
@@ -99,7 +99,7 @@ public class ReferenceCreationTests : SharpGit2RepositoryTestBase
             Assert.Equal(arbitraryData, newReference.SymbolicTarget);
             Assert.Equal(arbitraryData, lookedUpReference.SymbolicTarget);
 
-            using var repo2 = GitRepository.Open(this.Repository.RepositoryPath);
+            using var repo2 = GitRepository.Open(this.Repository.RepositoryPath!);
 
             lookedUpReference = repo2.References.Lookup(newHeadTracker);
             Assert.Equal(GitReferenceType.Symbolic, lookedUpReference.ReferenceType);
@@ -164,7 +164,7 @@ public class ReferenceCreationTests : SharpGit2RepositoryTestBase
             Assert.False(IsPackedReference(lookedUpReference));
         }
 
-        using var repo2 = GitRepository.Open(repository.RepositoryPath);
+        using var repo2 = GitRepository.Open(repository.RepositoryPath!);
 
         lookedUpReference = repo2.References.Lookup(newHead);
 

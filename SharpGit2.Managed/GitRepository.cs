@@ -8,6 +8,7 @@ using Microsoft.IO;
 
 using SharpGit2.Managed.Config;
 using SharpGit2.Managed.Internal;
+using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.ReferenceDB;
 using SharpGit2.Managed.Worktree;
 
@@ -239,6 +240,57 @@ public sealed partial class GitRepository : IDisposable
     }
 
     /// <summary>
+    /// Creates a repository that exists only in memory: bare, with no git directory and no working directory.
+    /// </summary>
+    /// <remarks>
+    /// It comes with almost nothing:
+    /// <list type="bullet">
+    /// <item><description>no object database: set one with <see cref="SetObjectDatabase"/> (for instance holding a
+    /// <see cref="GitMempackBackend"/>), until then <see cref="ObjectDatabase"/> throws;</description></item>
+    /// <item><description>no index: set one with <see cref="SetIndex"/>, until then <see cref="Index"/>
+    /// throws;</description></item>
+    /// <item><description>no references: lookups find nothing, enumerations are empty and writes throw;</description></item>
+    /// <item><description>only the global and system configuration: <see cref="Config"/> writes go to the global file,
+    /// unless you set your own configuration with <see cref="SetConfig"/>.</description></item>
+    /// </list>
+    /// Whatever needs the git directory on disk (FETCH_HEAD, a gitlink from <see cref="SetWorkingDirectory"/>, ...)
+    /// throws.
+    /// </remarks>
+    /// <param name="objectIdType">The object ID type; <see cref="GitObjectIDType.Default"/> is SHA-1.</param>
+    public static GitRepository CreateInMemory(GitObjectIDType objectIdType = GitObjectIDType.Default) => new(objectIdType);
+
+    /// <summary>
+    /// Creates a repository in memory (like <see cref="CreateInMemory"/>) around an existing object database, which
+    /// decides its object ID type.
+    /// </summary>
+    /// <param name="objectDatabase">The object database.</param>
+    /// <param name="repositoryOwns">
+    /// <see langword="true"/> gives the repository sole ownership of <paramref name="objectDatabase"/>: it is disposed
+    /// with the repository. <see langword="false"/> leaves the ownership with the caller, who is responsible for disposing
+    /// it, after the repository stops using it.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="objectDatabase"/> belongs to another repository.</exception>
+    public static GitRepository WrapObjectDatabase(GitObjectDatabase objectDatabase, bool repositoryOwns)
+    {
+        ArgumentNullException.ThrowIfNull(objectDatabase);
+        Debug.Assert(Enum.IsDefined(objectDatabase.Options_OID_Type));
+
+        var repo = new GitRepository(objectDatabase.Options_OID_Type);
+
+        try
+        {
+            repo.SetObjectDatabase(objectDatabase, repositoryOwns);
+        }
+        catch
+        {
+            repo.Dispose();
+            throw;
+        }
+
+        return repo;
+    }
+
+    /// <summary>
     /// Opens the repository of the linked worktree <paramref name="worktree"/>, through the ".git" file of its working
     /// directory.
     /// </summary>
@@ -423,7 +475,7 @@ public sealed partial class GitRepository : IDisposable
         {
             var config = this.Config;
 
-            bool necessary = WriteGitlink(path, this.GitDirectory, false);
+            bool necessary = WriteGitlink(path, this.RequireGitDirectory(), false);
 
             if (necessary)
             {
@@ -461,11 +513,11 @@ public sealed partial class GitRepository : IDisposable
         this.IsBare = true;
     }
 
-    private string GitDirectory;
+    private string? GitDirectory;
     internal string? CommonDirectory;
 
     public string? Namespace { get; private set; }
-    public string RepositoryPath => this.GitDirectory;
+    public string? RepositoryPath => this.GitDirectory;
 
     public string? IdentityName { get; private set; }
     public string? IdentityEmail { get; private set; }
@@ -575,8 +627,18 @@ public sealed partial class GitRepository : IDisposable
             return path;
         }
 
-        throw new GitException($"Could not find path for item {item}!");
+        throw this.GitDirectory is null
+            ? new GitException("the repository has no git directory (it's in memory)")
+            : new GitException($"Could not find path for item {item}!");
     }
+
+    /// <summary>
+    /// The git directory, for what needs it on disk. A repository without one (<see cref="CreateInMemory"/>,
+    /// <see cref="WrapObjectDatabase"/>) throws, rather than working relative to the current directory.
+    /// </summary>
+    /// <exception cref="GitException">The repository has no git directory.</exception>
+    internal string RequireGitDirectory() =>
+        this.GitDirectory ?? throw new GitException("the repository has no git directory (it's in memory)");
 
     public bool TryGetItemPath(GitRepositoryItemType item, [NotNullWhen(true)] out string? path)
     {

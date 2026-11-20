@@ -50,7 +50,7 @@ public class IndexVersionTests : SharpGit2RepositoryTestBase
 
         index.Write();
 
-        using var repo = GitRepository.Open(this.Repository.RepositoryPath);
+        using var repo = GitRepository.Open(this.Repository.RepositoryPath!);
         var reread = repo.Index;
 
         Assert.Equal(4, reread.Version);

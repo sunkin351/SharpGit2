@@ -349,7 +349,7 @@ public sealed class GitWorktree
             throw new GitWorktreeException("Cannot open worktree of a non-worktree repository!");
         }
 
-        string gitdir = repository.RepositoryPath;
+        string gitdir = repository.RepositoryPath!;
         string commondir = repository.CommonDirectory!;
 
         // Both directories end with a separator: the parent is "<commondir>/.." and the name is the last component of

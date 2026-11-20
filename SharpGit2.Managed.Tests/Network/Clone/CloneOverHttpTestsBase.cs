@@ -239,7 +239,7 @@ public abstract class CloneOverHttpTestsBase : SharpGit2RepositoryTestBase
 
     private static string[] ReadShallowFile(GitRepository repository)
     {
-        return File.ReadAllLines(Path.Combine(repository.RepositoryPath, "shallow"));
+        return File.ReadAllLines(Path.Combine(repository.RepositoryPath!, "shallow"));
     }
 
     [Fact]

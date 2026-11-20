@@ -113,7 +113,7 @@ public class BasicTests : SharpGit2RepositoryTestBase
         // A garbage loose reference file is only meaningful to the files backend
         Assert.SkipUnless(RepositoryHasRefFormat(this.Repository!, "files"), "only the files backend has loose references");
 
-        File.WriteAllText(Path.Combine(this.Repository!.RepositoryPath, "refs/heads/garbage"), "not-a-ref");
+        File.WriteAllText(Path.Combine(this.Repository!.RepositoryPath!, "refs/heads/garbage"), "not-a-ref");
 
         this.walk.PushGlob("heads");
 
@@ -481,7 +481,7 @@ public class BasicTests : SharpGit2RepositoryTestBase
         // Both must give the same history.
         this.SetupWalk();
 
-        string graphPath = Path.Combine(this.Repository!.RepositoryPath, "objects/info/commit-graph");
+        string graphPath = Path.Combine(this.Repository!.RepositoryPath!, "objects/info/commit-graph");
         Assert.True(File.Exists(graphPath));
 
         var withGraph = WalkAll(this.Repository);

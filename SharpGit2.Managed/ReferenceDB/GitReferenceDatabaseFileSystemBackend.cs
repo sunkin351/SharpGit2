@@ -1,6 +1,7 @@
 ﻿using System.Buffers;
 using System.Collections;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -70,7 +71,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     private readonly GitRepository _repository;
     private string? _gitPath;
-    private string _commonPath;
+    private string? _commonPath;
     private GitObjectIDType _objectIdType;
     private bool _fsync, _sorted;
     private Peeling _peelingMode;
@@ -94,7 +95,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             this._commonPath = SetupNamespace(repo, repo.CommonDirectory);
         }
 
-        this._referenceCache = new SortedCache(Path.Combine(this._commonPath, PackedRefsFile));
+        // Without storage the cache stays empty: PackedReload returns early, and writing it throws
+        this._referenceCache = new SortedCache(Path.Combine(this._commonPath ?? "", PackedRefsFile));
 
         if (repo.ConfigMapLookup(GitConfigMapItem.IgnoreCase) != 0)
         {
@@ -121,8 +123,26 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         }
     }
 
+    /// <summary>
+    /// Whether the repository has a git directory to keep references in. One without (an in-memory repository, or one
+    /// wrapping an object database) holds none: lookups find nothing, enumerations are empty and writes throw.
+    /// </summary>
+    [MemberNotNullWhen(true, nameof(_gitPath), nameof(_commonPath))]
+    private bool HasStorage => this._gitPath != null && this._commonPath != null;
+
+    [MemberNotNull(nameof(_gitPath), nameof(_commonPath))]
+    private void ThrowIfNoStorage()
+    {
+        if (!this.HasStorage)
+        {
+            throw new GitReferenceException("the repository has no git directory to store references in");
+        }
+    }
+
     public void Initialize(string? headTarget, UnixFileMode mode, ReferenceDatabaseBackendInitFlags flags)
     {
+        this.ThrowIfNoStorage();
+
         if ((flags & ReferenceDatabaseBackendInitFlags.IsWorktree) == 0)
         {
             var dmode = mode switch
@@ -150,6 +170,11 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public bool Exists(string referenceName)
     {
+        if (!this.HasStorage)
+        {
+            return false;
+        }
+
         string refPath = LoosePath(this._gitPath, referenceName);
 
         if (File.Exists(refPath))
@@ -164,6 +189,11 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public GitReference? Lookup(string referenceName)
     {
+        if (!this.HasStorage)
+        {
+            return null;
+        }
+
         var reference = this.LooseLookup(referenceName);
 
         if (reference == null)
@@ -194,11 +224,14 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
             string? pathPrefix = OptimizePrefix(glob);
 
-            this.LoadPaths(backend._commonPath, false, pathPrefix);
-
-            if (backend._repository.IsWorktree)
+            if (backend.HasStorage)
             {
-                this.LoadPaths(backend._gitPath!, true, pathPrefix);
+                this.LoadPaths(backend._commonPath!, false, pathPrefix);
+
+                if (backend._repository.IsWorktree)
+                {
+                    this.LoadPaths(backend._gitPath!, true, pathPrefix);
+                }
             }
 
             backend.PackedReload();
@@ -401,6 +434,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public void Write(GitReference reference, bool force, GitSignature who, string? message)
     {
+        this.ThrowIfNoStorage();
+
         this.ThrowIfReferencePathNotAvailable(reference.ReferenceName, null, force);
 
         using var @lock = this.LooseLock(reference.ReferenceName);
@@ -410,6 +445,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public void Write(GitReference reference, bool force, GitSignature who, string? message, string old_target)
     {
+        this.ThrowIfNoStorage();
+
         this.ThrowIfReferencePathNotAvailable(reference.ReferenceName, null, force);
 
         using var @lock = this.LooseLock(reference.ReferenceName);
@@ -419,6 +456,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public void Write(GitReference reference, bool force, GitSignature who, string? message, in GitObjectID old_target)
     {
+        this.ThrowIfNoStorage();
+
         this.ThrowIfReferencePathNotAvailable(reference.ReferenceName, null, force);
 
         using var @lock = this.LooseLock(reference.ReferenceName);
@@ -428,6 +467,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public GitReference Rename(string old_name, string new_name, bool force, GitSignature who, string? message)
     {
+        this.ThrowIfNoStorage();
+
         this.ThrowIfReferencePathNotAvailable(new_name, old_name, force);
 
         var oldReference = this.Lookup(old_name) ?? throw new GitReferenceException($"Original reference '{old_name}' does not exist!");
@@ -453,6 +494,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public void Delete(string referenceName)
     {
+        this.ThrowIfNoStorage();
+
         using var _lock = this.LooseLock(referenceName);
 
         this.ReflogDelete(referenceName);
@@ -462,6 +505,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public void Delete(string referenceName, string old_target)
     {
+        this.ThrowIfNoStorage();
+
         using var @lock = this.LooseLock(referenceName);
 
         this.ReflogDelete(referenceName);
@@ -471,6 +516,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public void Delete(string referenceName, in GitObjectID old_target)
     {
+        this.ThrowIfNoStorage();
+
         using var @lock = this.LooseLock(referenceName);
 
         this.ReflogDelete(referenceName);
@@ -480,6 +527,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public void Compress()
     {
+        this.ThrowIfNoStorage();
+
         this.PackedReload();
         this.PackedLoadLoose();
         this.PackedWrite();
@@ -487,6 +536,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public object Lock(string referenceName)
     {
+        this.ThrowIfNoStorage();
+
         return this.LooseLock(referenceName);
     }
 
@@ -732,7 +783,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public bool HasLog(string refname)
     {
-        return File.Exists(this.ReflogPath(refname));
+        return this.HasStorage && File.Exists(this.ReflogPath(refname));
     }
 
     private static readonly FileStreamOptions _ensureLog_Options = new()
@@ -745,6 +796,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public void EnsureLog(string refname)
     {
+        this.ThrowIfNoStorage();
+
         string path = this.ReflogPath(refname);
 
         if (File.Exists(path))
@@ -767,6 +820,11 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     public GitReferenceLog ReflogRead(string referenceName)
     {
         var log = new GitReferenceLog(referenceName, this._objectIdType);
+
+        if (!this.HasStorage)
+        {
+            return log;
+        }
 
         string logPath = this.ReflogPath(referenceName);
 
@@ -825,6 +883,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public void ReflogWrite(GitReferenceLog reflog)
     {
+        this.ThrowIfNoStorage();
+
         using var _lock = this.LockReflog(reflog.ReferenceName);
 
         using (var writer = new StreamWriter(_lock.GetWriteStream()))
@@ -845,9 +905,11 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public void ReflogRename(string old_name, string new_name)
     {
+        this.ThrowIfNoStorage();
+
         string normalized = GitReference.NormalizeReferenceName(new_name, GitReferenceFormat.AllowOneLevel);
 
-        string repoPath = this._repository.RepositoryPath;
+        string repoPath = this._repository.RepositoryPath!;
 
         string oldPath = Path.Combine(repoPath, Constants.ReflogDir, old_name);
 
@@ -877,7 +939,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                 string? parent = Path.GetDirectoryName(newPath);
                 if (!Directory.Exists(parent))
                 {
-                    FileSystemHelpers.CreateDirectory(parent, Constants.ReflogDirMode);
+                    FileSystemHelpers.CreateDirectory(parent!, Constants.ReflogDirMode);
                 }
             }
 
@@ -901,6 +963,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     public void ReflogDelete(string name)
     {
+        this.ThrowIfNoStorage();
+
         string path = this.ReflogPath(name);
 
         // Moving a reference below its old name (e.g. refs/heads/br2 -> refs/heads/br2/new-name) leaves a directory
@@ -926,7 +990,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         return LoosePath(
             Path.Combine(
                 referenceName == Constants.GitHeadFile
-                    ? repo.RepositoryPath
+                    ? repo.RepositoryPath!
                     : repo.CommonDirectory!,
                 Constants.ReflogDir),
             referenceName);
@@ -1502,7 +1566,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
             throw new GitReferenceException($"Invalid reference name '{referenceName}'");
         }
 
-        string baseDir = IsPerWorktreeRef(referenceName) ? this._gitPath! : this._commonPath;
+        string baseDir = IsPerWorktreeRef(referenceName) ? this._gitPath! : this._commonPath!;
 
         string refPath = LoosePath(baseDir, referenceName);
 
@@ -1544,7 +1608,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     {
         try
         {
-            File.Delete(LoosePath(this._commonPath, referenceName));
+            File.Delete(LoosePath(this._commonPath!, referenceName));
             return true;
         }
         catch (FileNotFoundException)
@@ -1677,7 +1741,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
         try
         {
-            LooseReadBuffer(buffer, this._gitPath, name);
+            LooseReadBuffer(buffer, this._gitPath!, name);
         }
         catch
         {
@@ -1715,7 +1779,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     private void PackedLoadLoose()
     {
-        foreach (string path in Directory.EnumerateFiles(Path.Combine(_gitPath, Constants.RefsDir), "*", SearchOption.AllDirectories)
+        foreach (string path in Directory.EnumerateFiles(Path.Combine(_gitPath!, Constants.RefsDir), "*", SearchOption.AllDirectories)
                  /*new FileSystemEnumerable<string>(Path.Combine(_gitPath, Constants.RefsDir), (ref entry) => entry.ToFullPath())
             {
                ShouldIncludePredicate = (ref entry) => !entry.IsDirectory,
@@ -1727,7 +1791,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
                 continue;
             }
 
-            string referenceName = Path.GetRelativePath(this._gitPath, path);
+            string referenceName = Path.GetRelativePath(this._gitPath!, path);
 
             if (OperatingSystem.IsWindows())
             {
@@ -1750,7 +1814,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
     {
         // The original implementation validated the file if it existed,
         // whether it returned a git reference object or not.
-        string referenceDir = IsPerWorktreeRef(referenceName) ? this._gitPath! : this._commonPath;
+        string referenceDir = IsPerWorktreeRef(referenceName) ? this._gitPath! : this._commonPath!;
 
         using var fileContentBuffer = new ArrayPoolBufferWriter<char>();
 
@@ -1807,7 +1871,7 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
 
     private GitReference? LooseLookup(string referenceName)
     {
-        string referenceDir = IsPerWorktreeRef(referenceName) ? this._gitPath! : this._commonPath;
+        string referenceDir = IsPerWorktreeRef(referenceName) ? this._gitPath! : this._commonPath!;
 
         using var fileContentBuffer = new ArrayPoolBufferWriter<char>();
 
@@ -1860,8 +1924,8 @@ internal sealed class GitReferenceDatabaseFileSystemBackend : IGitReferenceDatab
         }
 
         string basePath = prefix != null
-            ? Path.Combine(this._commonPath, prefix, relativePath)
-            : Path.Combine(this._commonPath, relativePath);
+            ? Path.Combine(this._commonPath!, prefix, relativePath)
+            : Path.Combine(this._commonPath!, relativePath);
 
         GitPath.ValidatePathLength(null, basePath);
 

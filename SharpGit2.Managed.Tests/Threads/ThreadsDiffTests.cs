@@ -17,7 +17,7 @@ public sealed class ThreadsDiffTests : SharpGit2RepositoryTestBase
     private void SetupTrees()
     {
         // reopen sandbox to flush caches
-        string path = this.Repository!.RepositoryPath;
+        string path = this.Repository!.RepositoryPath!;
         this.Repository.Dispose();
         this.Repository = GitRepository.Open(path);
 
@@ -46,7 +46,7 @@ public sealed class ThreadsDiffTests : SharpGit2RepositoryTestBase
 
     private void RunIndexDiffs(int thread)
     {
-        using var repo = GitRepository.Open(this.Repository!.RepositoryPath);
+        using var repo = GitRepository.Open(this.Repository!.RepositoryPath!);
         var opts = new GitDiffOptions();
         int[] exp = [0, 0, 0, 0];
 
@@ -103,7 +103,7 @@ public sealed class ThreadsDiffTests : SharpGit2RepositoryTestBase
 
     private void RunIndexDiffsWithModifier(int thread)
     {
-        using var repo = GitRepository.Open(this.Repository!.RepositoryPath);
+        using var repo = GitRepository.Open(this.Repository!.RepositoryPath!);
         var idx = repo.Index;
 
         // The first thread changes the index while the others diff

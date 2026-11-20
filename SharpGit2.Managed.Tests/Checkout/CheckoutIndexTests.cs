@@ -167,7 +167,7 @@ public class CheckoutIndexTests : CheckoutTestBase
     // Populates the working directory with symlinks
     private void PopulateSymlinkWorkdir()
     {
-        string url = this.Repo.RepositoryPath;
+        string url = this.Repo.RepositoryPath!;
 
         using var repo = GitRepository.InitRepository(this.P("symlink.git"), true);
         repo.SetWorkingDirectory(this.P("symlink"), true);
@@ -476,7 +476,7 @@ public class CheckoutIndexTests : CheckoutTestBase
         this.CleanupSandbox();
         this.InitSandbox(nameof(CheckoutIndexTests), null, "empty_standard_repo");
 
-        foreach (string file in Directory.EnumerateFiles(this.Repo.RepositoryPath, "dummy-marker.txt", SearchOption.AllDirectories))
+        foreach (string file in Directory.EnumerateFiles(this.Repo.RepositoryPath!, "dummy-marker.txt", SearchOption.AllDirectories))
         {
             File.Delete(file);
         }

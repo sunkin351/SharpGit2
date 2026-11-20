@@ -12,7 +12,7 @@ public sealed class ThreadsIteratorTests : SharpGit2RepositoryTestBase
 {
     private void RunWorkDirIterator(int thread)
     {
-        using var repo = GitRepository.Open(this.Repository!.RepositoryPath);
+        using var repo = GitRepository.Open(this.Repository!.RepositoryPath!);
         var iter = (GitFileSystemIterator)GitIterator.ForWorkDir(repo, null, null, new GitIteratorOptions { Flags = GitIteratorFlags.DontAutoExpand });
 
         bool hasEntry = iter.TryGetCurrent(out var entry);

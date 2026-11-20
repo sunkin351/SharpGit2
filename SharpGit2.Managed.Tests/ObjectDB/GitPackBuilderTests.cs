@@ -42,7 +42,7 @@ public class GitPackBuilderTests : SharpGit2RepositoryTestBase
     }
 
     // The packs are written into testrepo.git
-    private string WorkingDirectory => this.Repository!.RepositoryPath;
+    private string WorkingDirectory => this.Repository!.RepositoryPath!;
 
     private void SeedPackBuilder()
     {
@@ -231,7 +231,7 @@ public class GitPackBuilderTests : SharpGit2RepositoryTestBase
 
         using var target = GitRepository.InitRepository(this.TargetPath, true);
 
-        this.packBuilder.WriteTo(Path.Combine(target.RepositoryPath, "objects", "pack"), 0, null);
+        this.packBuilder.WriteTo(Path.Combine(target.RepositoryPath!, "objects", "pack"), 0, null);
 
         Assert.True(target.ObjectDatabase.TryReadHeader(in emptyBlob, out long blobSize, out var blobType));
         Assert.Equal((0L, GitObjectType.Blob), (blobSize, blobType));

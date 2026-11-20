@@ -286,7 +286,7 @@ public class RevParseTests : SharpGit2RepositoryTestBase
     private void CreateFakeStashReferenceAndReflog()
     {
         var repo = this.Repository!;
-        string logPath = Path.Combine(repo.RepositoryPath, "logs/refs/fakestash");
+        string logPath = Path.Combine(repo.RepositoryPath!, "logs/refs/fakestash");
 
         Assert.False(File.Exists(logPath));
 

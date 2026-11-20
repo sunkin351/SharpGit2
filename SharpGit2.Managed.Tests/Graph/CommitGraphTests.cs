@@ -27,7 +27,7 @@ public sealed class CommitGraphTests : SharpGit2RepositoryTestBase
     public void Parse()
     {
         using var repo = GitRepository.Open(Fixture("testrepo.git"));
-        string path = Path.Combine(repo.RepositoryPath, "objects/info/commit-graph");
+        string path = Path.Combine(repo.RepositoryPath!, "objects/info/commit-graph");
 
         using var file = GitCommitGraphFile.Open(path, GitObjectIDType.SHA1);
         Assert.False(file.NeedsRefresh(path));
@@ -56,7 +56,7 @@ public sealed class CommitGraphTests : SharpGit2RepositoryTestBase
     public void ParseOctopusMerge()
     {
         using var repo = GitRepository.Open(Fixture("merge-recursive/.gitted"));
-        string path = Path.Combine(repo.RepositoryPath, "objects/info/commit-graph");
+        string path = Path.Combine(repo.RepositoryPath!, "objects/info/commit-graph");
 
         using var file = GitCommitGraphFile.Open(path, GitObjectIDType.SHA1);
 

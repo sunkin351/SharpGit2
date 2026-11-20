@@ -132,7 +132,7 @@ public sealed class PackMidxTests : SharpGit2RepositoryTestBase
             Path.Combine(this.SandboxPath, "clone.git"),
             new GitCloneOptions { Bare = true, Local = GitCloneLocal.Local });
 
-        string midxPath = Path.Combine(repo.RepositoryPath, "objects/pack/multi-pack-index");
+        string midxPath = Path.Combine(repo.RepositoryPath!, "objects/pack/multi-pack-index");
         Assert.False(File.Exists(midxPath));
 
         repo.ObjectDatabase.WriteMultiPackIndex();

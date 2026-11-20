@@ -29,7 +29,7 @@ public class WorktreeTests : WorktreeTestBase
     [InlineData("HEAD", "commondir")]
     public void ListWithInvalidWorktreeDirs(string file1, string file2)
     {
-        string path = Path.Combine(this.Repository!.RepositoryPath, "worktrees", "invalid");
+        string path = Path.Combine(this.Repository!.RepositoryPath!, "worktrees", "invalid");
         Directory.CreateDirectory(path);
         File.WriteAllBytes(Path.Combine(path, file1), []);
         File.WriteAllBytes(Path.Combine(path, file2), []);
@@ -124,7 +124,7 @@ public class WorktreeTests : WorktreeTestBase
         Assert.True(File.Exists(Path.Combine(path, "new.txt")));
         Assert.True(repo.Index.TryGetByPath("README", 0, out _));
         Assert.True(repo.Index.TryGetByPath("new.txt", 0, out _));
-        Assert.True(Directory.Exists(Path.Combine(repo.RepositoryPath, "refs")));
+        Assert.True(Directory.Exists(Path.Combine(repo.RepositoryPath!, "refs")));
     }
 
     [Fact]
@@ -269,7 +269,7 @@ public class WorktreeTests : WorktreeTestBase
         // Delete the files, to verify the init call doesn't create them
         foreach (string file in wtfiles)
         {
-            File.Delete(Path.Combine(this.Worktree!.RepositoryPath, file));
+            File.Delete(Path.Combine(this.Worktree!.RepositoryPath!, file));
         }
 
         string path = this.RelativeToWorkdir("../testrepo-worktree");
@@ -278,7 +278,7 @@ public class WorktreeTests : WorktreeTestBase
         // Verify files have not been re-created
         foreach (string file in wtfiles)
         {
-            Assert.False(Path.Exists(Path.Combine(this.Worktree!.RepositoryPath, file)));
+            Assert.False(Path.Exists(Path.Combine(this.Worktree!.RepositoryPath!, file)));
         }
     }
 
@@ -551,7 +551,7 @@ public class WorktreeTests : WorktreeTestBase
     public void LookupInvalidWorktreeDirectoryFails()
     {
         // Like a worktree lookup, a directory that isn't a worktree is an error, not "not found"
-        Directory.CreateDirectory(Path.Combine(this.Repository!.RepositoryPath, "worktrees", "invalid"));
+        Directory.CreateDirectory(Path.Combine(this.Repository!.RepositoryPath!, "worktrees", "invalid"));
 
         Assert.Throws<GitWorktreeException>(() => this.Repository.Worktrees.Lookup("invalid"));
     }
@@ -560,7 +560,7 @@ public class WorktreeTests : WorktreeTestBase
     public void RenamingABranchIgnoresInvalidWorktreeDirectories()
     {
         // An invalid directory in "worktrees/" used to fail the rename after the refdb had renamed the branch
-        Directory.CreateDirectory(Path.Combine(this.Repository!.RepositoryPath, "worktrees", "invalid"));
+        Directory.CreateDirectory(Path.Combine(this.Repository!.RepositoryPath!, "worktrees", "invalid"));
 
         var branch = this.Repository.Branches.Lookup(WorktreeRepo);
         branch.Rename("refs/heads/testrepo-worktree-moved", false);
@@ -584,7 +584,7 @@ public class WorktreeTests : WorktreeTestBase
         Assert.Throws<ArgumentException>(() => this.Repository!.Worktrees.Lookup(name));
 
         Assert.False(Path.Exists(path));
-        Assert.False(Path.Exists(Path.Combine(this.Repository!.RepositoryPath, "escaped")));
+        Assert.False(Path.Exists(Path.Combine(this.Repository!.RepositoryPath!, "escaped")));
     }
 
     [Fact]

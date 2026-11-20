@@ -17,7 +17,7 @@ public class DefaultBranchTests : SharpGit2RepositoryTestBase
         this.InitSandbox(nameof(DefaultBranchTests), null, "testrepo.git");
 
         this.repoB = GitRepository.InitRepository(Path.GetFullPath(Path.Combine(this.SandboxPath, "..", "repo-b.git")), true);
-        this.remote = this.repoB.Remotes.Create("origin", this.RepoA.RepositoryPath);
+        this.remote = this.repoB.Remotes.Create("origin", this.RepoA.RepositoryPath!);
     }
 
     protected override void Dispose(bool disposing)
@@ -77,7 +77,7 @@ public class DefaultBranchTests : SharpGit2RepositoryTestBase
     [Fact]
     public async Task NoDefaultBranch()
     {
-        using var remoteB = this.repoB.Remotes.Create("self", this.repoB.RepositoryPath);
+        using var remoteB = this.repoB.Remotes.Create("self", this.repoB.RepositoryPath!);
 
         await remoteB.ConnectAsync(GitDirection.Fetch);
 
@@ -99,7 +99,7 @@ public class DefaultBranchTests : SharpGit2RepositoryTestBase
         Assert.Null(this.remote.GetDefaultBranch());
 
         string clonePath = Path.Combine(this.SandboxPath, "..", "local-detached");
-        using var cloned = await GitRepository.CloneAsync(this.RepoA.RepositoryPath, clonePath, new GitCloneOptions());
+        using var cloned = await GitRepository.CloneAsync(this.RepoA.RepositoryPath!, clonePath, new GitCloneOptions());
 
         try
         {
@@ -123,7 +123,7 @@ public class DefaultBranchTests : SharpGit2RepositoryTestBase
 
         try
         {
-            using var cloned = await GitRepository.CloneAsync(this.RepoA.RepositoryPath, clonePath);
+            using var cloned = await GitRepository.CloneAsync(this.RepoA.RepositoryPath!, clonePath);
 
             Assert.True(cloned.IsHeadUnborn);
         }

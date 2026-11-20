@@ -1343,6 +1343,9 @@ public sealed class GitObjectDatabase : IDisposable
         return new GitOdbLooseBackend(objectsDir, in options);
     }
 
+    /// <summary>An empty in-memory backend.</summary>
+    public static GitMempackBackend MempackBackend() => new();
+
     public static IGitObjectDatabaseBackend PackBackend(
         string objectsDir,
         in GitObjectDatabasePackBackendOptions options)

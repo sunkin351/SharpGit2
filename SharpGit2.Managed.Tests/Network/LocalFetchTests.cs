@@ -32,7 +32,7 @@ public sealed class LocalFetchTests : SharpGit2RepositoryTestBase
 
         Assert.Equal(Id, this.Repo.RevParseSingle("refs/success").Oid.ToString());
 
-        string fetchHead = File.ReadAllText(Path.Combine(this.Repo.RepositoryPath, "FETCH_HEAD"));
+        string fetchHead = File.ReadAllText(Path.Combine(this.Repo.RepositoryPath!, "FETCH_HEAD"));
         Assert.StartsWith($"{Id}\t\t'{Id}' of ", fetchHead);
     }
 }

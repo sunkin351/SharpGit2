@@ -137,7 +137,7 @@ public sealed class ThreadsRefdbTests : SharpGit2RepositoryTestBase
         this.expected = -1;
 
         // reopen to flush caches
-        string path = this.Repository.RepositoryPath;
+        string path = this.Repository.RepositoryPath!;
         this.Repository.Dispose();
         this.Repository = GitRepository.Open(path);
 

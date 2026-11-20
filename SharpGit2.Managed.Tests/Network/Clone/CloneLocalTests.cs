@@ -60,7 +60,7 @@ public class CloneLocalTests : SharpGit2RepositoryTestBase
 
     private static ulong LinkCount(GitRepository repo)
     {
-        string loose = Path.Combine(repo.RepositoryPath, "objects", "08", "b041783f40edfe12bb406c9c9a8a040177c125");
+        string loose = Path.Combine(repo.RepositoryPath!, "objects", "08", "b041783f40edfe12bb406c9c9a8a040177c125");
 
         Assert.True(FileSystemHelpers.p_stat(loose, out var stat));
 

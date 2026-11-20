@@ -29,7 +29,7 @@ public class RepoGettersTests : SharpGit2RepositoryTestBase
         this.InitSandbox(nameof(RepoGettersTests), null, "empty_bare.git");
 
         // Removes the placeholder files
-        foreach (string marker in Directory.EnumerateFiles(this.Repository!.RepositoryPath, "dummy-marker.txt", SearchOption.AllDirectories))
+        foreach (string marker in Directory.EnumerateFiles(this.Repository!.RepositoryPath!, "dummy-marker.txt", SearchOption.AllDirectories))
         {
             File.Delete(marker);
         }
@@ -206,7 +206,7 @@ public sealed class RepoSettersTests : SharpGit2RepositoryTestBase
         Assert.True(this.Repo.IsBare);
 
         // Reopened, it's bare too
-        using var reopened = GitRepository.Open(this.Repo.RepositoryPath);
+        using var reopened = GitRepository.Open(this.Repo.RepositoryPath!);
         Assert.True(reopened.IsBare);
     }
 }
@@ -225,7 +225,7 @@ public class RepoStateTests : SharpGit2RepositoryTestBase
 
     private void SetupSimpleStateFile(string filename)
     {
-        string path = Path.Combine(this.Repo.RepositoryPath, filename);
+        string path = Path.Combine(this.Repo.RepositoryPath!, filename);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "dummy");
     }

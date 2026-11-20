@@ -105,7 +105,7 @@ public class CommitSignatureTests : SharpGit2RepositoryTestBase
     public void BufferValidatesLikeCreate()
     {
         var tree = this.Repo.Objects.LookupTree(Id(TreeIdString));
-        using var other = GitRepository.Open(this.Repo.RepositoryPath);
+        using var other = GitRepository.Open(this.Repo.RepositoryPath!);
 
         Assert.Throws<ArgumentException>(() => this.Repo.Commits.CreateBuffer(Author, Committer, "a\0b", tree));
         Assert.Throws<ArgumentException>(() => this.Repo.Commits.CreateBuffer(Author, Committer, "msg", tree, Encoding.Unicode));

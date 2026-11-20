@@ -58,7 +58,7 @@ public class BasicReferenceRepositoryTests : SharpGit2RepositoryTestBase
     {
         var id = GitObjectID.Parse("099fabac3a9ea935598528c27f866e34089c2eff", GitObjectIDType.SHA1);
 
-        string @base = this.Repository!.RepositoryPath;
+        string @base = this.Repository!.RepositoryPath!;
 
         int baseLength = GitPath.GetUnicodeCharacterLength(@base);
 

@@ -18,7 +18,7 @@ public class ReflogTests : SharpGit2RepositoryTestBase
         this.InitSandbox(nameof(ReflogTests), null, "testrepo.git");
     }
 
-    private string LogPath(string referenceName) => Path.Combine(this.Repository!.RepositoryPath, "logs", referenceName);
+    private string LogPath(string referenceName) => Path.Combine(this.Repository!.RepositoryPath!, "logs", referenceName);
 
     private bool HasFilesFormat => RepositoryHasRefFormat(this.Repository!, "files");
 
@@ -151,7 +151,7 @@ public class ReflogTests : SharpGit2RepositoryTestBase
             Assert.True(File.Exists(logPath));
 
             // delete the ref manually, leave the reflog
-            File.Delete(Path.Combine(this.Repository.RepositoryPath, "refs/heads/new-dir/new-head"));
+            File.Delete(Path.Combine(this.Repository.RepositoryPath!, "refs/heads/new-dir/new-head"));
         }
 
         // Creating the reference fails, since new-dir still contains reflogs

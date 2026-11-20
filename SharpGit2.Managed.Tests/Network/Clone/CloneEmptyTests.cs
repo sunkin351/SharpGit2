@@ -27,7 +27,7 @@ public class CloneEmptyTests : SharpGit2RepositoryTestBase
         this.searchPaths = new FakeSearchPaths(home);
 
         this.InitSandbox("empty_bare.git");
-        RemovePlaceholders(this.Repository.RepositoryPath, "dummy-marker.txt");
+        RemovePlaceholders(this.Repository.RepositoryPath!, "dummy-marker.txt");
     }
 
     protected override void Dispose(bool disposing)
@@ -66,7 +66,7 @@ public class CloneEmptyTests : SharpGit2RepositoryTestBase
         const string LocalName = "refs/heads/master";
         const string ExpectedTrackedBranchName = "refs/remotes/origin/master";
 
-        this.cloned = await GitRepository.CloneAsync(this.Repository!.RepositoryPath, this.Empty, new GitCloneOptions { Bare = true });
+        this.cloned = await GitRepository.CloneAsync(this.Repository!.RepositoryPath!, this.Empty, new GitCloneOptions { Bare = true });
 
         // Although the HEAD is unborn...
         Assert.False(this.cloned.References.TryLookup(LocalName, out _));
@@ -89,7 +89,7 @@ public class CloneEmptyTests : SharpGit2RepositoryTestBase
         File.WriteAllText(global, "");
         GitConfig.OpenOnDisk(global).Set("init.defaultbranch", "my_default_branch");
 
-        this.cloned = await GitRepository.CloneAsync(this.Repository!.RepositoryPath, this.Empty, new GitCloneOptions { Bare = true });
+        this.cloned = await GitRepository.CloneAsync(this.Repository!.RepositoryPath!, this.Empty, new GitCloneOptions { Bare = true });
 
         Assert.Equal("refs/remotes/origin/my_default_branch", this.cloned.BranchUpstreamName("refs/heads/my_default_branch"));
     }
@@ -97,7 +97,7 @@ public class CloneEmptyTests : SharpGit2RepositoryTestBase
     [Fact]
     public async Task CanCloneAnEmptyLocalRepo()
     {
-        this.cloned = await GitRepository.CloneAsync(this.Repository!.RepositoryPath, this.Empty);
+        this.cloned = await GitRepository.CloneAsync(this.Repository!.RepositoryPath!, this.Empty);
     }
 
     [Fact]

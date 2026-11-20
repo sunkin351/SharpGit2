@@ -31,7 +31,7 @@ public class ReferenceListTests : SharpGit2RepositoryTestBase
         Assert.SkipUnless(RepositoryHasRefFormat(this.Repo, "files"), "Lock files only exist in the files backend");
 
         // Create a fake locked reference
-        File.WriteAllText(Path.Combine(this.Repo.RepositoryPath, "refs/heads/hanwen.lock"), "144344043ba4d4a405da03de3844aa829ae8be0e\n");
+        File.WriteAllText(Path.Combine(this.Repo.RepositoryPath!, "refs/heads/hanwen.lock"), "144344043ba4d4a405da03de3844aa829ae8be0e\n");
 
         Assert.Equal(19, this.Repo.References.EnumerateReferenceNames().Count());
     }

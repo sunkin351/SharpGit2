@@ -18,7 +18,7 @@ public class WorktreeStateTests : WorktreeTestBase
     {
         var theirs = repo.References.Lookup("refs/heads/merge-conflict").DirectTarget;
 
-        File.WriteAllText(Path.Combine(repo.RepositoryPath, "MERGE_HEAD"), theirs + "\n");
+        File.WriteAllText(Path.Combine(repo.RepositoryPath!, "MERGE_HEAD"), theirs + "\n");
         File.WriteAllText(Path.Combine(repo.RepositoryPath, "MERGE_MODE"), "no-ff");
         File.WriteAllText(Path.Combine(repo.RepositoryPath, "MERGE_MSG"), "Merge branch 'merge-conflict'\n");
         repo.References.Create("ORIG_HEAD", in repo.GetHead()!.DirectTarget, true);
@@ -50,8 +50,8 @@ public class WorktreeStateTests : WorktreeTestBase
         Assert.Equal(GitRepositoryState.None, this.Worktree.State);
         foreach (string file in MergeFiles)
         {
-            Assert.False(File.Exists(Path.Combine(this.Worktree.RepositoryPath, file)));
-            Assert.True(File.Exists(Path.Combine(this.Repository!.RepositoryPath, file)));
+            Assert.False(File.Exists(Path.Combine(this.Worktree.RepositoryPath!, file)));
+            Assert.True(File.Exists(Path.Combine(this.Repository!.RepositoryPath!, file)));
         }
 
         Assert.Equal(GitRepositoryState.Merge, this.Repository!.State);

@@ -100,7 +100,7 @@ public class ResetSoftTests : ResetTestBase
     {
         this.Repo.DetachHead();
 
-        string mergeHeadPath = Path.Combine(this.Repo.RepositoryPath, "MERGE_HEAD");
+        string mergeHeadPath = Path.Combine(this.Repo.RepositoryPath!, "MERGE_HEAD");
         File.WriteAllText(mergeHeadPath, "beefbeefbeefbeefbeefbeefbeefbeefbeefbeef\n");
 
         var target = this.RevParse(KnownCommitInBareRepo);
@@ -115,7 +115,7 @@ public class ResetSoftTests : ResetTestBase
         this.CleanupSandbox();
         this.InitSandbox(nameof(ResetSoftTests), null, "mergedrepo");
 
-        File.Delete(Path.Combine(this.Repo.RepositoryPath, "MERGE_HEAD"));
+        File.Delete(Path.Combine(this.Repo.RepositoryPath!, "MERGE_HEAD"));
 
         Assert.True(this.Repo.Index.HasConflicts());
 

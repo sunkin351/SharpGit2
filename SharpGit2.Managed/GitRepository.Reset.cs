@@ -70,7 +70,11 @@ public sealed partial class GitRepository
     {
         get
         {
-            string gitDir = this.GitDirectory;
+            // A repository without a git directory has nothing in progress.
+            if (this.GitDirectory is not { } gitDir)
+            {
+                return GitRepositoryState.None;
+            }
 
             if (File.Exists(Path.Join(gitDir, RebaseMergeInteractiveFile)))
             {

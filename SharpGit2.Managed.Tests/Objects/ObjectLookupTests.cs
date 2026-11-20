@@ -22,7 +22,7 @@ public abstract class ObjectLookupTests : SharpGit2RepositoryTestBase
         this.commit = commit;
         this.looseCommit = looseCommit;
         this.wrongHashCommit = wrongHashCommit;
-        this.looseObject = Path.Combine(this.Repo.RepositoryPath, "objects", looseCommit[..2], looseCommit[2..]);
+        this.looseObject = Path.Combine(this.Repo.RepositoryPath!, "objects", looseCommit[..2], looseCommit[2..]);
     }
 
     private GitRepository Repo => this.Repository!;

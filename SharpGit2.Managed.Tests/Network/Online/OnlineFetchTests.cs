@@ -281,7 +281,7 @@ public class OnlineFetchTests : SharpGit2RepositoryTestBase
         Assert.Equal(GitObjectID.Parse(ReachableCommit, GitObjectIDType.SHA1), this.Repository!.References.NameToId("refs/success"));
         Assert.Equal(
             $"{ReachableCommit}\t\t'{ReachableCommit}' of {url}\n",
-            File.ReadAllText(Path.Combine(this.Repository.RepositoryPath, "FETCH_HEAD")));
+            File.ReadAllText(Path.Combine(this.Repository.RepositoryPath!, "FETCH_HEAD")));
     }
 
     [Fact]
@@ -297,7 +297,7 @@ public class OnlineFetchTests : SharpGit2RepositoryTestBase
         Assert.False(this.Repository!.References.TryLookup("refs/success", out _));
         Assert.Equal(
             $"{ReachableCommit}\t\t'{ReachableCommit}' of {url}\n",
-            File.ReadAllText(Path.Combine(this.Repository.RepositoryPath, "FETCH_HEAD")));
+            File.ReadAllText(Path.Combine(this.Repository.RepositoryPath!, "FETCH_HEAD")));
     }
 
     #region Authentication

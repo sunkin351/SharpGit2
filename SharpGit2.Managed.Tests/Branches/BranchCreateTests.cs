@@ -119,7 +119,7 @@ public class BranchCreateTests : SharpGit2RepositoryTestBase
         string?[] alt = [nfd, nfc, null];
         string[] expected = [nfc, nfd, emoji];
 
-        bool fsDecomposeUnicode = GitPath.DoesDecomposeUnicode(this.Repo.RepositoryPath);
+        bool fsDecomposeUnicode = GitPath.DoesDecomposeUnicode(this.Repo.RepositoryPath!);
 
         var target = this.KnownCommit();
 
@@ -226,7 +226,7 @@ public class BranchCreateTests : SharpGit2RepositoryTestBase
     {
         this.InitSandbox("testrepo.git");
 
-        using var other = GitRepository.Open(this.Repo.RepositoryPath);
+        using var other = GitRepository.Open(this.Repo.RepositoryPath!);
         var foreign = (GitCommit)other.RevParseSingle("e90810b8df3")!.Peel(GitObjectType.Commit);
 
         Assert.Throws<ArgumentException>(() => this.Repo.Branches.Create(NewBranchName, foreign, false));

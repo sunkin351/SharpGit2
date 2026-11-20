@@ -440,7 +440,7 @@ public sealed class RemoteListTests : SharpGit2RepositoryTestBase
     {
         this.InitSandbox(nameof(RemoteListTests), null, "testrepo");
 
-        using var repo = GitRepository.Open(this.Repository.RepositoryPath);
+        using var repo = GitRepository.Open(this.Repository.RepositoryPath!);
 
         Assert.Single(this.Repository.Remotes.EnumerateNames());
 

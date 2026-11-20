@@ -27,13 +27,13 @@ public class MergeWorkdirSetupTests : SharpGit2RepositoryTestBase
 
     private void WriteFileContents(string fileName, string output)
     {
-        File.WriteAllText(Path.Combine(this.Repository!.RepositoryPath, fileName), output);
+        File.WriteAllText(Path.Combine(this.Repository!.RepositoryPath!, fileName), output);
     }
 
     // Asserts the exact contents of a file in the .git directory.
     private void AssertFileContents(string fileName, string expected)
     {
-        Assert.Equal(expected, File.ReadAllText(Path.Combine(this.Repository!.RepositoryPath, fileName)));
+        Assert.Equal(expected, File.ReadAllText(Path.Combine(this.Repository!.RepositoryPath!, fileName)));
     }
 
     // Asserts that a reference holds the expected value.

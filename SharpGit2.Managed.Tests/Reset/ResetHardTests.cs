@@ -118,7 +118,7 @@ public class ResetHardTests : ResetTestBase
     [Fact]
     public void CleansUpMerge()
     {
-        string gitDir = this.Repo.RepositoryPath;
+        string gitDir = this.Repo.RepositoryPath!;
 
         string mergeHeadPath = Path.Combine(gitDir, "MERGE_HEAD");
         File.WriteAllText(mergeHeadPath, "beefbeefbeefbeefbeefbeefbeefbeefbeefbeef\n");

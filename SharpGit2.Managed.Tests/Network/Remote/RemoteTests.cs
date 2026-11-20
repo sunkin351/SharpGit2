@@ -282,7 +282,7 @@ public class RemoteTests : SharpGit2RepositoryTestBase
     [Fact]
     public async Task NonMatchUpstreamRefSpec()
     {
-        using var taggy = this.Repository!.Remotes.Create("taggy", this.Repository.RepositoryPath);
+        using var taggy = this.Repository!.Remotes.Create("taggy", this.Repository.RepositoryPath!);
 
         // Give the current branch a dummy upstream ref, so the lookup of that upstream's refspecs runs
         this.Repository.Config.Set("branch.master.remote", "taggy");

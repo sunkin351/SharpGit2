@@ -242,7 +242,7 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
         Assert.Equal(GitObjectID.Parse(Commit, GitObjectIDType.SHA1), this.Repository!.References.NameToId("refs/success"));
         Assert.Equal(
             $"{Commit}\t\t'{Commit}' of {RepoUrl}\n",
-            File.ReadAllText(Path.Combine(this.Repository.RepositoryPath, "FETCH_HEAD")));
+            File.ReadAllText(Path.Combine(this.Repository.RepositoryPath!, "FETCH_HEAD")));
     }
 
     [Fact]
@@ -258,7 +258,7 @@ public class SmartHttpTests : SharpGit2RepositoryTestBase
         Assert.False(this.Repository!.References.TryLookup("refs/success", out _));
         Assert.Equal(
             $"{Commit}\t\t'{Commit}' of {RepoUrl}\n",
-            File.ReadAllText(Path.Combine(this.Repository.RepositoryPath, "FETCH_HEAD")));
+            File.ReadAllText(Path.Combine(this.Repository.RepositoryPath!, "FETCH_HEAD")));
     }
 
     #endregion

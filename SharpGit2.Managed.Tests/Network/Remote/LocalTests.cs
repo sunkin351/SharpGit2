@@ -147,7 +147,7 @@ public class LocalTests : SharpGit2RepositoryTestBase
     public async Task UnbornHeadIsNotListed()
     {
         // An empty repository's HEAD points to a branch that doesn't exist yet.
-        this.remote = GitRemote.CreateAnonymous(this.Repository!, this.Repository!.RepositoryPath);
+        this.remote = GitRemote.CreateAnonymous(this.Repository!, this.Repository!.RepositoryPath!);
 
         await this.remote.ConnectAsync(GitDirection.Fetch);
 
@@ -364,7 +364,7 @@ public class LocalTests : SharpGit2RepositoryTestBase
         // When everything is already local, no pack is needed. Stats keeps the numbers of the last download, so the
         // pack files are counted instead.
         this.remote = this.Repository!.Remotes.Create("origin", PathUrl(Fixture("testrepo.git")));
-        string packDirectory = Path.Combine(this.Repository.RepositoryPath, "objects", "pack");
+        string packDirectory = Path.Combine(this.Repository.RepositoryPath!, "objects", "pack");
 
         await this.remote.FetchAsync();
         int packs = Directory.GetFiles(packDirectory, "*.pack").Length;
@@ -436,8 +436,15 @@ public class LocalTests : SharpGit2RepositoryTestBase
         Assert.Equal(GitObjectIDType.SHA256, this.remote.ObjectIdType);
     }
 
-    [Fact(Skip = "In-memory repositories (git_repository_new_ext) are not ported")]
-    public void AnonymousRemoteInMemoryRepo()
+    [Fact]
+    public async Task AnonymousRemoteInMemoryRepo()
     {
+        using var inMemory = GitRepository.CreateInMemory();
+        using var remote = GitRemote.CreateAnonymous(inMemory, PathUrl(Fixture("testrepo.git")));
+
+        await remote.ConnectAsync(GitDirection.Fetch);
+        Assert.True(remote.Connected);
+
+        remote.Disconnect();
     }
 }

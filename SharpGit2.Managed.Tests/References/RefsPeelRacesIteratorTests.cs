@@ -243,10 +243,11 @@ public class RefsIteratorTests : SharpGit2RepositoryTestBase
         Assert.Equal(RefNames, Sorted(this.Repository!.References.EnumerateReferences().Select(r => r.ReferenceName)));
     }
 
-    [Fact(Skip = "A repository without a git directory (git_repository_wrap_odb) can't open its reference database; in-memory repositories are planned (F7)")]
+    [Fact]
     public void Empty()
     {
-        using var empty = GitRepository.WrapObjectDatabase(new GitObjectDatabase(GitObjectIDType.SHA1));
+        using var odb = new GitObjectDatabase(GitObjectIDType.SHA1);
+        using var empty = GitRepository.WrapObjectDatabase(odb, repositoryOwns: false);
 
         Assert.Empty(empty.References.EnumerateReferences());
     }

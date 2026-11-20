@@ -43,9 +43,10 @@ internal sealed class GitReferenceDatabaseReftableBackend : IGitReferenceDatabas
         this.repository = repository;
     }
 
-    private string MainDirectory => Path.Combine(this.repository.CommonDirectory ?? this.repository.RepositoryPath, "reftable");
+    // A repository without a git directory always uses the files backend
+    private string MainDirectory => Path.Combine(this.repository.CommonDirectory ?? this.repository.RepositoryPath!, "reftable");
 
-    private string WorktreeDirectory => Path.Combine(this.repository.RepositoryPath, "reftable");
+    private string WorktreeDirectory => Path.Combine(this.repository.RepositoryPath!, "reftable");
 
     #region Stacks
 

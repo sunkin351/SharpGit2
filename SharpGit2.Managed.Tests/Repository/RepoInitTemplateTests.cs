@@ -125,7 +125,7 @@ public sealed class RepoTemplateTests : SharpGit2RepositoryTestBase
     {
         Assert.Equal(
             File.ReadAllText(Path.Combine(templatePath, "description")),
-            File.ReadAllText(Path.Combine(repo.RepositoryPath, "description")));
+            File.ReadAllText(Path.Combine(repo.RepositoryPath!, "description")));
 
         bool fileMode = CoreFileMode(repo);
 
@@ -176,7 +176,7 @@ public sealed class RepoTemplateTests : SharpGit2RepositoryTestBase
         });
 
         bool fileMode = CoreFileMode(repo);
-        string repoPath = repo.RepositoryPath;
+        string repoPath = repo.RepositoryPath!;
 
         AssertModeSeemsOkay(repoPath, "hooks", 0x4000 | (uint)SharedGroup, true, fileMode);
         AssertModeSeemsOkay(repoPath, "info", 0x4000 | (uint)SharedGroup, true, fileMode);
@@ -285,7 +285,7 @@ public sealed class RepoInitTests : SharpGit2RepositoryTestBase
 
         if (OperatingSystem.IsWindows() && !isBare)
         {
-            Assert.True((File.GetAttributes(repo.RepositoryPath) & FileAttributes.Hidden) != 0);
+            Assert.True((File.GetAttributes(repo.RepositoryPath!) & FileAttributes.Hidden) != 0);
         }
 
         Assert.True(repo.IsEmpty());
@@ -365,7 +365,7 @@ public sealed class RepoInitTests : SharpGit2RepositoryTestBase
     public void AdditionalTemplates()
     {
         this.EnsureRepositoryInit("tester", false, "tester/.git/", "tester/");
-        string gitDir = this.Repository!.RepositoryPath;
+        string gitDir = this.Repository!.RepositoryPath!;
 
         Assert.True(File.Exists(Path.Combine(gitDir, "description")));
         Assert.True(File.Exists(Path.Combine(gitDir, "info/exclude")));

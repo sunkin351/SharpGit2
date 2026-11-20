@@ -514,7 +514,7 @@ public class NotesTests : SharpGit2RepositoryTestBase
         this.CreateNote(null, "a65fedf39aefe402d3bb6e24df4d4f5fe4547750", "flat\n");
         this.Repo.Notes.Create(Signature, Signature, Id("8400000000000000000000000000000000000000"), "fanout\n", false, "refs/notes/fanout");
 
-        string path = this.Repo.RepositoryPath;
+        string path = this.Repo.RepositoryPath!;
 
         Assert.Equal("flat\n", Git(path, "notes", "show", "a65fedf39aefe402d3bb6e24df4d4f5fe4547750"));
         Assert.Equal("fanout\n", Git(path, "notes", "--ref", "fanout", "show", "8400000000000000000000000000000000000000"));

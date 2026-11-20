@@ -320,6 +320,12 @@ public partial class GitRepository
     /// </summary>
     private GitReference? LookupPseudoReference(string referenceName)
     {
+        // A repository without a git directory has none.
+        if (this.GitDirectory is null)
+        {
+            return null;
+        }
+
         var reference = GitReferenceDatabaseFileSystemBackend.LookupLoose(this.GitDirectory, referenceName, this.ObjectIdType);
 
         if (reference != null)

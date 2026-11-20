@@ -29,7 +29,7 @@ public class RefsCrashesTests : SharpGit2RepositoryTestBase
         this.InitSandbox(nameof(RefsCrashesTests), null, "empty_bare.git");
 
         // a zero-length packed-refs file
-        File.WriteAllBytes(Path.Combine(this.Repository!.RepositoryPath, "packed-refs"), []);
+        File.WriteAllBytes(Path.Combine(this.Repository!.RepositoryPath!, "packed-refs"), []);
 
         // Fails gracefully with GitReferenceNotFoundException
         Assert.Throws<GitReferenceNotFoundException>(() => this.Repository.References.Lookup("refs/heads/xxx"));

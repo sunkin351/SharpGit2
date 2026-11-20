@@ -413,7 +413,7 @@ public class CommitCreateTests : SharpGit2RepositoryTestBase
     [Fact]
     public void ObjectsFromAnotherRepositoryAreRejected()
     {
-        using var other = GitRepository.Open(this.Repo.RepositoryPath);
+        using var other = GitRepository.Open(this.Repo.RepositoryPath!);
 
         var tree = this.Repo.Objects.LookupTree(Id(TreeIdString));
         var otherTree = other.Objects.LookupTree(Id(TreeIdString));
@@ -587,7 +587,7 @@ public class CommitCreateTests : SharpGit2RepositoryTestBase
     [Fact]
     public void AmendRejectsATreeFromAnotherRepository()
     {
-        using var other = GitRepository.Open(this.Repo.RepositoryPath);
+        using var other = GitRepository.Open(this.Repo.RepositoryPath!);
 
         var head = this.Repo.Objects.LookupCommit(this.Repo.References.Lookup("refs/heads/master")!.DirectTarget);
         var otherTree = other.Objects.LookupTree(Id(TreeIdString));

@@ -17,7 +17,7 @@ public class RepositoryInitTests : SharpGit2RepositoryTestBase
 
         this.Repository = GitRepository.InitRepository(Path.Combine(this.SandboxPath, bare ? "repo.git" : "repo"), bare);
 
-        string head = File.ReadAllText(Path.Combine(this.Repository.RepositoryPath, "HEAD"));
+        string head = File.ReadAllText(Path.Combine(this.Repository.RepositoryPath!, "HEAD"));
 
         Assert.StartsWith("ref: refs/heads/", head);
         Assert.EndsWith("\n", head);

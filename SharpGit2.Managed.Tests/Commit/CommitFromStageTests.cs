@@ -189,7 +189,7 @@ public class CommitFromStageTests : SharpGit2RepositoryTestBase
         var head = this.Repo.GetHead()!.DirectTarget;
         var other = this.Repo.Commits.Create(Author, Committer, "other\n", this.Repo.GetHeadTree(), this.Repo.Objects.LookupCommit(in head));
 
-        File.WriteAllText(Path.Combine(this.Repo.RepositoryPath, "MERGE_HEAD"), other + "\n");
+        File.WriteAllText(Path.Combine(this.Repo.RepositoryPath!, "MERGE_HEAD"), other + "\n");
 
         var options = new GitCommitOptions { Author = Author, Committer = Committer, AllowEmptyCommit = true };
         var commitId = this.Repo.Commits.CreateFromStage("merge\n", options);
@@ -311,7 +311,7 @@ public class CommitFromStageTests : SharpGit2RepositoryTestBase
     [Fact]
     public void TreeFromAnotherRepositoryIsRejected()
     {
-        using var other = GitRepository.Open(this.Repo.RepositoryPath);
+        using var other = GitRepository.Open(this.Repo.RepositoryPath!);
         var otherTree = other.GetHeadTree();
         var options = new GitCommitOptions { Author = Author, Committer = Committer, AllowEmptyCommit = true };
 

@@ -29,7 +29,7 @@ public class LooseBackendTests : SharpGit2RepositoryTestBase
         this.odb.AddBackend(looseBackend, 0);
 
         this.Repository?.Dispose();
-        this.Repository = GitRepository.WrapObjectDatabase(this.odb);
+        this.Repository = GitRepository.WrapObjectDatabase(this.odb, repositoryOwns: true);
     }
 
     [Fact(DisplayName = "Read From Object Database")]

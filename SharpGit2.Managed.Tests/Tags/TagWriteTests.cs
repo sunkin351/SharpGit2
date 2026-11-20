@@ -166,7 +166,7 @@ public class TagWriteTests : SharpGit2RepositoryTestBase
     [Fact]
     public void AnnotationOfAForeignTargetIsRejected()
     {
-        using var other = GitRepository.Open(this.Repo.RepositoryPath);
+        using var other = GitRepository.Open(this.Repo.RepositoryPath!);
         var foreign = other.Objects.Lookup(Id(TaggedCommit));
 
         Assert.Throws<ArgumentException>(() => this.Repo.Tags.CreateAnnotation("foreign", foreign, Tagger, "boom!"));

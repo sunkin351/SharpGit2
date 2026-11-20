@@ -29,7 +29,7 @@ public class RebaseSubmoduleTests : SharpGit2RepositoryTestBase
 
         SubmoduleTestBase.RewriteGitmodules(repo.WorkingDirectory!);
 
-        repo.Submodules.SetUrl("my-submodule", repo.RepositoryPath);
+        repo.Submodules.SetUrl("my-submodule", repo.RepositoryPath!);
 
         // The rewritten .gitmodules file must be committed
         var index = repo.Index;

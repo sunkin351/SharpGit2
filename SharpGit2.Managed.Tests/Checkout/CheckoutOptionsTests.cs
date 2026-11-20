@@ -123,7 +123,7 @@ public class CheckoutOptionsTests : SharpGit2RepositoryTestBase
         // Checkout tree checks that the treeish belongs to this repository
         this.InitSandbox(nameof(CheckoutOptionsTests), null, "testrepo");
 
-        using var other = GitRepository.Open(this.Repository.RepositoryPath);
+        using var other = GitRepository.Open(this.Repository.RepositoryPath!);
         var tree = other.RevParseSingle("HEAD^{tree}")!;
 
         var e = Assert.Throws<GitException>(() => this.Repository.CheckoutTree(tree));
@@ -136,7 +136,7 @@ public class CheckoutOptionsTests : SharpGit2RepositoryTestBase
         // Checkout index checks that the index belongs to this repository
         this.InitSandbox(nameof(CheckoutOptionsTests), null, "testrepo");
 
-        using var other = GitRepository.Open(this.Repository.RepositoryPath);
+        using var other = GitRepository.Open(this.Repository.RepositoryPath!);
 
         var e = Assert.Throws<GitException>(() => this.Repository.CheckoutIndex(other.Index));
         Assert.Equal("index to checkout does not match repository", e.Message);

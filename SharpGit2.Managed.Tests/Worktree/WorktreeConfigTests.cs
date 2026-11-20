@@ -98,7 +98,7 @@ public class WorktreeConfigTests : WorktreeTestBase
             wtcfg.Set("worktree.only", "linked");
         }
 
-        Assert.True(File.Exists(Path.Combine(this.Worktree.RepositoryPath, "config.worktree")));
+        Assert.True(File.Exists(Path.Combine(this.Worktree.RepositoryPath!, "config.worktree")));
         Assert.Equal("linked", this.Worktree.Config.GetString("worktree.only"));
         Assert.Null(this.Repository!.Config.GetString("worktree.only"));
     }

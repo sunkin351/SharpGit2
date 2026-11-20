@@ -94,7 +94,7 @@ internal static class GitFetchHead
             WriteEntry(builder, entry);
         }
 
-        string path = Path.Combine(repository.RepositoryPath, Constants.GitFetchHeadFile);
+        string path = Path.Combine(repository.RequireGitDirectory(), Constants.GitFetchHeadFile);
 
         using var file = new GitFileBuffer(path, GitFileBuffer.Flags.Append, Constants.RefsFileMode);
 
@@ -147,7 +147,7 @@ internal static class GitFetchHead
     /// <exception cref="GitFetchHeadException">The file is malformed.</exception>
     public static List<GitFetchHeadEntry> Read(GitRepository repository)
     {
-        string path = Path.Combine(repository.RepositoryPath, Constants.GitFetchHeadFile);
+        string path = Path.Combine(repository.RequireGitDirectory(), Constants.GitFetchHeadFile);
         string file = File.ReadAllText(path);
 
         var result = new List<GitFetchHeadEntry>();

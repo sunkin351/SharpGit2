@@ -46,7 +46,7 @@ public sealed class RemoteFetchTests : SharpGit2RepositoryTestBase
     }
 
     private Task FetchAsync(string refSpec) =>
-        GitRemote.CreateAnonymous(this.repo2, this.repo1.RepositoryPath).FetchAsync([refSpec], null, "some message");
+        GitRemote.CreateAnonymous(this.repo2, this.repo1.RepositoryPath!).FetchAsync([refSpec], null, "some message");
 
     private async Task<(GitObjectID Commit1, GitObjectID Commit2)> DoTimeTravellingFetch(bool force)
     {

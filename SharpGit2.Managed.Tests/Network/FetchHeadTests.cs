@@ -23,7 +23,7 @@ public class FetchHeadTests : SharpGit2RepositoryTestBase
 
     private static GitObjectID Oid(string hex) => GitObjectID.Parse(hex, GitObjectIDType.SHA1);
 
-    private string FetchHeadPath => Path.Combine(this.Repository!.RepositoryPath, "FETCH_HEAD");
+    private string FetchHeadPath => Path.Combine(this.Repository!.RepositoryPath!, "FETCH_HEAD");
 
     private void InitTest1()
     {
@@ -199,7 +199,7 @@ public class FetchHeadTests : SharpGit2RepositoryTestBase
         this.InitTest1();
 
         // HEAD pointing to nonexistent branch
-        File.WriteAllText(Path.Combine(this.Repository!.RepositoryPath, "HEAD"), "ref: refs/heads/\n");
+        File.WriteAllText(Path.Combine(this.Repository!.RepositoryPath!, "HEAD"), "ref: refs/heads/\n");
 
         // The test turns off validation of symbolic reference targets, which is on by default. The local transport
         // completes synchronously, so the thread-local override covers the whole fetch.

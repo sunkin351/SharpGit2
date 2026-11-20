@@ -25,7 +25,7 @@ public class ReferenceUnicodeTests : SharpGit2RepositoryTestBase
         Assert.Equal(RefName, ref1.ReferenceName);
 
         // Look the reference up in another instance of the repository
-        using var repo2 = GitRepository.Open(this.Repository.RepositoryPath);
+        using var repo2 = GitRepository.Open(this.Repository.RepositoryPath!);
 
         var ref2 = repo2.References.Lookup(RefName);
         Assert.Equal(ref1.DirectTarget, ref2.DirectTarget);

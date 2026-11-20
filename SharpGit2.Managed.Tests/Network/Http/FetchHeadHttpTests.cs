@@ -118,7 +118,7 @@ public sealed class FetchHeadHttpTests : TestRepoHttpTestBase
             await remote.FetchAsync(fetchSpec == null ? null : [fetchSpec], options);
         }
 
-        Assert.Equal(expectedFetchHead, File.ReadAllText(Path.Combine(this.Repository.RepositoryPath, "FETCH_HEAD")));
+        Assert.Equal(expectedFetchHead, File.ReadAllText(Path.Combine(this.Repository.RepositoryPath!, "FETCH_HEAD")));
     }
 
     private void DeleteTags(params IEnumerable<string> names)
@@ -212,7 +212,7 @@ public sealed class FetchHeadHttpTests : TestRepoHttpTestBase
 
         Assert.Equal(
             $"a65fedf39aefe402d3bb6e24df4d4f5fe4547750\t\t{RepoUrl}\n",
-            File.ReadAllText(Path.Combine(this.Repository.RepositoryPath, "FETCH_HEAD")));
+            File.ReadAllText(Path.Combine(this.Repository.RepositoryPath!, "FETCH_HEAD")));
     }
 }
 

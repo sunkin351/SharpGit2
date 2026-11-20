@@ -252,7 +252,7 @@ public partial class GitRepository
             string sourceObjects = source.GetItemPath(GitRepositoryItemType.Objects);
             string targetObjects = repo.GetItemPath(GitRepositoryItemType.Objects);
 
-            FileSystemHelpers.CopyDirectoryRecursive(sourceObjects, targetObjects, link && CanLink(source.RepositoryPath, repo.RepositoryPath));
+            FileSystemHelpers.CopyDirectoryRecursive(sourceObjects, targetObjects, link && CanLink(source.RepositoryPath!, repo.RepositoryPath!));
         }
 
         // The object database was opened before the copy
