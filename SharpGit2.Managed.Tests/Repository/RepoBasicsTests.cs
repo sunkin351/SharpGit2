@@ -185,6 +185,30 @@ public sealed class RepoSettersTests : SharpGit2RepositoryTestBase
 
         Assert.EndsWith("new_workdir/", this.Repo.Config.GetString("core.worktree"));
     }
+
+    // Setting the repository bare undoes setting a working directory with a gitlink, and leaves the gitlink alone
+    [Fact]
+    public void SetBareUndoesSettingAWorkdir()
+    {
+        this.Repo.SetWorkingDirectory(this.newWorkdir, true);
+        Assert.False(this.Repo.IsBare);
+
+        this.Repo.SetBare();
+
+        Assert.True(this.Repo.IsBare);
+        Assert.Null(this.Repo.WorkingDirectory);
+        Assert.True(this.Repo.Config.GetBoolean("core.bare"));
+        Assert.Null(this.Repo.Config.GetString("core.worktree"));
+        Assert.True(File.Exists(Path.Combine(this.newWorkdir, ".git")));
+
+        // Already bare: nothing to do
+        this.Repo.SetBare();
+        Assert.True(this.Repo.IsBare);
+
+        // Reopened, it's bare too
+        using var reopened = GitRepository.Open(this.Repo.RepositoryPath);
+        Assert.True(reopened.IsBare);
+    }
 }
 
 /// <summary>

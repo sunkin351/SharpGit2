@@ -121,8 +121,7 @@ public sealed class MailmapBasicTests
 }
 
 /// <summary>
-/// Tests of the mailmap parser, with the expected results in <see cref="Resolved"/>. The bare repository is the
-/// ".git" folder, opened as bare.
+/// Tests of the mailmap parser, with the expected results in <see cref="Resolved"/>.
 /// </summary>
 public sealed class MailmapParsingTests : SharpGit2RepositoryTestBase
 {
@@ -193,10 +192,7 @@ public sealed class MailmapParsingTests : SharpGit2RepositoryTestBase
     private GitRepository OpenBare()
     {
         this.InitSandbox(nameof(MailmapParsingTests), null, "mailmap");
-        string gitDir = this.Repository.RepositoryPath;
-        this.Repository.Dispose();
-
-        this.Repository = GitRepository.Open(gitDir, GitRepositoryOpenFlags.Bare);
+        this.Repository.SetBare();
         Assert.True(this.Repository.IsBare);
 
         return this.Repository;

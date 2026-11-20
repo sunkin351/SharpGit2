@@ -213,9 +213,41 @@ public class AttributeRepositoryTests : AttributeSandboxTestBase
         this.AssertProperNormalization(index, "binary.data", "66eeff1fcbacf589e6d70aa70edd3fce5be2b37c");
     }
 
-    [Fact(Skip = "Needs git_repository_set_bare (not ported)")]
+    [Fact]
     public void BareRepoWithIndex()
     {
+        string[] names = ["test1", "test2", "test3", "test4"];
+        var values = new GitAttributeValue[4];
+        var index = this.Repository!.Index;
+
+        this.WriteFile(".gitattributes", "*.txt test1 test2=foobar -test3\ntrial.txt -test1 test2=barfoo !test3 test4\n");
+        index.AddByPath(".gitattributes");
+
+        File.Delete(Path.Combine(this.SandboxPath, ".gitattributes"));
+        Assert.False(File.Exists(Path.Combine(this.SandboxPath, ".gitattributes")));
+
+        this.Repository.SetBare();
+
+        this.Repository.GetAttributes("file.txt", names, values);
+
+        Assert.True(values[0].IsTrue);
+        Assert.Equal("foobar", values[1].String);
+        Assert.True(values[2].IsFalse);
+        Assert.True(values[3].IsUnspecified);
+
+        this.Repository.GetAttributes("trial.txt", names, values);
+
+        Assert.True(values[0].IsFalse);
+        Assert.Equal("barfoo", values[1].String);
+        Assert.True(values[2].IsUnspecified);
+        Assert.True(values[3].IsTrue);
+
+        this.Repository.GetAttributes("sub/sub/subdir.txt", names, values);
+
+        Assert.True(values[0].IsTrue);
+        Assert.Equal("foobar", values[1].String);
+        Assert.True(values[2].IsFalse);
+        Assert.True(values[3].IsUnspecified);
     }
 
     [Fact]

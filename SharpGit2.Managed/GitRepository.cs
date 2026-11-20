@@ -66,7 +66,7 @@ public enum GitRepositoryInitFlags : uint
     Bare = 1,
 
     /// <summary>
-    /// Returns <see cref="GitError.Exists"/> if the path already looks like a git repository.
+    /// Throws <see cref="GitRepositoryExistsException"/> if the path already appears to be a git repository.
     /// </summary>
     NoReinit = 1 << 1,
 
@@ -439,6 +439,26 @@ public sealed partial class GitRepository : IDisposable
 
         this.WorkingDirectory = path;
         this.IsBare = false;
+    }
+
+    /// <summary>
+    /// Turns the repository into a bare one: sets <c>core.bare</c>, removes <c>core.worktree</c> and forgets the
+    /// working directory. The working directory's files (and a gitlink pointing here) are left alone.
+    /// </summary>
+    public void SetBare()
+    {
+        if (this.IsBare)
+        {
+            return;
+        }
+
+        var config = this.Config;
+
+        config.Set("core.bare", true);
+        config.UpdateEntry("core.worktree", null, true, true);
+
+        this.WorkingDirectory = null;
+        this.IsBare = true;
     }
 
     private string GitDirectory;
