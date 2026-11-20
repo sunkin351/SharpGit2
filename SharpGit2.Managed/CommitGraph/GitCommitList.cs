@@ -1,4 +1,4 @@
-using SharpGit2.Managed.ObjectDB;
+﻿using SharpGit2.Managed.ObjectDB;
 
 namespace SharpGit2.Managed.CommitGraph;
 
@@ -72,25 +72,34 @@ internal sealed class GitCommitList(GitCommitListNode item, GitCommitList? next)
 
         var repository = walk.Repository;
 
-        // Try the commit graph first.
-        if (repository.ObjectDatabase.GetCommitGraphFile() is { } graphFile
-            && graphFile.TryFindPrefixEntry(in commit.Oid, (ushort)repository.ObjectIdType.HexSize, out var entry) == GitOdbPrefixResult.Found
-            && entry != null
-            && (uint)entry.ParentCount <= ushort.MaxValue)
+        // Try the commit graph first. Held for the parse: a refresh meanwhile would close it.
+        if (repository.ObjectDatabase.AcquireCommitGraphFile() is { } graphFile)
         {
-            var parents = new GitCommitListNode[entry.ParentCount];
-
-            for (uint i = 0; i < parents.Length; ++i)
+            try
             {
-                var parent = graphFile.EntryParent(entry, i);
-                parents[i] = walk.CommitLookup(in parent.CommitOid);
-            }
+                if (graphFile.TryFindPrefixEntry(in commit.Oid, (ushort)repository.ObjectIdType.HexSize, out var entry) == GitOdbPrefixResult.Found
+                    && entry != null
+                    && (uint)entry.ParentCount <= ushort.MaxValue)
+                {
+                    var parents = new GitCommitListNode[entry.ParentCount];
 
-            commit.Generation = (uint)entry.Generation;
-            commit.Time = entry.CommitTime;
-            commit.Parents = parents;
-            commit.Parsed = true;
-            return;
+                    for (uint i = 0; i < parents.Length; ++i)
+                    {
+                        var parent = graphFile.EntryParent(entry, i);
+                        parents[i] = walk.CommitLookup(in parent.CommitOid);
+                    }
+
+                    commit.Generation = (uint)entry.Generation;
+                    commit.Time = entry.CommitTime;
+                    commit.Parents = parents;
+                    commit.Parsed = true;
+                    return;
+                }
+            }
+            finally
+            {
+                graphFile.Release();
+            }
         }
 
         // The raw commit is quick-parsed; the regular commit lookup is cached and applies grafts the same way.
@@ -140,6 +149,23 @@ internal sealed class GitCommitListNode(in GitObjectID oid)
     public bool Added;
     public FlagsEnum Flags;
     public ushort InDegree;
+
+    /// <summary>
+    /// Git's <c>BOTTOM</c>: a commit hidden by the caller (not one only reached from such a commit). Only used by
+    /// pathspec simplification, where those count as "relevant" parents.
+    /// </summary>
+    public bool Bottom;
+
+    /// <summary>
+    /// Git's <c>TREESAME</c>: the commit doesn't change the walk's pathspec, so it isn't returned.
+    /// </summary>
+    public bool TreeSame;
+
+    /// <summary>
+    /// The single parent the walk follows after pathspec simplification (git rewrites <c>commit->parents</c>
+    /// instead), or null to follow <see cref="Parents"/>.
+    /// </summary>
+    public GitCommitListNode? SimplifiedParent;
 
     /// <summary>
     /// The parents, or null while the commit is not parsed.

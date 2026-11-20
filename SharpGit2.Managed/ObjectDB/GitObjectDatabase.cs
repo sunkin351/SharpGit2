@@ -98,6 +98,7 @@ public sealed class GitObjectDatabase : IDisposable
     private ImmutableArray<BackendInternal> backends = ImmutableArray<BackendInternal>.Empty;
 
     private GitCommitGraph? commitGraph;
+    private bool commitGraphBorrowed;
 
     /// <summary>
     /// Whether object files should be fsynced, as configured by the owning repository.
@@ -130,7 +131,22 @@ public sealed class GitObjectDatabase : IDisposable
             backend.Backend.Dispose();
         }
 
-        this.commitGraph = null;
+        GitCommitGraph? graph;
+        bool borrowed;
+
+        lock (this.Lock)
+        {
+            graph = this.commitGraph;
+            borrowed = this.commitGraphBorrowed;
+
+            this.commitGraph = null;
+            this.commitGraphBorrowed = false;
+        }
+
+        if (!borrowed)
+        {
+            graph?.Dispose();
+        }
     }
 
     public void AddDiskAlternate(string alt)
@@ -1033,11 +1049,40 @@ public sealed class GitObjectDatabase : IDisposable
         }
     }
 
-    public void SetCommitGraph(GitCommitGraph graph)
+    /// <summary>Replaces the commit-graph that revision walks read commits from.</summary>
+    /// <param name="graph">The commit-graph, or <see langword="null"/> to stop using one.</param>
+    /// <param name="databaseOwns">
+    /// Whether the object database disposes <paramref name="graph"/> when it's replaced or the database is disposed;
+    /// otherwise the caller stays responsible for it. Ignored when <paramref name="graph"/> is <see langword="null"/>.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="graph"/> uses a different object ID type.</exception>
+    public void SetCommitGraph(GitCommitGraph? graph, bool databaseOwns)
     {
+        if (graph != null && graph.OidType != this.Options_OID_Type)
+        {
+            throw new ArgumentException(
+                $"The commit-graph uses {graph.OidType} object IDs, but the object database uses {this.Options_OID_Type}.",
+                nameof(graph));
+        }
+
+        GitCommitGraph? previous;
+        bool previousBorrowed;
+
         lock (this.Lock)
         {
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+
+            previous = this.commitGraph;
+            previousBorrowed = this.commitGraphBorrowed;
+
             this.commitGraph = graph;
+            this.commitGraphBorrowed = graph != null && !databaseOwns;
+        }
+
+        // The previous graph is released (when owned), unless it's the same one
+        if (previous != null && !previousBorrowed && !ReferenceEquals(previous, graph))
+        {
+            previous.Dispose();
         }
     }
 
@@ -1190,6 +1235,18 @@ public sealed class GitObjectDatabase : IDisposable
         lock (this.Lock)
         {
             return this.commitGraph?.GetFile();
+        }
+    }
+
+    /// <summary>
+    /// <see cref="GetCommitGraphFile"/> with a reference, so a refresh meanwhile can't close the file under the caller,
+    /// who must <see cref="GitCommitGraphFile.Release"/> it.
+    /// </summary>
+    internal GitCommitGraphFile? AcquireCommitGraphFile()
+    {
+        lock (this.Lock)
+        {
+            return this.commitGraph?.AcquireFile();
         }
     }
 

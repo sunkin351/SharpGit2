@@ -1,5 +1,4 @@
-using System.Buffers.Binary;
-using System.Collections.Immutable;
+﻿using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.MemoryMappedFiles;
@@ -28,7 +27,6 @@ internal sealed class GitCommitGraphFile : IDisposable
     /// </summary>
     internal const uint CGSignature = 0x43475048;
     internal const int Version = 1;
-    internal const int ObjectIdVersion = 1;
 
     /// <summary>
     /// "OIDF"
@@ -68,6 +66,7 @@ internal sealed class GitCommitGraphFile : IDisposable
     internal const uint BaseGraphsListId = 0x42415345;
 
     private MemoryMappedViewAccessor? graphMap;
+    private long mapLength;
 
     private readonly GitObjectIDType oidType;
     private readonly uint oidSize;
@@ -80,6 +79,29 @@ internal sealed class GitCommitGraphFile : IDisposable
     private nuint extraEdgeListCount;
 
     private SHA256Hash Checksum;
+
+    /// <summary>
+    /// The next layer down in a commit-graph chain, owned by this layer.
+    /// </summary>
+    private GitCommitGraphFile? baseGraph;
+
+    /// <summary>
+    /// The number of commits in all the base layers. This layer's commits have the global positions from here on, which
+    /// parent positions refer to.
+    /// </summary>
+    private uint commitsInBase;
+
+    private readonly bool chainLayer;
+    private int baseGraphFiles;
+    private long baseGraphsOffset;
+    private uint baseGraphsLength;
+
+    /// <summary>
+    /// The owner holds one reference; walks take another while they read (see <see cref="TryAddRef"/>), so a refresh
+    /// can't unmap a file a walk is still reading.
+    /// </summary>
+    private int refCount = 1;
+    private bool closed;
     private bool disposed;
 
     internal GitCommitGraphFile(GitObjectIDType type)
@@ -88,28 +110,47 @@ internal sealed class GitCommitGraphFile : IDisposable
         this.oidSize = (uint)type.HashSize;
     }
 
-    internal unsafe GitCommitGraphFile(string fileName, GitObjectIDType type) : this(type)
+    internal unsafe GitCommitGraphFile(string fileName, GitObjectIDType type, bool chainLayer = false) : this(type)
     {
+        this.chainLayer = chainLayer;
+
         using var handle = File.OpenHandle(fileName, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.None);
 
         long length = RandomAccess.GetLength(handle);
+
+        // Checked before mapping: an empty file can't be mapped
+        if (length < sizeof(CommitGraphHeader) + type.HashSize)
+        {
+            ThrowCommitGraphException("Commit Graph is too short!");
+        }
 
         using var mmf = MemoryMappedFile.CreateFromFile(handle, null, length, MemoryMappedFileAccess.Read, default, false);
 
         var map = this.graphMap = mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
 
-        byte* pointer = null;
-        map.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
+        // The view's capacity can be rounded up to the page size (Windows): the file's length is what counts
+        this.mapLength = length;
 
         try
         {
-            pointer += map.PointerOffset;
+            byte* pointer = null;
+            map.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
 
-            this.ParseFile(pointer, map.Capacity);
+            try
+            {
+                this.ParseFile(pointer + map.PointerOffset, length);
+            }
+            finally
+            {
+                map.SafeMemoryMappedViewHandle.ReleasePointer();
+            }
         }
-        finally
+        catch
         {
-            map.SafeMemoryMappedViewHandle.ReleasePointer();
+            this.graphMap?.Dispose();
+            this.graphMap = null;
+            this.closed = true;
+            throw;
         }
     }
 
@@ -118,38 +159,153 @@ internal sealed class GitCommitGraphFile : IDisposable
         return new GitCommitGraphFile(fileName, type);
     }
 
+    /// <summary>
+    /// The base layer of a commit-graph chain, or <see langword="null"/> for a single file or the bottom layer.
+    /// </summary>
+    internal GitCommitGraphFile? BaseGraph => this.baseGraph;
+
+    /// <summary>
+    /// The number of commits in this layer, without its base layers.
+    /// </summary>
+    internal uint CommitCount => this.commitCount;
+
+    /// <summary>
+    /// The file's trailing checksum, which names a chain layer (<c>graph-&lt;checksum&gt;.graph</c>).
+    /// </summary>
+    internal GitObjectID TrailerId => new(this.oidType, ((ReadOnlySpan<byte>)this.Checksum)[..(int)this.oidSize]);
+
+    /// <summary>
+    /// Releases the owner's reference: the file (and its base layers) closes once no walk is reading it any more.
+    /// </summary>
     public void Dispose()
     {
-        if (this.disposed)
+        if (Interlocked.Exchange(ref this.disposed, true))
             return;
 
-        this.disposed = true;
-        
-        this.Close();
+        this.Release();
     }
 
-    public void Close()
+    /// <summary>
+    /// Takes a reference for a reader; fails once the file has closed.
+    /// </summary>
+    internal bool TryAddRef()
     {
+        int count = Volatile.Read(ref this.refCount);
+
+        while (count > 0)
+        {
+            int previous = Interlocked.CompareExchange(ref this.refCount, count + 1, count);
+
+            if (previous == count)
+                return true;
+
+            count = previous;
+        }
+
+        return false;
+    }
+
+    internal void Release()
+    {
+        if (Interlocked.Decrement(ref this.refCount) != 0)
+            return;
+
+        this.closed = true;
         this.graphMap?.Dispose();
         this.graphMap = null;
+
+        this.baseGraph?.Release();
+        this.baseGraph = null;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="chain"/> (the layers <c>0..n-1</c> of <paramref name="chainIds"/>) the base of this layer
+    /// <paramref name="n"/>, after checking that this layer's BASE chunk and the base layers' checksums match the chain
+    /// file. On success this layer owns <paramref name="chain"/>.
+    /// </summary>
+    internal unsafe bool TryAttachBase(GitCommitGraphFile? chain, ReadOnlySpan<GitObjectID> chainIds, int n)
+    {
+        ObjectDisposedException.ThrowIf(this.closed, this);
+        Debug.Assert(this.chainLayer && this.baseGraph == null);
+
+        // Not in git, which dies on the first parent position of a layer listed below its bases (a reordered chain)
+        if (this.baseGraphFiles != n)
+        {
+            return false;
+        }
+
+        if (n > 0 && this.baseGraphsOffset == 0)
+        {
+            return false; // no BASE chunk
+        }
+
+        if (this.baseGraphsLength / this.oidSize < (uint)n)
+        {
+            return false; // BASE chunk too small
+        }
+
+        var handle = this.graphMap!.SafeMemoryMappedViewHandle;
+
+        byte* pointer = null;
+        handle.AcquirePointer(ref pointer);
+
+        try
+        {
+            byte* baseGraphs = pointer + this.graphMap.PointerOffset + this.baseGraphsOffset;
+            var current = chain;
+
+            while (n > 0)
+            {
+                n--;
+
+                if (current == null
+                    || !GitObjectID.Equals(in chainIds[n], current.TrailerId)
+                    || !chainIds[n].GetReadOnlyHashSpan().SequenceEqual(new ReadOnlySpan<byte>(baseGraphs + (nuint)n * this.oidSize, (int)this.oidSize)))
+                {
+                    return false; // the chain does not match
+                }
+
+                current = current.baseGraph;
+            }
+        }
+        finally
+        {
+            handle.ReleasePointer();
+        }
+
+        if (chain != null)
+        {
+            ulong inBase = (ulong)chain.commitCount + chain.commitsInBase;
+
+            // Positions are 31 bits: the high bit of a parent position marks the extra edge list
+            if (inBase + this.commitCount > int.MaxValue)
+            {
+                return false;
+            }
+
+            this.commitsInBase = (uint)inBase;
+        }
+
+        this.baseGraph = chain;
+        return true;
     }
 
     internal void Validate()
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
+        ObjectDisposedException.ThrowIf(this.closed, this);
 
         if (this.graphMap == null)
             return;
         
         int checksumSize = this.oidType.HashSize;
 
-        if (this.graphMap.Capacity < checksumSize)
+        if (this.mapLength < checksumSize)
         {
             ThrowCommitGraphException("Map length too small!");
         }
 
         SHA256Hash actualChecksum = default; // Use the largest buffer
-        var stream = new UnmanagedMemoryStream(this.graphMap.SafeMemoryMappedViewHandle, 0, this.graphMap.Capacity - checksumSize);
+        using var stream = new UnmanagedMemoryStream(this.graphMap.SafeMemoryMappedViewHandle, this.graphMap.PointerOffset, this.mapLength - checksumSize);
 
         int hashSize;
         switch (this.oidType)
@@ -177,14 +333,57 @@ internal sealed class GitCommitGraphFile : IDisposable
         }
     }
 
-    internal unsafe GitOdbPrefixResult TryFindPrefixEntry(in GitObjectID prefixId, ushort prefixLength, out GitCommitGraph.Entry? entry)
+    /// <summary>
+    /// Finds the entry for an object over every layer of a chain, tip first.
+    /// </summary>
+    internal GitOdbPrefixResult TryFindPrefixEntry(in GitObjectID prefixId, ushort prefixLength, out GitCommitGraph.Entry? entry)
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
+        ObjectDisposedException.ThrowIf(this.closed, this);
 
-        int oidSize = this.oidType.HashSize;
         int hexSize = this.oidType.HexSize;
 
         ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, hexSize);
+
+        entry = null;
+
+        for (var layer = this; layer != null; layer = layer.baseGraph)
+        {
+            var result = layer.TryFindPrefixEntryInLayer(in prefixId, prefixLength, out var found);
+
+            if (result == GitOdbPrefixResult.Ambiguous)
+            {
+                entry = null;
+                return result;
+            }
+
+            if (result != GitOdbPrefixResult.Found)
+            {
+                continue;
+            }
+
+            // A full ID is in one layer only; a prefix may match commits of several
+            if (prefixLength == hexSize)
+            {
+                entry = found;
+                return result;
+            }
+
+            if (entry != null && !GitObjectID.Equals(in entry.CommitOid, in found!.CommitOid))
+            {
+                entry = null;
+                return GitOdbPrefixResult.Ambiguous;
+            }
+
+            entry = found;
+        }
+
+        return entry != null ? GitOdbPrefixResult.Found : GitOdbPrefixResult.NotFound;
+    }
+
+    private unsafe GitOdbPrefixResult TryFindPrefixEntryInLayer(in GitObjectID prefixId, ushort prefixLength, out GitCommitGraph.Entry? entry)
+    {
+        int oidSize = this.oidType.HashSize;
+        int hexSize = this.oidType.HexSize;
 
         if (this.graphMap == null)
         {
@@ -243,27 +442,71 @@ internal sealed class GitCommitGraphFile : IDisposable
         }
     }
 
+    /// <summary>
+    /// Gets a parent of an entry. Called on the tip of a chain, a parent can be in any layer: parent positions are global.
+    /// </summary>
+    /// <exception cref="GitObjectDatabaseException">The parent position is out of range.</exception>
     internal unsafe GitCommitGraph.Entry EntryParent(GitCommitGraph.Entry entry, uint n)
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
+        ObjectDisposedException.ThrowIf(this.closed, this);
 
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(n, (uint)entry.ParentCount);
 
-        var handle = this.graphMap.SafeMemoryMappedViewHandle;
+        uint position;
+
+        if (n == 0 || (n == 1 && entry.ParentCount == 2))
+        {
+            position = (uint)entry.ParentIndices[(int)n];
+        }
+        else
+        {
+            // The extra edge list is the one of the layer holding the entry
+            var layer = entry.Layer;
+            var handle = layer.graphMap!.SafeMemoryMappedViewHandle;
+
+            byte* pointer = null;
+            handle.AcquirePointer(ref pointer);
+
+            try
+            {
+                pointer += layer.graphMap.PointerOffset;
+
+                position = Utilities.ReadUInt32BigEndianFromPointer(
+                    (uint*)(pointer + layer.extraEdgeListOffset) + entry.ExtraParentsIndex + n - 1) & 0x7fffffff;
+            }
+            finally
+            {
+                handle.ReleasePointer();
+            }
+        }
+
+        return this.GetByPosition(position);
+    }
+
+    /// <summary>
+    /// Finds the entry at a global position of the chain whose tip this is.
+    /// </summary>
+    private unsafe GitCommitGraph.Entry GetByPosition(uint position)
+    {
+        if ((ulong)position >= (ulong)this.commitsInBase + this.commitCount)
+        {
+            ThrowCommitGraphException($"Invalid parent position {position}!");
+        }
+
+        var layer = this;
+        while (position < layer.commitsInBase)
+        {
+            layer = layer.baseGraph!;
+        }
+
+        var handle = layer.graphMap!.SafeMemoryMappedViewHandle;
 
         byte* pointer = null;
         handle.AcquirePointer(ref pointer);
 
         try
         {
-            pointer += this.graphMap.PointerOffset;
-
-            uint parentIndex = n == 0 || (n == 1 && entry.ParentCount == 2)
-                ? (uint)entry.ParentIndices[(int)n]
-                : Utilities.ReadUInt32BigEndianFromPointer(
-                    (uint*)(pointer + this.extraEdgeListOffset) + entry.ExtraParentsIndex + n - 1) & 0x7fffffff;
-            
-            return this.GetByIndex(pointer, parentIndex);
+            return layer.GetByIndex(pointer + layer.graphMap.PointerOffset, position - layer.commitsInBase);
         }
         finally
         {
@@ -280,7 +523,7 @@ internal sealed class GitCommitGraphFile : IDisposable
 
         commitDataPointer += (nuint)index * (oidSize + 4 * sizeof(uint));
 
-        var entry = new GitCommitGraph.Entry();
+        var entry = new GitCommitGraph.Entry { Layer = this };
 
         entry.TreeOid = new GitObjectID(this.oidType, new ReadOnlySpan<byte>(commitDataPointer, (int)oidSize));
         entry.ParentIndices[0] = (int)Utilities.ReadUInt32BigEndianFromPointer(commitDataPointer + oidSize);
@@ -344,11 +587,25 @@ internal sealed class GitCommitGraphFile : IDisposable
 
         uint signature = BitConverter.IsLittleEndian ? BinaryPrimitives.ReverseEndianness(header->Signature) : header->Signature;
 
-        if (signature != CGSignature
-            || header->Version != Version
-            || header->ObjectIdVersion != ObjectIdVersion)
+        if (signature != CGSignature || header->Version != Version)
         {
             ThrowCommitGraphException("Unsupported Commit Graph version!");
+        }
+
+        // The hash version must match the repository's: 1 = SHA-1, 2 = SHA-256
+        byte expectedHashVersion = this.oidType.HashVersion;
+        if (header->ObjectIdVersion != expectedHashVersion)
+        {
+            ThrowCommitGraphException($"Hash version {header->ObjectIdVersion} does not match version {expectedHashVersion}!");
+        }
+
+        // Base graphs only exist in a commit-graph chain, whose parent positions span the base layers, so a file on its own
+        // with base graphs is rejected. In a chain, the BASE chunk is checked against the chain file instead (TryAttachBase).
+        this.baseGraphFiles = header->BaseGraphFiles;
+
+        if (header->BaseGraphFiles != 0 && !this.chainLayer)
+        {
+            ThrowCommitGraphException("Base graphs are only supported in a commit-graph chain!");
         }
 
         int chunkCount = header->Chunks;
@@ -369,12 +626,13 @@ internal sealed class GitCommitGraphFile : IDisposable
 
         byte* chunkHeader = data + sizeof(CommitGraphHeader);
 
-        InlineArray5<CommitGraphChunk> chunks = default;
+        InlineArray6<CommitGraphChunk> chunks = default;
         const int oidFanoutIndex = 0;
         const int oidLookupIndex = 1;
         const int commitDataIndex = 2;
         const int extraEdgeListIndex = 3;
         const int unsupportedIndex = 4;
+        const int baseGraphsIndex = 5;
 
         int lastChunkIndex = -1;
 
@@ -388,7 +646,8 @@ internal sealed class GitCommitGraphFile : IDisposable
                 ThrowCommitGraphException("Chunks are non-monotonic!");
             }
 
-            if (chunkOffset >= trailerOffset)
+            // Like git, an empty chunk may end at the trailer (a graph without commits)
+            if (chunkOffset > trailerOffset)
             {
                 ThrowCommitGraphException("Chunks extend beyond the checksum trailer!");
             }
@@ -406,8 +665,9 @@ internal sealed class GitCommitGraphFile : IDisposable
                 OidLookupId => oidLookupIndex,
                 CommitDataId => commitDataIndex,
                 ExtraEdgeListId => extraEdgeListIndex,
-                BloomFilterDataId or BloomFilterIndexId or GenerationDataId or GenerationDataOverflowId or BaseGraphsListId => unsupportedIndex,
-                _ => throw new GitObjectDatabaseException("Invalid commit graph file: Unrecognized chunk ID!")
+                BaseGraphsListId => baseGraphsIndex,
+                // Chunks that aren't used, including unknown ones and Bloom filters, are ignored, as git ignores them
+                _ => unsupportedIndex
             };
 
             chunks[chunkIndex].Offset = chunkOffset;
@@ -420,6 +680,17 @@ internal sealed class GitCommitGraphFile : IDisposable
         this.ParseOidLookup(data, ref chunks[oidLookupIndex]);
         this.ParseCommitData(data, ref chunks[commitDataIndex]);
         this.ParseExtraEdgeList(data, ref chunks[extraEdgeListIndex]);
+
+        if (chunks[baseGraphsIndex].Offset != 0)
+        {
+            if (!this.chainLayer)
+            {
+                ThrowCommitGraphException("Base graphs are only supported in a commit-graph chain!");
+            }
+
+            this.baseGraphsOffset = chunks[baseGraphsIndex].Offset;
+            this.baseGraphsLength = chunks[baseGraphsIndex].Length;
+        }
     }
 
     private unsafe void ParseOidFanout(byte* data, ref CommitGraphChunk chunkOidFanout)
@@ -513,7 +784,7 @@ internal sealed class GitCommitGraphFile : IDisposable
 
     public bool NeedsRefresh(string fileName)
     {
-        ObjectDisposedException.ThrowIf(this.disposed, this);
+        ObjectDisposedException.ThrowIf(this.closed, this);
 
         try
         {
@@ -521,7 +792,7 @@ internal sealed class GitCommitGraphFile : IDisposable
 
             long length = RandomAccess.GetLength(handle);
 
-            if (length != this.graphMap?.Capacity)
+            if (this.graphMap == null || length != this.mapLength)
                 return true;
 
             SHA256Hash checksum = default;
@@ -578,27 +849,5 @@ internal sealed class GitCommitGraphFile : IDisposable
     {
         public long Offset;
         public uint Length;
-    }
-
-    internal sealed class PackedCommit
-    {
-        public uint Index;
-        public GitObjectID CommitId;
-        public GitObjectID TreeId;
-        public uint Generation;
-        public long CommitTime;
-        public ImmutableArray<GitObjectID> Parents;
-        public ImmutableArray<uint> ParentIndices;
-
-        public static PackedCommit FromCommit(GitCommit commit)
-        {
-            return new PackedCommit()
-            {
-                Parents = commit.Parents, // ImmutableArray, content won't change. GC will handle freeing.
-                CommitId = commit.ObjectID,
-                TreeId = commit.TreeId,
-                CommitTime = commit.CommitTime.ToUnixTimeSeconds()
-            };
-        }
     }
 }

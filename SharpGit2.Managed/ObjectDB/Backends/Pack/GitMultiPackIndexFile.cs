@@ -19,7 +19,6 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable, IReadGated
 {
     private const uint MidxSignature = 0x4d494458; // "MIDX"
     private const int MidxVersion = 1;
-    private const int MidxObjectIdVersion = 1;
 
     private const uint MidxPackFileNamesId = 0x504e414d; // "PNAM"
     private const uint MidxOidFanoutId = 0x4f494446; // "OIDF"
@@ -215,7 +214,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable, IReadGated
 
             if (header.Signature != MidxSignature
                 || header.Version != MidxVersion
-                || header.ObjectIDVersion != MidxObjectIdVersion)
+                || header.ObjectIDVersion != this.OidType.HashVersion) // git: 2 for SHA-256
             {
                 throw new GitObjectDatabaseException("Unsupported multi-pack index version!");
             }
@@ -711,7 +710,7 @@ internal sealed unsafe class GitMultiPackIndexFile : IDisposable, IReadGated
             {
                 Signature = MidxSignature,
                 Version = MidxVersion,
-                ObjectIDVersion = MidxObjectIdVersion,
+                ObjectIDVersion = this.OidType.HashVersion,
                 BaseMidxFiles = 0,
                 Chunks = 4,
                 PackFiles = (uint)this.Packs.Count

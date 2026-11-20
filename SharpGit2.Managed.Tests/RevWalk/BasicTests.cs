@@ -290,15 +290,31 @@ public class BasicTests : SharpGit2RepositoryTestBase
         this.AssertWalkOnly(CommitSortingSegment);
     }
 
+    // Symmetric differences (A...B) aren't implemented here; the expected result follows git.
     [Fact]
     public void PushRangeMergeBase()
     {
         this.SetupWalk();
 
         this.walk.Reset();
-        this.walk.Sorting(GitRevWalk.SortType.None);
+        this.walk.Sorting(GitRevWalk.SortType.Time);
+        this.walk.PushRange("HEAD...HEAD~2");
 
-        Assert.Throws<GitInvalidRevSpecException>(() => this.walk.PushRange("HEAD...HEAD~2"));
+        // $ git rev-list HEAD...HEAD~2
+        string[] expected =
+        [
+            "a65fedf39aefe402d3bb6e24df4d4f5fe4547750",
+            "be3563ae3f795b2b4353bcce3a527ad0a4f7f644",
+            "c47800c7266a2be04c571c04d5a6614691ea99bd",
+        ];
+
+        var result = new List<string>();
+        while (this.walk.Next(out var id))
+        {
+            result.Add(id.ToString());
+        }
+
+        Assert.Equal(expected, result);
     }
 
     [Fact]

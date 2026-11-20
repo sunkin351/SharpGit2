@@ -362,6 +362,20 @@ internal static partial class Utilities
                 _ => throw new ArgumentOutOfRangeException(nameof(type))
             };
         }
+
+        /// <summary>
+        /// The hash version byte in commit-graph and multi-pack-index headers: 1 for SHA-1, 2 for SHA-256.
+        /// </summary>
+        public byte HashVersion
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => type switch
+            {
+                GitObjectIDType.SHA1 => 1,
+                GitObjectIDType.SHA256 => 2,
+                _ => throw new ArgumentOutOfRangeException(nameof(type))
+            };
+        }
     }
 
     private sealed class StringBuilderSegment : ReadOnlySequenceSegment<char>

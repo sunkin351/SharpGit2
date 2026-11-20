@@ -122,6 +122,49 @@ public sealed class PackMidxTests : SharpGit2RepositoryTestBase
         Assert.Equal(File.ReadAllBytes(MidxPath), midx.ToArray());
     }
 
+    // Written by git 2.56: git uses hash version 2 for SHA-256, and its SHA-1 output for testrepo.git is identical
+    // to the existing fixture.
+    private static readonly string Sha256MidxPath = Fixture("midx/testrepo_256.git/multi-pack-index");
+
+    [Fact]
+    public void Sha256Parse()
+    {
+        using var midx = new GitMultiPackIndexFile(Sha256MidxPath, GitObjectIDType.SHA256);
+
+        var id = GitObjectID.Parse("2d851572773ae43b2bb09543fea4f36091522c46c0a9c494bded5cb3d0f302e1", GitObjectIDType.SHA256);
+        Assert.Equal(GitOdbPrefixResult.Found, midx.FindEntry(in id, 64, out var entry));
+        Assert.NotNull(entry);
+        Assert.Equal(id, entry.Id);
+        Assert.Equal("pack-b87f1f214098b19ce092afb9ef6e7643653c03e7f91faa27b767e3eb8225f0f6.idx", midx.PackFileNames[entry.PackIndex]);
+        Assert.Equal(1640u, midx.ObjectCount);
+    }
+
+    [Fact]
+    public void Sha256Writer()
+    {
+        using var writer = new GitMultiPackIndexFile.Writer(Fixture("testrepo_256.git/objects/pack"), GitObjectIDType.SHA256);
+
+        foreach (string idx in Directory.EnumerateFiles(Fixture("testrepo_256.git/objects/pack"), "*.idx"))
+        {
+            writer.Add(Path.GetFileName(idx));
+        }
+
+        using var midx = new MemoryStream();
+        writer.Dump(midx);
+
+        byte[] bytes = midx.ToArray();
+        Assert.Equal(2, bytes[5]);
+        Assert.Equal(File.ReadAllBytes(Sha256MidxPath), bytes);
+    }
+
+    [Fact]
+    public void HashVersionMustMatch()
+    {
+        // A SHA-256 multi-pack-index isn't read as SHA-1 (git rejects it too)
+        var ex = Assert.Throws<GitObjectDatabaseException>(() => new GitMultiPackIndexFile(Sha256MidxPath, GitObjectIDType.SHA1));
+        Assert.Contains("version", ex.Message);
+    }
+
     [Fact]
     public async Task OdbCreate()
     {

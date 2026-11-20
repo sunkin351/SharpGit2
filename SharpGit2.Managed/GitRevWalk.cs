@@ -1,7 +1,9 @@
 using JetBrains.Annotations;
 
+using SharpGit2.Managed.Attributes;
 using SharpGit2.Managed.CommitGraph;
 using SharpGit2.Managed.Internal;
+using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed;
 
@@ -47,6 +49,14 @@ public sealed class GitRevWalk
 
     private HidePredicate? hideCallback;
 
+    private GitPathspec? pathspec;
+
+    /// <summary>
+    /// Whether every pattern of <see cref="pathspec"/> is a plain path, so a commit can be compared with its parents
+    /// by looking those paths up instead of comparing the trees.
+    /// </summary>
+    private bool pathspecExact;
+
     public GitRevWalk(GitRepository repository)
     {
         ArgumentNullException.ThrowIfNull(repository);
@@ -57,7 +67,7 @@ public sealed class GitRevWalk
     /// <summary>
     /// Clears the pushed and hidden commits, the sorting and the walk state.
     /// </summary>
-    /// <remarks>The hide callback stays set.</remarks>
+    /// <remarks>The hide callback and the pathspec stay set.</remarks>
     public void Reset()
     {
         foreach (var commit in this.commits.Values)
@@ -68,6 +78,9 @@ public sealed class GitRevWalk
             commit.Uninteresting = false;
             commit.Added = false;
             commit.Flags = 0;
+            commit.Bottom = false;
+            commit.TreeSame = false;
+            commit.SimplifiedParent = null;
         }
 
         this.iteratorTime.Clear();
@@ -156,9 +169,16 @@ public sealed class GitRevWalk
     }
 
     /// <summary>
-    /// Pushes and hides the two ends of a range like "a..b" (show what is in b but not in a).
+    /// Pushes and hides the ends of a range: "a..b" shows what is in b but not in a, and the symmetric difference
+    /// "a...b" shows what is in either a or b but not in both. An empty side means HEAD.
     /// </summary>
+    /// <remarks>
+    /// A symmetric range ("a...b") follows git: every merge base of a and b is hidden, then both are pushed. Without a
+    /// common ancestor, everything reachable from either side is shown. Which side a commit came from (git's
+    /// <c>--left-right</c>) isn't recorded.
+    /// </remarks>
     /// <exception cref="GitInvalidRevSpecException"><paramref name="range"/> is not a range.</exception>
+    /// <exception cref="GitInvalidObjectException">An end of the range is not a committish.</exception>
     public void PushRange(string range)
     {
         ArgumentNullException.ThrowIfNull(range);
@@ -170,14 +190,27 @@ public sealed class GitRevWalk
             throw new GitInvalidRevSpecException("Invalid revspec: range not provided");
         }
 
-        if ((revSpec.Flags & GitRevSpecFlags.MergeBase) != 0)
+        if ((revSpec.Flags & GitRevSpecFlags.MergeBase) == 0)
         {
-            // TODO: support "<commit>...<commit>"
-            throw new GitInvalidRevSpecException("Symmetric differences not implemented in revwalk");
+            this.PushCommit(in revSpec.From.Oid, true, false, false);
+            this.PushCommit(in revSpec.To.Oid, false, false, false);
+            return;
         }
 
-        this.PushCommit(in revSpec.From.Oid, true, false, false);
-        this.PushCommit(in revSpec.To.Oid, false, false, false);
+        var from = PeelToCommit(revSpec.From);
+        var to = PeelToCommit(revSpec.To);
+
+        foreach (var mergeBase in this.Repository.FindMergeBases(in from, in to))
+        {
+            this.PushCommit(in mergeBase, true, false, false);
+        }
+
+        this.PushCommit(in from, false, false, false);
+        this.PushCommit(in to, false, false, false);
+
+        static GitObjectID PeelToCommit(GitObject obj) => obj.TryPeel(GitObjectType.Commit, out var commit)
+            ? commit.Oid
+            : throw new GitInvalidObjectException($"Object '{obj.Oid}' is not a committish!");
     }
 
     /// <summary>
@@ -234,6 +267,37 @@ public sealed class GitRevWalk
         {
             this.limited = true;
         }
+    }
+
+    /// <summary>
+    /// Only returns the commits that change a path matching <paramref name="pathspec"/>, simplifying history like
+    /// <c>git log -- &lt;paths&gt;</c>, or removes the filter when null (or empty). Changing it during a walk resets
+    /// the walk.
+    /// </summary>
+    /// <remarks>
+    /// Follows git's default history simplification: a commit is shown when it differs from its parent in the matching
+    /// paths (a root commit, when it has any of them). When a merge has the same content for those paths as one of its
+    /// parents, it is hidden and only that parent is followed, so side branches whose changes didn't make it into the
+    /// merge are not shown. A merge that differs from all of its parents is shown. Renames are not followed.<br/>
+    /// The pathspec is matched like <see cref="GitPathspec.MatchesPath"/> with the default flags, and stays set when
+    /// the walk is reset.
+    /// </remarks>
+    public void SetPathspec(GitPathspec? pathspec)
+    {
+        if (this.walking)
+        {
+            this.Reset();
+        }
+
+        if (pathspec == null || pathspec.IsEmpty)
+        {
+            this.pathspec = null;
+            return;
+        }
+
+        this.pathspec = pathspec;
+        this.pathspecExact = IsExactPathspec(pathspec);
+        this.limited = true;
     }
 
     /// <summary>
@@ -321,6 +385,7 @@ public sealed class GitRevWalk
         if (uninteresting)
         {
             this.limited = true;
+            commit.Bottom = true;
         }
         else
         {
@@ -419,7 +484,7 @@ public sealed class GitRevWalk
                 while (this.iteratorTime.Pop() is { } next)
                 {
                     // A queued commit may be hidden after it was added to the list
-                    if (!next.Uninteresting)
+                    if (!next.Uninteresting && !next.TreeSame)
                     {
                         return next;
                     }
@@ -445,8 +510,9 @@ public sealed class GitRevWalk
     {
         while (this.GetRevision(ref list) is { } next)
         {
-            // A queued commit may be hidden after it was added to the list
-            if (!next.Uninteresting)
+            // A queued commit may turn uninteresting later. TREESAME commits stay in the limited list (for the topological sort)
+            // but are not shown, like git.
+            if (!next.Uninteresting && !next.TreeSame)
             {
                 return next;
             }
@@ -555,10 +621,18 @@ public sealed class GitRevWalk
             return;
         }
 
-        // An interesting commit is what gets shown, so options such as first-parent apply here
-        for (int i = 0; i < commit.OutDegree; i++)
+        // An interesting commit: first simplify the history, finding the parent with no pathspec differences if there is one
+        if (this.pathspec != null)
         {
-            var p = commit.Parents![i];
+            this.TryToSimplifyCommit(commit);
+        }
+
+        // First-parent and similar options apply here, since these are the commits that get shown
+        int parentCount = WalkedParentCount(commit);
+
+        for (int i = 0; i < parentCount; i++)
+        {
+            var p = WalkedParent(commit, i);
 
             GitCommitList.Parse(this, p);
 
@@ -578,6 +652,287 @@ public sealed class GitRevWalk
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// The number of parents the walk follows: just the simplified one, if pathspec simplification chose one.
+    /// </summary>
+    private static int WalkedParentCount(GitCommitListNode commit) =>
+        commit.SimplifiedParent != null ? 1 : commit.OutDegree;
+
+    private static GitCommitListNode WalkedParent(GitCommitListNode commit, int index) =>
+        commit.SimplifiedParent ?? commit.Parents![index];
+
+    /// <summary>
+    /// Whether a commit is relevant to the walk: an interesting commit, or a commit the caller hid.
+    /// </summary>
+    private static bool IsRelevant(GitCommitListNode commit) => !commit.Uninteresting || commit.Bottom;
+
+    /// <summary>
+    /// Marks the commit TREESAME when it doesn't change the pathspec, and follows only a relevant parent it is TREESAME to.
+    /// This is git's default history simplification: dense history, without <c>--show-pulls</c> or <c>--remove-empty</c>.
+    /// </summary>
+    /// <remarks>
+    /// Git rewrites the parents of the commit to the chosen parent; here that is kept in
+    /// <see cref="GitCommitListNode.SimplifiedParent"/> instead, so the cached commits keep their real parents after a
+    /// reset.
+    /// </remarks>
+    private void TryToSimplifyCommit(GitCommitListNode commit)
+    {
+        var tree = this.CommitTree(commit);
+
+        if (commit.OutDegree == 0)
+        {
+            // A root commit is compared with an empty tree, as if its missing first parent were the empty tree
+            if (!this.TreesDiffer(null, tree))
+            {
+                commit.TreeSame = true;
+            }
+
+            return;
+        }
+
+        bool relevantChange = false, irrelevantChange = false;
+        int relevantParents = 0;
+
+        for (int i = 0; i < commit.OutDegree; i++)
+        {
+            var p = commit.Parents![i];
+
+            if (IsRelevant(p))
+            {
+                relevantParents++;
+            }
+
+            // With first-parent only, don't compare with later parents: a side branch that brought in all the pathspec changes
+            // must not pull the traversal off the first-parent chain.
+            if (i == 1 && this.firstParent)
+            {
+                break;
+            }
+
+            GitCommitList.Parse(this, p);
+
+            if (!this.TreesDiffer(this.CommitTree(p), tree))
+            {
+                if (!IsRelevant(p))
+                {
+                    // Even if an uninteresting side branch of a merge brought in all the changes in the pathspec, the merge's other
+                    // parents still matter, so keep going.
+                    continue;
+                }
+
+                commit.SimplifiedParent = p;
+                commit.TreeSame = true;
+                return;
+            }
+
+            if (IsRelevant(p))
+            {
+                relevantChange = true;
+            }
+            else
+            {
+                irrelevantChange = true;
+            }
+        }
+
+        // For merges, irrelevant parents can't make a commit not TREESAME. If there are relevant parents, only they decide it;
+        // only when every parent is irrelevant do they decide it.
+        if (relevantParents != 0 ? !relevantChange : !irrelevantChange)
+        {
+            commit.TreeSame = true;
+        }
+    }
+
+    private GitTree CommitTree(GitCommitListNode commit) =>
+        this.Repository.Objects.LookupTree(in this.Repository.Objects.LookupCommit(in commit.Oid).TreeId);
+
+    /// <summary>
+    /// Whether a path matching the pathspec differs between <paramref name="oldTree"/> (null for the empty tree) and
+    /// <paramref name="newTree"/>. Adding, removing or changing a matching file (content or mode) is a difference, as in git.
+    /// </summary>
+    private bool TreesDiffer(GitTree? oldTree, GitTree newTree)
+    {
+        if (oldTree != null && oldTree.Oid == newTree.Oid)
+        {
+            return false;
+        }
+
+        if (!this.pathspecExact)
+        {
+            return this.SubtreesDiffer(oldTree, newTree, "");
+        }
+
+        // Plain paths are looked up in the trees instead of comparing whole trees. A path matches itself and everything
+        // below it, so the entries at the path decide.
+        foreach (ref readonly var match in this.pathspec!.Patterns)
+        {
+            GitTreeEntry? oldEntry = null;
+
+            if (oldTree != null && !oldTree.TryGetEntryByPath(match.Pattern, out oldEntry))
+            {
+                oldEntry = null;
+            }
+
+            if (!newTree.TryGetEntryByPath(match.Pattern, out var newEntry))
+            {
+                newEntry = null;
+            }
+
+            if (oldEntry == null || newEntry == null)
+            {
+                var entry = oldEntry ?? newEntry;
+
+                // A tree with no files in it adds or removes nothing
+                if (entry != null
+                    && (!entry.IsTree
+                        || this.SubtreesDiffer(null, this.Repository.Objects.LookupTree(in entry.Oid), match.Pattern + "/")))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (oldEntry.Oid != newEntry.Oid || oldEntry.FileModeRaw != newEntry.FileModeRaw)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Compares two (sub)trees, stopping at the first difference in a file matching the pathspec, like git's quick
+    /// pathspec-limited tree diff. Unchanged subtrees, and subtrees outside the pathspec's prefix, are skipped.
+    /// </summary>
+    /// <param name="basePath">The path of the trees, empty or ending in '/'.</param>
+    private bool SubtreesDiffer(GitTree? oldTree, GitTree? newTree, string basePath)
+    {
+        if (newTree != null)
+        {
+            for (int i = 0; i < newTree.EntryCount; i++)
+            {
+                var entry = newTree[i];
+                var oldEntry = oldTree?.GetByName(entry.FileNameBytes.AsSpan());
+                string path = basePath + entry.FileName;
+
+                if (oldEntry != null && oldEntry.IsTree == entry.IsTree)
+                {
+                    if (oldEntry.Oid == entry.Oid && oldEntry.FileModeRaw == entry.FileModeRaw)
+                    {
+                        continue;
+                    }
+
+                    if (entry.IsTree)
+                    {
+                        if (this.CouldMatchBelow(path)
+                            && this.SubtreesDiffer(
+                                this.Repository.Objects.LookupTree(in oldEntry.Oid),
+                                this.Repository.Objects.LookupTree(in entry.Oid),
+                                path + "/"))
+                        {
+                            return true;
+                        }
+
+                        continue;
+                    }
+
+                    if (this.pathspec!.Match(path, false, false, out _, out _))
+                    {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                // Added, or replaced by something of another kind (file <-> directory)
+                if (this.EntryMatches(entry, path))
+                {
+                    return true;
+                }
+            }
+        }
+
+        if (oldTree != null)
+        {
+            for (int i = 0; i < oldTree.EntryCount; i++)
+            {
+                var entry = oldTree[i];
+                var newEntry = newTree?.GetByName(entry.FileNameBytes.AsSpan());
+
+                // Entries in both trees were compared above
+                if (newEntry != null && newEntry.IsTree == entry.IsTree)
+                {
+                    continue;
+                }
+
+                if (this.EntryMatches(entry, basePath + entry.FileName))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether an added or removed entry has a file matching the pathspec (itself, or one below it for a tree).
+    /// </summary>
+    private bool EntryMatches(GitTreeEntry entry, string path)
+    {
+        if (!entry.IsTree)
+        {
+            return this.pathspec!.Match(path, false, false, out _, out _);
+        }
+
+        return this.CouldMatchBelow(path)
+            && this.SubtreesDiffer(null, this.Repository.Objects.LookupTree(in entry.Oid), path + "/");
+    }
+
+    /// <summary>
+    /// Whether a path below the directory <paramref name="directory"/> can match: every match starts with the
+    /// pathspec's prefix.
+    /// </summary>
+    private bool CouldMatchBelow(string directory)
+    {
+        string? prefix = this.pathspec!.Prefix;
+
+        if (prefix == null)
+        {
+            return true;
+        }
+
+        // Either the directory is inside the prefix, or the prefix goes on inside the directory
+        return directory.Length + 1 <= prefix.Length
+            ? prefix.StartsWith(directory, StringComparison.Ordinal) && prefix[directory.Length] == '/'
+            : directory.StartsWith(prefix, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether every pattern is a plain path (no wildcards, negation, escapes or directory-only marker), which
+    /// matches exactly the path and everything below it.
+    /// </summary>
+    private static bool IsExactPathspec(GitPathspec pathspec)
+    {
+        const GitAttributeFNMatchFlags notExact = GitAttributeFNMatchFlags.HasWild | GitAttributeFNMatchFlags.Negate
+            | GitAttributeFNMatchFlags.Directory | GitAttributeFNMatchFlags.MatchAll;
+
+        foreach (ref readonly var match in pathspec.Patterns)
+        {
+            if ((match.Flags & notExact) != 0
+                || match.Pattern.Length == 0
+                || match.Pattern[0] == '/'
+                || match.Pattern.Contains('\\'))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -678,9 +1033,11 @@ public sealed class GitRevWalk
         // Count how many children each commit has, within the list only (in-degree of 1). A hidden parent is left alone.
         for (var ll = list; ll != null; ll = ll.Next)
         {
-            for (int i = 0; i < ll.Item.OutDegree; ++i)
+            int parentCount = WalkedParentCount(ll.Item);
+
+            for (int i = 0; i < parentCount; ++i)
             {
-                var parent = ll.Item.Parents![i];
+                var parent = WalkedParent(ll.Item, i);
                 if (parent.InDegree != 0)
                 {
                     parent.InDegree++;
@@ -708,9 +1065,11 @@ public sealed class GitRevWalk
 
         while (queue.Pop() is { } next)
         {
-            for (int i = 0; i < next.OutDegree; ++i)
+            int parentCount = WalkedParentCount(next);
+
+            for (int i = 0; i < parentCount; ++i)
             {
-                var parent = next.Parents![i];
+                var parent = WalkedParent(next, i);
                 if (parent.InDegree == 0)
                 {
                     continue;
@@ -752,6 +1111,12 @@ public sealed class GitRevWalk
         if (!this.didPush)
         {
             return false;
+        }
+
+        // The walk is limited whenever a pathspec is set, including after a reset, which keeps the pathspec
+        if (this.pathspec != null)
+        {
+            this.limited = true;
         }
 
         // This is convoluted, but it keeps the order of the commits. That order matters most when PushGlob is used with
