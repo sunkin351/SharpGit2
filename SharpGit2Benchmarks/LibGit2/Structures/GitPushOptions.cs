@@ -8,5 +8,6 @@ namespace SharpGit2Benchmarks.LibGit2.Native
         public GitProxyOptions ProxyOptions;
         public GitRemoteRedirectType FollowRedirects;
         public GitStringArray CustomHeaders;
+        public GitStringArray RemotePushOptions;
     }
 }

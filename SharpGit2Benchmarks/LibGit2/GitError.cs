@@ -166,4 +166,19 @@ public enum GitError : int
     /// The operation timed out
     /// </summary>
     TimeOut = -37,
+
+    /// <summary>
+    /// There were no changes
+    /// </summary>
+    Unchanged = -38,
+
+    /// <summary>
+    /// An option is not supported
+    /// </summary>
+    NotSupported = -39,
+
+    /// <summary>
+    /// The subject is read-only
+    /// </summary>
+    ReadOnly = -40,
 }

@@ -365,7 +365,8 @@ public enum GitConfigLevel
     XDG = 3,
     Global = 4,
     Local = 5,
-    App = 6
+    Worktree = 6,
+    App = 7
 }
 
 public enum GitConfigMapType
@@ -1403,6 +1404,7 @@ public enum GitRepositoryItemType
     Logs,
     Modules,
     WorkTrees,
+    WorkTreeConfig,
     _Last
 }
 

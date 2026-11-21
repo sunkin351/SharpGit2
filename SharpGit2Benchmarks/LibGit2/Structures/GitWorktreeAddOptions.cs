@@ -12,7 +12,11 @@ namespace SharpGit2Benchmarks.LibGit2.Native
         /// </summary>
         public int Lock;
 
-        //public int CheckoutExisting;
+        /// <summary>
+        /// Allow checkout of existing branch matching worktree name
+        /// </summary>
+        public int CheckoutExisting;
+
         /// <summary>
         /// Reference to use for the new worktree HEAD
         /// </summary>

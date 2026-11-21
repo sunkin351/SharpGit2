@@ -492,7 +492,7 @@ public static unsafe partial class GitNativeApi
     /// </summary>
     /// <param name="remote"></param>
     /// <param name="callbacks"></param>
-    /// <param name="update_fetchhead"></param>
+    /// <param name="update_flags">the <see cref="GitRemoteUpdateFlags"/> for these tips</param>
     /// <param name="download_tags"></param>
     /// <param name="reflog_message"></param>
     /// <returns>0 on success, or an error code</returns>
@@ -501,7 +501,7 @@ public static unsafe partial class GitNativeApi
     public static partial GitError git_remote_update_tips(
         Git2.Remote* remote,
         GitRemoteCallbacks* callbacks,
-        int update_fetchhead,
+        GitRemoteUpdateFlags update_flags,
         GitRemoteAutoTagOption download_tags,
         string? reflog_message);
 

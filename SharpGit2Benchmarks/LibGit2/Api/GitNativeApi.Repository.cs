@@ -663,4 +663,19 @@ public static unsafe partial class GitNativeApi
     [LibraryImport(Git2.LibraryName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial GitError git_repository_wrap_odb(Git2.Repository** repository_out, Git2.ObjectDatabase* odb);
+
+    /// <summary>
+    /// Gets the parents of the next commit, given the current repository state.
+    /// </summary>
+    /// <param name="commits">a <c>git_commitarray</c> that will contain the commit parents; free with <see cref="git_commitarray_dispose"/></param>
+    /// <param name="repository">the repository</param>
+    /// <returns>0 on success, or an error code</returns>
+    /// <remarks>
+    /// Generally, this is the HEAD commit, except when performing a merge, in which case it is two or more commits.
+    /// <br/><br/>
+    /// Native Signature: <c>int git_repository_commit_parents(git_commitarray *commits, git_repository *repo)</c>
+    /// </remarks>
+    [LibraryImport(Git2.LibraryName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial GitError git_repository_commit_parents(GitCommitArray* commits, Git2.Repository* repository);
 }

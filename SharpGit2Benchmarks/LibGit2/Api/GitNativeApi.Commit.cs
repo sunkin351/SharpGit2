@@ -447,4 +447,34 @@ public static unsafe partial class GitNativeApi
     [LibraryImport(Git2.LibraryName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial GitObjectID* git_commit_tree_id(Git2.Commit* commit);
+
+    /// <summary>
+    /// Commits the staged changes in the repository; this is a near analog to <c>git commit -m message</c>.
+    /// </summary>
+    /// <param name="id">pointer to store the new commit's object id</param>
+    /// <param name="repository">repository to commit changes in</param>
+    /// <param name="message">the commit message</param>
+    /// <param name="options">options for creating the commit</param>
+    /// <returns>0 on success, <see cref="GitError.Unchanged"/> if there were no changes to commit, or an error code</returns>
+    /// <remarks>
+    /// By default, empty commits are not allowed.
+    /// <br/><br/>
+    /// Native Signature: <c>int git_commit_create_from_stage(git_oid *id, git_repository *repo, const char *message, const git_commit_create_options *opts)</c>
+    /// </remarks>
+    [LibraryImport(Git2.LibraryName, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial GitError git_commit_create_from_stage(GitObjectID* id, Git2.Repository* repository, string message, GitCommitCreateOptions* options);
+
+    /// <summary>
+    /// Free the commits contained in a commit array.
+    /// </summary>
+    /// <param name="array">The git_commitarray that contains commits to free</param>
+    /// <remarks>
+    /// This does not free the <c>git_commitarray</c> itself, since the library will never allocate that object directly itself.
+    /// <br/><br/>
+    /// Native Signature: <c>void git_commitarray_dispose(git_commitarray *array)</c>
+    /// </remarks>
+    [LibraryImport(Git2.LibraryName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void git_commitarray_dispose(GitCommitArray* array);
 }

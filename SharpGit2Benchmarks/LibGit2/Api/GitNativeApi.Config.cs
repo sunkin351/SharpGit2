@@ -475,6 +475,22 @@ public static unsafe partial class GitNativeApi
     public static partial GitError git_config_open_global(Git2.Config** @out, Git2.Config* config);
 
     /// <summary>
+    /// Set the order in which writes are attempted across the configuration's levels.
+    /// </summary>
+    /// <param name="config">the configuration</param>
+    /// <param name="levels">the levels, in write priority order</param>
+    /// <param name="length">the number of entries in <paramref name="levels"/></param>
+    /// <returns>0 on success, or an error code</returns>
+    /// <remarks>
+    /// Writes, by default, occur in the highest priority level backend that is writable.
+    /// <br/><br/>
+    /// Native Signature: <c>int git_config_set_writeorder(git_config *cfg, git_config_level_t *levels, size_t len)</c>
+    /// </remarks>
+    [LibraryImport(Git2.LibraryName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial GitError git_config_set_writeorder(Git2.Config* config, GitConfigLevel* levels, nuint length);
+
+    /// <summary>
     /// Build a single-level focused config object from a multi-level one.
     /// </summary>
     /// <param name="out">The configuration instance to create</param>
