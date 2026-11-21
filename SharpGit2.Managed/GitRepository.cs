@@ -516,7 +516,25 @@ public sealed partial class GitRepository : IDisposable
     private string? GitDirectory;
     internal string? CommonDirectory;
 
+    /// <summary>
+    /// The namespace references are kept in (<c>refs/namespaces/&lt;name&gt;/</c>), from <c>GIT_NAMESPACE</c> or
+    /// <see cref="SetNamespace"/>; <see langword="null"/> for none.
+    /// </summary>
     public string? Namespace { get; private set; }
+
+    /// <summary>
+    /// Sets the namespace references are kept in, or clears it with <see langword="null"/>.
+    /// </summary>
+    /// <remarks>
+    /// The namespace is read when the reference database is opened, so it applies to a database opened
+    /// afterwards: set it before the first reference access. The reftable backend doesn't support namespaces and
+    /// throws <see cref="GitReferenceException"/> when it's opened with one.
+    /// </remarks>
+    /// <param name="namespace">A namespace like <c>foo</c> or <c>foo/bar</c> (nested namespaces).</param>
+    public void SetNamespace(string? @namespace)
+    {
+        this.Namespace = @namespace;
+    }
     public string? RepositoryPath => this.GitDirectory;
 
     public string? IdentityName { get; private set; }

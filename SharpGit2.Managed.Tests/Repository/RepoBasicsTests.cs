@@ -62,9 +62,47 @@ public class RepoGettersTests : SharpGit2RepositoryTestBase
     // The repository disposes only what it owns, see
     // RepositoryDatabaseOwnershipTests
 
-    [Fact(Skip = "git_repository_commit_parents is not ported")]
+    [Fact]
     public void CommitParents()
     {
+        const string FirstParent = "099fabac3a9ea935598528c27f866e34089c2eff";
+
+        // A commit in a new repository has no parents
+        this.CreateSandbox(nameof(RepoGettersTests), null);
+
+        using (var newRepo = GitRepository.InitRepository(Path.Combine(this.SandboxPath, "new_repo"), false))
+        {
+            Assert.Empty(newRepo.GetCommitParents());
+        }
+
+        this.CleanupSandbox();
+
+        // A standard commit has one parent
+        this.InitSandbox(nameof(RepoGettersTests), null, "testrepo");
+
+        var parents = this.Repository.GetCommitParents();
+
+        Assert.Equal([FirstParent], parents.Select(static c => c.ObjectID.ToString()));
+
+        // A merge commit has multiple parents
+        File.WriteAllText(
+            Path.Combine(this.Repository.RepositoryPath!, "MERGE_HEAD"),
+            "8496071c1b46c854b31185ea97743be6a8774479\n" +
+            "5b5b025afb0b4c913b4c338a42934a3863bf3644\n" +
+            "4a202b346bb0fb0db7eff3cffeb3c70babbd2045\n" +
+            "9fd738e8f7967c078dceed8190330fc8648ee56a\n");
+
+        parents = this.Repository.GetCommitParents();
+
+        Assert.Equal(
+            [
+                FirstParent,
+                "8496071c1b46c854b31185ea97743be6a8774479",
+                "5b5b025afb0b4c913b4c338a42934a3863bf3644",
+                "4a202b346bb0fb0db7eff3cffeb3c70babbd2045",
+                "9fd738e8f7967c078dceed8190330fc8648ee56a",
+            ],
+            parents.Select(static c => c.ObjectID.ToString()));
     }
 }
 
@@ -119,18 +157,56 @@ public class RepoHeadTreeTests : SharpGit2RepositoryTestBase
 }
 
 /// <summary>
-/// Writing and reading the prepared commit message.
+/// The prepared commit message (<c>MERGE_MSG</c>): <see cref="GitRepository.GetMessage"/> and
+/// <see cref="GitRepository.RemoveMessage"/>.
 /// </summary>
-public class RepoMessageTests
+public class RepoMessageTests : SharpGit2RepositoryTestBase
 {
-    [Fact(Skip = "git_repository_message is not ported")]
-    public void None()
+    public RepoMessageTests()
     {
+        this.InitSandbox(nameof(RepoMessageTests), null, "testrepo.git");
     }
 
-    [Fact(Skip = "git_repository_message is not ported")]
+    [Fact]
+    public void None()
+    {
+        Assert.Null(this.Repository!.GetMessage());
+    }
+
+    [Fact]
     public void Message()
     {
+        const string Expected = "Test\n\nThis is a test of the emergency broadcast system\n";
+
+        string path = Path.Combine(this.Repository!.RepositoryPath!, "MERGE_MSG");
+        File.WriteAllText(path, Expected);
+
+        Assert.True(this.Repository.GetMessage() is string message && message == Expected);
+
+        File.Delete(path);
+        Assert.Null(this.Repository.GetMessage());
+    }
+
+    [Fact]
+    public void InvalidUtf8IsReturnedAsBytes()
+    {
+        byte[] latin1 = [(byte)'c', 0xE9, (byte)'\n'];
+        File.WriteAllBytes(Path.Combine(this.Repository!.RepositoryPath!, "MERGE_MSG"), latin1);
+
+        Assert.True(this.Repository.GetMessage() is byte[] bytes && bytes.AsSpan().SequenceEqual(latin1));
+    }
+
+    [Fact]
+    public void Remove()
+    {
+        string path = Path.Combine(this.Repository!.RepositoryPath!, "MERGE_MSG");
+        File.WriteAllText(path, "message\n");
+
+        Assert.True(this.Repository.RemoveMessage());
+        Assert.False(File.Exists(path));
+
+        // Nothing left to remove
+        Assert.False(this.Repository.RemoveMessage());
     }
 }
 

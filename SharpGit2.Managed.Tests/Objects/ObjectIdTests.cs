@@ -212,19 +212,165 @@ public class ObjectIdTests
         Assert.Equal(GitObjectID.MaxByteSize, ((ReadOnlySpan<byte>)zero.Id).Length);
     }
 
-    [Fact(Skip = "git_oid_shorten is not ported")]
+    [Fact]
     public void OidShortenerNoDuplicates()
     {
+        var shortener = new GitObjectIDShortener(0);
+
+        shortener.Add("22596363b3de40b06f981fb85d82312e8c0ed511");
+        shortener.Add("ce08fe4884650f067bd5703b6a59a8b3b3c99a09");
+        shortener.Add("16a0123456789abcdef4b775213c23a8bd74f5e0");
+        int minLength = shortener.Add("ce08fe4884650f067bd5703b6a59a8b3b3c99a09");
+
+        Assert.Equal(GitObjectIDType.SHA1.HexSize + 1, minLength);
     }
 
-    [Fact(Skip = "git_oid_shorten is not ported")]
+    // Adds the SHA-1 of "0", "1", ...; from index `fail` on, adding must fail
+    private static (string[] Oids, int MinLength) InsertSequentialOids(GitObjectIDShortener shortener, int n, int fail)
+    {
+        var oids = new string[n];
+        int minLength = 0;
+
+        for (int i = 0; i < n; ++i)
+        {
+            oids[i] = Convert.ToHexStringLower(SHA1.HashData(Encoding.ASCII.GetBytes(i.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+
+            if (fail >= 0 && i >= fail)
+            {
+                Assert.Throws<InvalidOperationException>(() => shortener.Add(oids[i]));
+                minLength = -1;
+            }
+            else
+            {
+                minLength = shortener.Add(oids[i]);
+                Assert.True(minLength >= 0);
+            }
+        }
+
+        return (oids, minLength);
+    }
+
+    [Fact]
     public void OidShortenerStressTest()
     {
+        const int MaxOids = 1000;
+
+        var shortener = new GitObjectIDShortener(0);
+
+        var (oids, minLength) = InsertSequentialOids(shortener, MaxOids, MaxOids);
+        Assert.True(minLength > 0);
+
+        // The first minLength - 1 characters collide somewhere ...
+        bool foundCollision = false;
+        for (int i = 0; i < MaxOids; ++i)
+        {
+            for (int j = i + 1; j < MaxOids; ++j)
+            {
+                foundCollision |= oids[i].AsSpan(0, minLength - 1).SequenceEqual(oids[j].AsSpan(0, minLength - 1));
+            }
+        }
+
+        Assert.True(foundCollision);
+
+        // ... and the first minLength are unique
+        foundCollision = false;
+        for (int i = 0; i < MaxOids; ++i)
+        {
+            for (int j = i + 1; j < MaxOids; ++j)
+            {
+                foundCollision |= oids[i].AsSpan(0, minLength).SequenceEqual(oids[j].AsSpan(0, minLength));
+            }
+        }
+
+        Assert.False(foundCollision);
     }
 
-    [Fact(Skip = "git_oid_shorten is not ported")]
+    [Fact]
     public void OidShortenerTooMuchOids()
     {
+        // The number of oids at which a shortener fails, established experimentally
+        const int MaxOids = 24556;
+
+        var shortener = new GitObjectIDShortener(0);
+
+        Assert.True(InsertSequentialOids(shortener, MaxOids, MaxOids - 1).MinLength < 0);
+
+        // Once full, it stays full
+        Assert.Throws<InvalidOperationException>(() => shortener.Add("22596363b3de40b06f981fb85d82312e8c0ed511"));
+    }
+
+    [Fact]
+    public void OidShortenerTakesObjectIdsAndSha256()
+    {
+        var shortener = new GitObjectIDShortener(4);
+
+        Assert.Equal(4, shortener.Add(GitObjectID.Parse("22596363b3de40b06f981fb85d82312e8c0ed511", GitObjectIDType.SHA1)));
+        Assert.Equal(4, shortener.Add("d3e63d2f2e43d1fee23a74bf19a0ede156cba2d1bd602eba13de433cea1bb512"));
+        // Shares "d3e63d" with the previous one, so 7 characters tell them apart
+        Assert.Equal(7, shortener.Add("d3e63d" + new string('0', 58)));
+        Assert.Equal(7, shortener.MinimumLength);
+
+        Assert.Throws<ArgumentException>(() => shortener.Add("22596363"));
+        Assert.Throws<ArgumentException>(() => shortener.Add("x2596363b3de40b06f981fb85d82312e8c0ed511"));
+    }
+
+    // A capacity only presizes the trie: results and the full limit are the same as without one
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1000)]
+    [InlineData(1_000_000)]
+    public void OidShortenerCapacityDoesNotChangeResults(int capacity)
+    {
+        var sized = new GitObjectIDShortener(0, capacity);
+        var unsized = new GitObjectIDShortener(0);
+
+        for (int i = 0; i < 1000; ++i)
+        {
+            string hex = Convert.ToHexStringLower(SHA1.HashData(Encoding.ASCII.GetBytes(i.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+            Assert.Equal(unsized.Add(hex), sized.Add(hex));
+        }
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new GitObjectIDShortener(0, -1));
+    }
+
+    [Fact]
+    public void OidShortenerCapacityStillFillsAtTheLimit()
+    {
+        const int MaxOids = 24556;
+
+        var shortener = new GitObjectIDShortener(0, MaxOids);
+
+        Assert.True(InsertSequentialOids(shortener, MaxOids, MaxOids - 1).MinLength < 0);
+    }
+
+    // Leaves made from IDs keep the ID's digits, not a string: splitting them must read the same digits
+    [Fact]
+    public void OidShortenerObjectIdsMatchStrings()
+    {
+        const int Count = 2000;
+
+        var fromStrings = new GitObjectIDShortener(0);
+        var fromIds = new GitObjectIDShortener(0);
+        var mixed = new GitObjectIDShortener(0);
+
+        for (int i = 0; i < Count; ++i)
+        {
+            byte[] hash = SHA256.HashData(Encoding.ASCII.GetBytes(i.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            string sha1 = Convert.ToHexStringLower(hash.AsSpan(0, 20));
+            string sha256 = Convert.ToHexStringLower(hash);
+
+            // Alternate algorithms so SHA-256 tails (digits past 40) get split too
+            string hex = (i % 3 == 0) ? sha256 : sha1;
+            var id = GitObjectID.Parse(hex, hex.Length == 64 ? GitObjectIDType.SHA256 : GitObjectIDType.SHA1);
+
+            int expected = fromStrings.Add(hex);
+
+            Assert.Equal(expected, fromIds.Add(id));
+            Assert.Equal(expected, (i % 2 == 0) ? mixed.Add(id) : mixed.Add(hex));
+        }
+
+        // A duplicate is length + 1 whichever way either copy was added
+        Assert.Equal(GitObjectIDType.SHA256.HexSize + 1, fromIds.Add(Convert.ToHexStringLower(SHA256.HashData("0"u8))));
     }
 
     private const string OidSha1 = "ae90f12eea699729ed24555e40b9fd669da12a12";

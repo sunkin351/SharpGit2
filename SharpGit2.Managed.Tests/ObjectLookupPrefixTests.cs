@@ -104,8 +104,12 @@ public class ObjectLookupPrefixTests : SharpGit2RepositoryTestBase
 
         Assert.Equal(content, copy.ToArray());
 
-        // Same object as a lookup by the full ID.
-        Assert.Same(blob, repo.Objects.LookupBlob(in id));
+        // Same blob as a lookup by the full ID; not the same instance, as it's over the blob cache limit
+        // (GitOptions.GetCacheObjectLimit).
+        var full = repo.Objects.LookupBlob(in id);
+        Assert.NotSame(blob, full);
+        Assert.Equal(blob.ObjectID, full.ObjectID);
+        Assert.True(full.RequiresStreaming);
     }
 
     [Fact(DisplayName = "Prefix lookup: a small blob is loaded into memory")]

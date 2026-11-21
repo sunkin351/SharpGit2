@@ -49,6 +49,8 @@ public static class GitOptions
         int? LooseDatabasePriority => null;
         bool? ValidateOwnership => null;
         bool? StrictGitDirectoryValidation => null;
+        long? CacheObjectLimit(GitObjectType type) => null;
+        int? RepositoryObjectCacheSize => null;
     }
 
     #endregion
@@ -201,14 +203,75 @@ public static class GitOptions
         set;
     } = true;
 
+    // Indexed by GitObjectType (Commit = 1, Tree = 2, Blob = 3, Tag = 4). Managed objects can be cached freely, as
+    // the compacting GC doesn't let fragmentation eat memory, so blobs are cached too (a blob over 64 KiB only holds
+    // its size; its contents are streamed).
+    private static readonly long[] CacheObjectLimits = [0, 16384, 16384, 16384, 16384];
+
+    /// <summary>
+    /// The size limit for caching objects of <paramref name="type"/>: an object is kept in its repository's object
+    /// cache only when its size (its length in the object database) is below the limit, so 0 never caches the type.
+    /// </summary>
+    /// <remarks>
+    /// The defaults are 16 KiB for every type.
+    /// A change applies to objects cached from then on; cached objects stay. Every type can be set to 0, and
+    /// <see cref="RepositoryObjectCacheSize"/> 0 disables the cache entirely.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> isn't a commit, tree, blob or tag.</exception>
+    public static long GetCacheObjectLimit(GitObjectType type)
+    {
+        int index = CacheObjectLimitIndex(type);
+
+        return TestOverrides.Value?.CacheObjectLimit(type) ?? Volatile.Read(ref CacheObjectLimits[index]);
+    }
+
+    /// <inheritdoc cref="GetCacheObjectLimit(GitObjectType)"/>
+    /// <param name="type">The object type.</param>
+    /// <param name="limit">The size, in bytes, an object must be below to be cached; 0 never caches the type.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="type"/> isn't a commit, tree, blob or tag, or <paramref name="limit"/> is negative.
+    /// </exception>
+    public static void SetCacheObjectLimit(GitObjectType type, long limit)
+    {
+        int index = CacheObjectLimitIndex(type);
+
+        ArgumentOutOfRangeException.ThrowIfNegative(limit);
+
+        Volatile.Write(ref CacheObjectLimits[index], limit);
+    }
+
+    private static int CacheObjectLimitIndex(GitObjectType type)
+    {
+        if (type is not (GitObjectType.Commit or GitObjectType.Tree or GitObjectType.Blob or GitObjectType.Tag))
+        {
+            throw new ArgumentOutOfRangeException(nameof(type), type, "type out of range");
+        }
+
+        return (int)type;
+    }
+
+    /// <summary>
+    /// The number of objects each repository's object cache holds (a least recently used cache of looked up objects);
+    /// 0 disables the cache. A repository creates its cache, with the size set at the time, on its first object lookup.
+    /// </summary>
+    /// <remarks>
+    /// The cache is bounded by its number of objects, not their total size. Which objects are cached at all is set per type by <see cref="SetCacheObjectLimit"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative, 1 or 2 (the cache holds at least 3).</exception>
     public static int RepositoryObjectCacheSize
     {
-        get;
-        private set
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => TestOverrides.Value?.RepositoryObjectCacheSize ?? field;
+        set
         {
-            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            ArgumentOutOfRangeException.ThrowIfNegative(value);
+
+            if (value is 1 or 2)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "The object cache holds at least 3 objects (or 0 to disable it).");
+            }
 
             field = value;
         }
-    } = 1024;
+    } = 512;
 }

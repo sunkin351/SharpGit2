@@ -85,6 +85,58 @@ public sealed partial class GitRepository
     }
 
     /// <summary>
+    /// The message prepared for the next commit by a merge, revert or cherry-pick (the <c>MERGE_MSG</c> file in the
+    /// git directory).
+    /// </summary>
+    /// <returns>
+    /// The message as a <see cref="string"/> when it's valid UTF-8, otherwise its raw bytes (see
+    /// <see cref="GitCommitMessage"/>); <see langword="null"/> when there is no message.
+    /// </returns>
+    public GitCommitMessage? GetMessage()
+    {
+        // An in-memory repository has no git directory, so no message
+        if (this.GitDirectory == null)
+        {
+            return null;
+        }
+
+        byte[] file;
+
+        try
+        {
+            file = File.ReadAllBytes(Path.Join(this.GitDirectory, GitMerge.MergeMessageFile));
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+
+        return System.Text.Unicode.Utf8.IsValid(file) ? System.Text.Encoding.UTF8.GetString(file) : file;
+    }
+
+    /// <summary>
+    /// Removes the message <see cref="GetMessage"/> reads.
+    /// </summary>
+    /// <returns><see langword="false"/> when there was no message.</returns>
+    public bool RemoveMessage()
+    {
+        if (this.GitDirectory == null)
+        {
+            return false;
+        }
+
+        string path = Path.Join(this.GitDirectory, GitMerge.MergeMessageFile);
+
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        File.Delete(path);
+        return true;
+    }
+
+    /// <summary>
     /// The commits being merged, from the MERGE_HEAD file of the repository (of this worktree).
     /// </summary>
     /// <returns>The ids in the file, in order; empty when there is no MERGE_HEAD.</returns>

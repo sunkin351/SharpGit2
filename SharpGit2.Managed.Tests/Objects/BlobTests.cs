@@ -21,30 +21,136 @@ public class BlobWriteTests : SharpGit2RepositoryTestBase
         Assert.Equal("da5e4f20c91c81b44a7e298f3d3fb3fe2f178e32", id.ToString());
     }
 
-    [Fact(Skip = "git_blob_create_from_disk is not ported")]
+    [Fact]
     public void CanCreateABlobFromAnAbsolutePathOutsideTheWorkingDirectory()
     {
+        this.InitSandbox(nameof(BlobWriteTests), null, "empty_standard_repo");
+
+        this.AssertBlobCreationFromDisk();
     }
 
-    [Fact(Skip = "git_blob_create_from_disk is not ported")]
+    [Fact]
     public void CanCreateABlobInABareRepoFromAnAbsolutePath()
     {
+        this.InitSandbox(nameof(BlobWriteTests), null, "testrepo.git");
+
+        this.AssertBlobCreationFromDisk();
+    }
+
+    private void AssertBlobCreationFromDisk()
+    {
+        // ELSEWHERE, next to the repository
+        string elsewhere = Path.Combine(Path.GetDirectoryName(this.SandboxPath)!, "elsewhere");
+        Directory.CreateDirectory(elsewhere);
+
+        string file = Path.Combine(elsewhere, "test.txt");
+        File.WriteAllText(file, "1..2...3... Can you hear me?\n");
+
+        var id = this.Repository!.CreateBlobFromDisk(file);
+
+        Assert.Equal("da5e4f20c91c81b44a7e298f3d3fb3fe2f178e32", id.ToString());
+    }
+
+    [Fact]
+    public void CreateBlobFromDiskInTheWorkingDirectoryUsesTheFilters()
+    {
+        this.InitSandbox(nameof(BlobWriteTests), null, "empty_standard_repo");
+
+        File.WriteAllText(Path.Combine(this.SandboxPath, ".gitattributes"), "*.txt text\n");
+
+        string file = Path.Combine(this.SandboxPath, "crlf.txt");
+        File.WriteAllText(file, "a\r\nb\r\n");
+
+        // Same as the workdir variant, which converts CRLF to LF
+        Assert.Equal(this.Repository!.CreateBlobFromWorkdir("crlf.txt"), this.Repository.CreateBlobFromDisk(file));
+        Assert.Equal(this.Repository.CreateBlob("a\nb\n"u8), this.Repository.CreateBlobFromDisk(file));
     }
 }
 
 /// <summary>
 /// Writing blobs through <see cref="GitRepository.CreateBlobFromStream(string?)"/>.
 /// </summary>
-public class BlobFromStreamTests
+public class BlobFromStreamTests : SharpGit2RepositoryTestBase
 {
-    [Fact(Skip = "git_blob_create_from_stream is not ported")]
-    public void MultipleWrite()
+    private static readonly byte[] TextualContent = "libgit2\n\r\n"u8.ToArray();
+
+    public BlobFromStreamTests()
     {
+        this.InitSandbox(nameof(BlobFromStreamTests), null, "testrepo.git");
     }
 
-    [Fact(Skip = "git_blob_create_from_stream is not ported")]
+    [Fact]
+    public void MultipleWrite()
+    {
+        var expected = GitObjectID.Parse("321cbdf08803c744082332332838df6bd160f8f9", GitObjectIDType.SHA1);
+
+        Assert.False(this.Repository!.Objects.TryLookup(in expected, out _));
+
+        using var stream = this.Repository.CreateBlobFromStream();
+
+        for (int i = 0; i < 6; i++)
+        {
+            stream.Write(TextualContent);
+        }
+
+        Assert.Equal(expected, stream.Commit());
+
+        Assert.IsType<GitBlob>(this.Repository.Objects.Lookup(in expected));
+    }
+
+    private void AssertNamedChunkedBlob(string expectedSha, string fakeName)
+    {
+        using var stream = this.Repository!.CreateBlobFromStream(fakeName);
+
+        for (int i = 0; i < 6; i++)
+        {
+            stream.Write(TextualContent);
+        }
+
+        Assert.Equal(expectedSha, stream.Commit().ToString());
+    }
+
+    [Fact]
     public void CreatingABlobFromChunksHonorsTheAttributes()
     {
+        string attributes = Path.Combine(this.Repository!.RepositoryPath!, "info", "attributes");
+        Directory.CreateDirectory(Path.GetDirectoryName(attributes)!);
+        File.WriteAllText(attributes, "* text=auto\n*.txt text\n*.data binary\n");
+
+        this.AssertNamedChunkedBlob("321cbdf08803c744082332332838df6bd160f8f9", "dummy.data");
+        this.AssertNamedChunkedBlob("e9671e138a780833cb689753570fd10a55be84fb", "dummy.txt");
+        this.AssertNamedChunkedBlob("e9671e138a780833cb689753570fd10a55be84fb", "dummy.dunno");
+    }
+
+    [Fact]
+    public void DisposingWithoutCommitDiscardsTheTemporaryFile()
+    {
+        string objects = this.Repository!.GetItemPath(GitRepositoryItemType.Objects);
+
+        using (var stream = this.Repository.CreateBlobFromStream())
+        {
+            stream.Write(TextualContent);
+
+            Assert.Single(Directory.EnumerateFiles(objects, "streamed*"));
+        }
+
+        Assert.Empty(Directory.EnumerateFiles(objects, "streamed*"));
+    }
+
+    [Fact]
+    public void CreateBlobFromAStream()
+    {
+        using var content = new MemoryStream();
+
+        for (int i = 0; i < 6; i++)
+        {
+            content.Write(TextualContent);
+        }
+
+        content.Position = 0;
+
+        Assert.Equal("321cbdf08803c744082332332838df6bd160f8f9", this.Repository!.CreateBlobFromStream(content).ToString());
+        Assert.Empty(Directory.EnumerateFiles(this.Repository.GetItemPath(GitRepositoryItemType.Objects), "streamed*"));
     }
 }
 

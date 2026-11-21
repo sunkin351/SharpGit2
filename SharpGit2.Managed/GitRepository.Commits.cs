@@ -606,17 +606,18 @@ public partial class GitRepository
             messageBytes,
             GetEncodingHeaderName(encoding),
             in tree.ObjectID,
-            this.GetCommitParents(),
+            Array.ConvertAll(this.GetCommitParents(), static commit => commit.ObjectID),
             options?.ExtraHeaders,
             options?.Signer,
             false);
     }
 
     /// <summary>
-    /// The parents a commit made now would have: HEAD's commit (none when HEAD is unborn), then the commits in
-    /// <c>MERGE_HEAD</c>.
+    /// The parents a commit made now would have: the commit HEAD points at (none when HEAD is unborn), then the
+    /// commits in <c>MERGE_HEAD</c>, in order.
     /// </summary>
-    private GitObjectID[] GetCommitParents()
+    /// <exception cref="GitObjectNotFoundException">A <c>MERGE_HEAD</c> entry isn't in the object database.</exception>
+    public GitCommit[] GetCommitParents()
     {
         var head = this.GetHead();
 
@@ -625,12 +626,12 @@ public partial class GitRepository
             return [];
         }
 
-        var parents = new List<GitObjectID> { head.Peel(GitObjectType.Commit).ObjectID };
+        var parents = new List<GitCommit> { (GitCommit)head.Peel(GitObjectType.Commit) };
 
         foreach (var mergeHead in this.EnumerateMergeHeads())
         {
             // Each one is looked up as a commit
-            parents.Add(this.Objects.LookupCommit(in mergeHead).ObjectID);
+            parents.Add(this.Objects.LookupCommit(in mergeHead));
         }
 
         return [.. parents];

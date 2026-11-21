@@ -197,19 +197,40 @@ public class RefsLookupTests : SharpGit2RepositoryTestBase
 }
 
 /// <summary>
-/// Namespaces. The namespace only comes from <c>GIT_NAMESPACE</c>, and setting it on a repository isn't supported,
-/// so both tests are skipped.
+/// References in a namespace (<see cref="GitRepository.SetNamespace"/>).
 /// </summary>
-public class RefsNamespacesTests
+public class RefsNamespacesTests : SharpGit2RepositoryTestBase
 {
-    [Fact(Skip = "git_repository_set_namespace is not ported")]
-    public void GetAndSet()
+    public RefsNamespacesTests()
     {
+        this.InitSandbox(nameof(RefsNamespacesTests), null, "testrepo");
     }
 
-    [Fact(Skip = "git_repository_set_namespace is not ported")]
+    [Fact]
+    public void GetAndSet()
+    {
+        Assert.Null(this.Repository!.Namespace);
+
+        this.Repository.SetNamespace("namespace");
+        Assert.Equal("namespace", this.Repository.Namespace);
+
+        this.Repository.SetNamespace(null);
+        Assert.Null(this.Repository.Namespace);
+    }
+
+    [Fact]
     public void NamespaceDoesNotShowNormalRefs()
     {
+        this.Repository!.SetNamespace("namespace");
+
+        if (RepositoryHasRefFormat(this.Repository, "reftable"))
+        {
+            Assert.Throws<GitReferenceException>(() => this.Repository.References.EnumerateReferenceNames().ToList());
+        }
+        else
+        {
+            Assert.Empty(this.Repository.References.EnumerateReferenceNames());
+        }
     }
 }
 

@@ -34,6 +34,61 @@ public partial class GitRepository
     }
 
     /// <summary>
+    /// Writes the file at <paramref name="path"/> to the object database as a blob. When the file is in the working directory, the filters that apply to it are
+    /// used; a file anywhere else is written as it is.
+    /// </summary>
+    /// <param name="path">The file; a relative path is relative to the current directory.</param>
+    /// <exception cref="GitOSException">The path can't be resolved (it doesn't exist).</exception>
+    /// <exception cref="GitDirectoryException">The path is a directory.</exception>
+    public GitObjectID CreateBlobFromDisk(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+
+        // The absolute path with symbolic links resolved
+        string fullPath = GitPath.RealPath(Path.GetFullPath(path))
+            ?? throw new GitOSException($"failed to resolve path '{path}'");
+
+        string? hintPath = this.WorkingDirectory is { } workDir && fullPath.StartsWith(workDir, StringComparison.Ordinal)
+            ? fullPath[workDir.Length..]
+            : null;
+
+        return this.CreateBlobFromPaths(out _, fullPath, hintPath, 0, hintPath != null);
+    }
+
+    /// <summary>
+    /// Opens a stream that writes a blob: write the contents, then call
+    /// <see cref="GitBlobWriteStream.Commit"/> for the blob's id. Disposing the stream without committing discards it.
+    /// </summary>
+    /// <remarks>
+    /// The contents are buffered in a temporary file in the objects directory, which is then written
+    /// like <see cref="CreateBlobFromDisk"/>.
+    /// </remarks>
+    /// <param name="hintPath">
+    /// The path in the repository that picks the filters (CRLF conversion, ...), or <see langword="null"/> for none.
+    /// </param>
+    public GitBlobWriteStream CreateBlobFromStream(string? hintPath = null)
+    {
+        string path = Path.Join(this.GetItemPath(GitRepositoryItemType.Objects), "streamed");
+
+        return new GitBlobWriteStream(this, path, hintPath);
+    }
+
+    /// <summary>
+    /// Writes the rest of <paramref name="content"/> to the object database as a blob, through the filters that apply
+    /// to <paramref name="hintPath"/> (see <see cref="CreateBlobFromStream(string?)"/>).
+    /// </summary>
+    public GitObjectID CreateBlobFromStream(Stream content, string? hintPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+
+        using var stream = this.CreateBlobFromStream(hintPath);
+
+        content.CopyTo(stream);
+
+        return stream.Commit();
+    }
+
+    /// <summary>
     /// The id <paramref name="path"/> would have as an object, after the filters (like CRLF conversion) that apply to
     /// it. Nothing is written.
     /// </summary>

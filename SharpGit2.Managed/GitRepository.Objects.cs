@@ -82,12 +82,30 @@ public partial class GitRepository
 
     private ConcurrentLru<GitObjectID, GitObject>? objectCache;
 
-    private ConcurrentLru<GitObjectID, GitObject> GetObjectCache()
+    /// <summary>
+    /// The object cache, created with <see cref="GitOptions.RepositoryObjectCacheSize"/> objects on first use;
+    /// <see langword="null"/> while that is 0 (caching disabled).
+    /// </summary>
+    private ConcurrentLru<GitObjectID, GitObject>? GetObjectCache()
     {
-        return LazyInitializer.EnsureInitialized(
-            ref this.objectCache,
-            () => new ConcurrentLru<GitObjectID, GitObject>(512));
+        if (this.objectCache is { } cache)
+        {
+            return cache;
+        }
+
+        int size = GitOptions.RepositoryObjectCacheSize;
+
+        if (size == 0)
+        {
+            return null;
+        }
+
+        return Interlocked.CompareExchange(ref this.objectCache, new ConcurrentLru<GitObjectID, GitObject>(size), null)
+            ?? this.objectCache;
     }
+
+    /// <summary>The number of objects in the object cache, for tests.</summary>
+    internal int ObjectCacheCount => this.objectCache?.Count ?? 0;
 
     internal GitObject ObjectLookup(in GitObjectID id, GitObjectType type)
     {
@@ -108,7 +126,7 @@ public partial class GitRepository
     {
         var cache = this.GetObjectCache();
 
-        if (cache.TryGet(id, out obj))
+        if (cache != null && cache.TryGet(id, out obj))
         {
             // Cached objects were not validated against this request's type.
             EnsureObjectType(obj, type);
@@ -128,7 +146,18 @@ public partial class GitRepository
             GitObject.ThrowObjectTypeMismatch();
         }
 
-        obj = cache.GetOrAdd(id, static (id, args) =>
+        // Only objects below their type's size limit are cached, and nothing is cached when caching is off
+        if (cache == null || length >= GitOptions.GetCacheObjectLimit(actualType))
+        {
+            obj = CreateObject(id, (this, odb, length, actualType));
+            return true;
+        }
+
+        obj = cache.GetOrAdd(id, CreateObject, (this, odb, length, actualType));
+
+        return true;
+
+        static GitObject CreateObject(GitObjectID id, (GitRepository, GitObjectDatabase, long, GitObjectType) args)
         {
             var (repository, odb, length, actualType) = args;
 
@@ -163,9 +192,7 @@ public partial class GitRepository
             }
 
             return newObject;
-        }, (this, odb, length, actualType));
-
-        return true;
+        }
     }
 
     private static void EnsureObjectType(GitObject obj, GitObjectType type)
