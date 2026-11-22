@@ -1,8 +1,10 @@
 ﻿using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 
 using JetBrains.Annotations;
 
 using SharpGit2.Managed.Config;
+using SharpGit2.Managed.Internal;
 using SharpGit2.Managed.ObjectDB;
 using SharpGit2.Managed.RefSpec;
 using SharpGit2.Managed.Remote.Push;
@@ -333,6 +335,16 @@ public sealed partial class GitRemote : IDisposable, ICloneable
         return string.Concat(replacement, url.AsSpan(matchLength));
     }
 
+    /// <summary>
+    /// Determines whether a name can be used for a remote: <c>refs/heads/test:refs/remotes/&lt;name&gt;/test</c> must
+    /// be a valid fetch refspec.
+    /// </summary>
+    public static bool IsValidRemoteName(string? remoteName)
+    {
+        return RemoteNameIsValid(remoteName);
+    }
+
+    [SkipLocalsInit]
     internal static bool RemoteNameIsValid(ReadOnlySpan<char> remoteName)
     {
         if (remoteName.IsEmpty || remoteName.StartsWith('/') || remoteName.EndsWith('/'))
@@ -340,7 +352,13 @@ public sealed partial class GitRemote : IDisposable, ICloneable
             return false;
         }
 
-        return GitRefSpec.ParseAndValidate($"refs/heads/test:refs/remotes/{remoteName}/test", true, null);
+        using var refSpec = new ConcatenatedChars(
+            stackalloc char[ConcatenatedChars.StackLimit],
+            "refs/heads/test:refs/remotes/",
+            remoteName,
+            "/test");
+
+        return GitRefSpec.ParseAndValidate(refSpec.Span, true, null);
     }
 
     internal static void ThrowIfInvalidRemoteName(ReadOnlySpan<char> remoteName)

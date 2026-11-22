@@ -359,6 +359,18 @@ public partial class GitReference : IComparable<GitReference>
         return NormalizeReferenceName(null, referenceName, flags, false);
     }
 
+    /// <summary>
+    /// <see cref="IsReferenceNameValid(ReadOnlySpan{char})"/> of <paramref name="prefix"/> followed by
+    /// <paramref name="name"/> (like "refs/tags/" and a tag name), without allocating the joined name.
+    /// </summary>
+    [SkipLocalsInit]
+    internal static bool IsReferenceNameValid(ReadOnlySpan<char> prefix, ReadOnlySpan<char> name)
+    {
+        using var fullName = new ConcatenatedChars(stackalloc char[ConcatenatedChars.StackLimit], prefix, name);
+
+        return IsReferenceNameValid(fullName.Span, GitReferenceFormat.AllowOneLevel);
+    }
+
     public static string NormalizeReferenceName(string referenceName, GitReferenceFormat format)
     {
         ArgumentNullException.ThrowIfNull(referenceName);

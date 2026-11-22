@@ -187,7 +187,7 @@ public sealed class GitTag : GitObject
     {
         if (!string.IsNullOrEmpty(tagName) && !tagName.StartsWith('-') && tagName != "HEAD")
         {
-            return GitReference.IsReferenceNameValid(Constants.RefsTagsDir + tagName);
+            return GitReference.IsReferenceNameValid(Constants.RefsTagsDir, tagName);
         }
 
         return false;

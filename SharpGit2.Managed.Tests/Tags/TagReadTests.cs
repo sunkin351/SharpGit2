@@ -221,4 +221,17 @@ public class TagReadTests : SharpGit2RepositoryTestBase
     {
         Assert.Equal(expected, GitTag.IsValidTagName(name));
     }
+
+    // "refs/tags/<name>" is built on the stack up to 256 chars and in a pooled array beyond
+    [Theory]
+    [InlineData(246)]
+    [InlineData(247)]
+    [InlineData(1000)]
+    public void LongNamesAreValidatedWholly(int length)
+    {
+        string name = new('a', length);
+
+        Assert.True(GitTag.IsValidTagName(name));
+        Assert.False(GitTag.IsValidTagName(name[..^2] + ".."));
+    }
 }

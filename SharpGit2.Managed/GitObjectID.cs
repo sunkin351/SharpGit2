@@ -169,8 +169,6 @@ public record struct GitObjectID : IComparable<GitObjectID>, IUtf8SpanFormattabl
     /// <see langword="true"/> if both IDs use the same algorithm and have identical significant bytes.
     /// IDs with an invalid algorithm value are never equal.
     /// </returns>
-    // I don't want dynamic PGO to flag any path in this method as cold, so disable dynamic PGO
-    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     public static bool Equals(in GitObjectID first, in GitObjectID second)
     {
         if (first.Type != second.Type)

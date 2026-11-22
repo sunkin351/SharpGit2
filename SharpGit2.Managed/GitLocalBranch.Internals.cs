@@ -254,6 +254,6 @@ public partial class GitReference
             return false;
         }
 
-        return IsReferenceNameValid($"{Constants.RefsHeadsDir}{name}");
+        return IsReferenceNameValid(Constants.RefsHeadsDir, name);
     }
 }

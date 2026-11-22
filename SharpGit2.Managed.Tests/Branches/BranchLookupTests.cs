@@ -205,4 +205,17 @@ public class BranchLookupTests : SharpGit2RepositoryTestBase
     {
         Assert.Equal(expected, GitBranch.IsValidBranchName(name));
     }
+
+    // "refs/heads/<name>" is built on the stack up to 256 chars and in a pooled array beyond
+    [Theory]
+    [InlineData(245)]
+    [InlineData(246)]
+    [InlineData(1000)]
+    public void LongNamesAreValidatedWholly(int length)
+    {
+        string name = new('a', length);
+
+        Assert.True(GitBranch.IsValidBranchName(name));
+        Assert.False(GitBranch.IsValidBranchName(name[..^2] + ".."));
+    }
 }
