@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFrameworks>net11.0</TargetFrameworks>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>annotations</Nullable>
+        <LangVersion>preview</LangVersion>
+    </PropertyGroup>
+    <PropertyGroup>
+        <PlatformTarget>AnyCPU</PlatformTarget>
+        <DebugType>pdbonly</DebugType>
+        <DebugSymbols>true</DebugSymbols>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <Optimize>true</Optimize>
+        <Configuration>Release</Configuration>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="BenchmarkDotNet" Version="0.16.0-preview.2"/>
+        <PackageReference Include="BenchmarkDotNet.Annotations" Version="0.16.0-preview.2" />
+        <PackageReference Include="BenchmarkDotNet.Diagnostics.dotTrace" Version="0.16.0-preview.2" />
+        <PackageReference Include="CommunityToolkit.HighPerformance" Version="8.4.0" />
+        <PackageReference Include="LibGit2Sharp.NativeBinaries" Version="2.0.324" />
+        <PackageReference Include="BenchmarkDotNet.Diagnostics.Windows" Version="0.16.0-preview.2" Condition="'$(OS)' == 'Windows_NT'"/>
+    </ItemGroup>
+    <ItemGroup>
+      <ProjectReference Include="..\SharpGit2\SharpGit2.csproj" />
+    </ItemGroup>
+</Project>

@@ -48,6 +48,8 @@ dlldata.c
 
 # Benchmark Results
 BenchmarkDotNet.Artifacts/
+# BenchmarkDotNet 0.16 builds its generated project here, next to the benchmark project
+.bdn/
 
 # .NET Core
 project.lock.json
@@ -373,3 +375,5 @@ Server/*.manifest
 # ignore all bin folders except the one in project root directory
 #(?<!^)bin/
 .sonarqube/
+
+.test-settings/

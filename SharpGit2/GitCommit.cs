@@ -1,489 +1,714 @@
 ﻿using System.Buffers;
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.Marshalling;
 using System.Text;
 using System.Text.Unicode;
 
-using SharpGit2.Marshalling;
+using JetBrains.Annotations;
 
-using static SharpGit2.GitNativeApi;
+using SharpGit2.Tree;
+
+using ValueCollections;
 
 namespace SharpGit2;
 
-public unsafe readonly struct GitCommit(Git2.Commit* handle) : IDisposable, IGitObject<GitCommit>, IGitHandle
+/// <summary>A commit object: a snapshot of a tree, with its parents, author, committer and message.</summary>
+[PublicAPI]
+public sealed class GitCommit : GitObject
 {
-    public Git2.Commit* NativeHandle { get; } = handle;
-
-    public bool IsNull => this.NativeHandle == null;
+    /// <summary>The ids of the parent commits, in order; empty for a root commit. Grafts and shallow roots are taken into account.</summary>
+    public ImmutableArray<GitObjectID> Parents { get; private set; }
 
     /// <summary>
-    /// 
+    /// The full message: a <see cref="string"/>, or the raw bytes when they couldn't be decoded with
+    /// <see cref="MessageEncoding"/> (see <see cref="GitCommitMessage"/>).
+    /// </summary>
+    public GitCommitMessage Message { get; private set; }
+
+    /// <summary>
+    /// The name of the character encoding of <see cref="Message"/>, exactly as given by the commit's <c>encoding</c>
+    /// header, or <see langword="null"/> if the commit has none (git then means UTF-8).
     /// </summary>
     /// <remarks>
-    /// WARNING: It is Undefined behavior to read this property from a <see langword="default"/> instance of GitCommit. Could return a null reference if you do!
+    /// This is the name as stored; it is not checked against the encodings available to this process.
     /// </remarks>
-    public ref readonly GitObjectID Id
+    public string? MessageEncoding { get; private set; }
+
+    /// <summary>
+    /// The first paragraph of the message, on one line: the newlines (with the whitespace around them) become a space,
+    /// and the trailing whitespace is removed.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The message couldn't be decoded (<see cref="Message"/> holds bytes).</exception>
+    public string Summary => field ??= GetSummary(this.GetDecodedMessage());
+
+    /// <summary>
+    /// The message after its first paragraph, without its leading and trailing whitespace,
+    /// or <see langword="null"/> if there's none.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The message couldn't be decoded (<see cref="Message"/> holds bytes).</exception>
+    public string? Body => GetBody(this.GetDecodedMessage());
+
+    // The raw bytes can't be split on '\n' whatever the encoding (that's only safe for ASCII-compatible encodings), so
+    // the paragraphs are only found in a decoded message.
+    private string GetDecodedMessage()
     {
-        get
+        if (this.Message is string message)
         {
-            var handle = this.ThrowIfNull();
-
-            return ref *git_commit_id(handle.NativeHandle);
-        }
-    }
-
-    public GitRepository Owner
-    {
-        get
-        {
-            var handle = this.ThrowIfNull();
-
-            return new(git_commit_owner(handle.NativeHandle));
-        }
-    }
-
-    public int ParentCount
-    {
-        get
-        {
-            var handle = this.ThrowIfNull();
-
-            return checked((int)git_commit_parentcount(handle.NativeHandle));
-        }
-    }
-
-    public ref readonly GitObjectID TreeId
-    {
-        get
-        {
-            var handle = this.ThrowIfNull();
-
-            return ref *git_commit_tree_id(handle.NativeHandle);
-        }
-    }
-
-    public void Dispose()
-    {
-        git_commit_free(this.NativeHandle);
-    }
-
-    [SkipLocalsInit]
-    public GitObjectID Amend(string? update_ref, GitSignature? author, GitSignature? committer, string? message, GitTree? tree)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitObjectID result = default;
-        scoped Utf8StringMarshaller.ManagedToUnmanagedIn _message = default;
-        Native.GitSignature* _author = null, _committer = null;
-
-        GitError error;
-        try
-        {
-            _author = GitSignatureMarshaller.ConvertToUnmanaged(author);
-            _committer = GitSignatureMarshaller.ConvertToUnmanaged(committer);
-            _message.FromManaged(message, stackalloc byte[256]);
-
-            error = git_commit_amend(
-                &result,
-                handle.NativeHandle,
-                update_ref,
-                _author,
-                _committer,
-                (string?)null,
-                _message.ToUnmanaged(),
-                tree.GetValueOrDefault().NativeHandle);
-        }
-        finally
-        {
-            GitSignatureMarshaller.Free(_author);
-            GitSignatureMarshaller.Free(_committer);
-            _message.Free();
+            return message;
         }
 
-        Git2.ThrowIfError(error);
-        return result;
+        string encodingName = this.MessageEncoding ?? "UTF-8";
+
+        throw new NotSupportedException(TryGetStrictEncoding(encodingName) == null
+            ? $"The message of the commit '{this.ObjectID}' could not be decoded: its character encoding '{encodingName}' was not available through `System.Text.Encoding.GetEncoding(string name)`! Consider using Encoding.RegisterProvider() to provide the missing encoding."
+            : $"The message of the commit '{this.ObjectID}' could not be decoded: it is not valid '{encodingName}'.");
     }
 
-    public GitObjectID Amend(string? update_ref, GitSignature? author, GitSignature? committer, Encoding? messageEncoding, string? message, GitTree? tree)
+    // A decoder that fails on invalid bytes instead of replacing them, or null when the encoding isn't available.
+    internal static Encoding? TryGetStrictEncoding(string encodingName)
     {
-        var handle = this.ThrowIfNull();
-
-        GitObjectID result = default;
-        Native.GitSignature* _author = null, _committer = null;
-        GitError error;
+        if (string.Equals(encodingName, "utf-8", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(encodingName, "utf8", StringComparison.OrdinalIgnoreCase))
+        {
+            return StrictUtf8;
+        }
 
         try
         {
-            _author = GitSignatureMarshaller.ConvertToUnmanaged(author);
-            _committer = GitSignatureMarshaller.ConvertToUnmanaged(committer);
-
-            error = git_commit_amend(
-                &result,
-                handle.NativeHandle,
-                update_ref,
-                _author,
-                _committer,
-                messageEncoding,
-                message,
-                tree.GetValueOrDefault().NativeHandle);
+            return Encoding.GetEncoding(encodingName, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
         }
-        finally
+        catch (ArgumentException)
         {
-            GitSignatureMarshaller.Free(_author);
-            GitSignatureMarshaller.Free(_committer);
-        }
-
-        Git2.ThrowIfError(error);
-        return result;
-    }
-
-    public GitSignature GetAuthor()
-    {
-        var handle = this.ThrowIfNull();
-
-        return new GitSignature(in *git_commit_author(handle.NativeHandle));
-    }
-
-    public GitSignature GetAuthor(GitMailmap mailMap)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfNullArgument(mailMap);
-
-        Native.GitSignature* result = null;
-        Git2.ThrowIfError(git_commit_author_with_mailmap(&result, handle.NativeHandle, mailMap.NativeHandle));
-
-        try
-        {
-            return new GitSignature(in *result);
-        }
-        finally
-        {
-            git_signature_free(result);
+            return null;
         }
     }
 
-    public GitSignature GetCommitter()
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>Who wrote the change, and when.</summary>
+    public GitSignature Author { get; private set; }
+    /// <summary>Who made the commit, and when.</summary>
+    public GitSignature Committer { get; private set; }
+
+    /// <summary>
+    /// The author, with the name and email the mailmap maps them to.
+    /// </summary>
+    /// <param name="mailmap">The mailmap, or null for the recorded author.</param>
+    public GitSignature GetAuthor(GitMailmap? mailmap) => mailmap?.ResolveSignature(this.Author) ?? this.Author;
+
+    /// <summary>
+    /// The committer, with the name and email the mailmap maps them to.
+    /// </summary>
+    /// <param name="mailmap">The mailmap, or null for the recorded committer.</param>
+    public GitSignature GetCommitter(GitMailmap? mailmap) => mailmap?.ResolveSignature(this.Committer) ?? this.Committer;
+
+    // Whitespace, and whitespace other than a line feed
+    private static bool IsSpace(char c) => c is ' ' or '\t' or '\n' or '\v' or '\f' or '\r';
+
+    private static bool IsSpaceNotNewline(char c) => c is ' ' or '\t' or '\v' or '\f' or '\r';
+
+    // The summary of the message, without the leading newlines
+    internal static string GetSummary(string message)
     {
-        var handle = this.ThrowIfNull();
+        message = message.TrimStart('\n');
 
-        return new GitSignature(in *git_commit_committer(handle.NativeHandle));
-    }
+        var summary = new StringBuilder();
 
-    public GitSignature GetCommitter(GitMailmap mailMap)
-    {
-        var handle = this.ThrowIfNull();
+        int space = -1;
+        bool spaceContainsNewline = false;
 
-        Git2.ThrowIfNullArgument(mailMap);
-
-        Native.GitSignature* result = null;
-        Git2.ThrowIfError(git_commit_committer_with_mailmap(&result, handle.NativeHandle, mailMap.NativeHandle));
-
-        try
+        for (int i = 0; i < message.Length; i++)
         {
-            return new GitSignature(in *result);
-        }
-        finally
-        {
-            git_signature_free(result);
-        }
-    }
+            char c = message[i];
 
-    public GitCommit Duplicate()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Commit* result = null;
-        Git2.ThrowIfError(git_commit_dup(&result, handle.NativeHandle));
-
-        return new(result);
-    }
-
-    public GitTree GetTree()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Tree* result = null;
-
-        Git2.ThrowIfError(git_commit_tree(&result, handle.NativeHandle));
-
-        return new(result);
-    }
-
-    public ref readonly GitObjectID GetParentID(int index)
-    {
-        var handle = this.ThrowIfNull();
-
-        ArgumentOutOfRangeException.ThrowIfNegative(index);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, handle.ParentCount);
-
-        return ref *git_commit_parent_id(handle.NativeHandle, (uint)index);
-    }
-
-    public GitCommit GetParent(int index)
-    {
-        var handle = this.ThrowIfNull();
-
-        ArgumentOutOfRangeException.ThrowIfNegative(index);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, handle.ParentCount);
-
-        Git2.Commit* result = null;
-        Git2.ThrowIfError(git_commit_parent(&result, handle.NativeHandle, (uint)index));
-
-        return new(result);
-    }
-
-    public GitObject GetObjectByPath(string path, GitObjectType type)
-    {
-        var handle = this.ThrowIfNull();
-
-        if (!Enum.IsDefined(type) || type == GitObjectType.Invalid)
-        {
-            throw new ArgumentOutOfRangeException(nameof(type));
-        }
-
-        Git2.Object* result = null;
-        Git2.ThrowIfError(git_object_lookup_bypath(&result, (Git2.Object*)handle.NativeHandle, path, type));
-
-        return new(result);
-    }
-
-    public TObject GetObjectByPath<TObject>(string path)
-        where TObject : struct, IGitHandle, IGitObject<TObject>
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Object* result = null;
-        Git2.ThrowIfError(git_object_lookup_bypath(&result, (Git2.Object*)handle.NativeHandle, path, TObject.ObjectType));
-
-        return TObject.FromObjectPointer(result);
-    }
-
-    public bool TryGetObjectByPath(string path, GitObjectType type, out GitObject obj)
-    {
-        var handle = this.ThrowIfNull();
-
-        if (!Enum.IsDefined(type) || type == GitObjectType.Invalid)
-        {
-            throw new ArgumentOutOfRangeException(nameof(type));
-        }
-
-        Git2.Object* result = null;
-        var error = git_object_lookup_bypath(&result, (Git2.Object*)handle.NativeHandle, path, type);
-
-        switch (error)
-        {
-            case GitError.OK:
-                obj = new(result);
-                return true;
-            case GitError.NotFound:
-                obj = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public bool TryGetObjectByPath<TObject>(string path, out TObject obj)
-        where TObject : struct, IGitHandle, IGitObject<TObject>
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Object* result = null;
-        var error = git_object_lookup_bypath(&result, (Git2.Object*)handle.NativeHandle, path, TObject.ObjectType);
-
-        switch (error)
-        {
-            case GitError.OK:
-                obj = TObject.FromObjectPointer(result);
-                return true;
-            case GitError.NotFound:
-                obj = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public string GetMessage()
-    {
-        var handle = this.ThrowIfNull();
-
-        var messageNative = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(git_commit_message_raw(handle.NativeHandle));
-
-        return messageNative.IsEmpty ? "" : handle.GetMessageEncoding().GetString(messageNative).TrimStart('\n');
-    }
-
-    public string GetBody()
-    {
-        // This is a managed implementation of git_commit_body().
-        // The only downside is that it doesn't cache the result, unlike the original.
-        // Bypasses an issue where the original doesn't respect the character encoding of the message when parsing.
-
-        string message = this.GetMessage();
-
-        int lineStart = 0;
-        int lineEnd;
-
-        // The algorithm was modified from the original
-        // in order to be consistent with git_commit_summary() and GetSummary()
-        while (true)
-        {
-            lineEnd = message.IndexOf('\n', lineStart);
-            if (lineEnd < 0)
+            // Stop at the end of the first paragraph
+            if (c == '\n')
             {
-                lineEnd = message.Length;
+                if (i + 1 == message.Length || message[i + 1] == '\n')
+                {
+                    break;
+                }
+
+                // Stop if the next line has only whitespace
+                int next = i + 1;
+
+                while (next < message.Length && IsSpaceNotNewline(message[next]))
+                {
+                    next++;
+                }
+
+                if (next == message.Length || message[next] == '\n')
+                {
+                    break;
+                }
             }
 
-            ReadOnlySpan<char> line = message.AsSpan(lineStart, lineEnd - lineStart);
+            if (IsSpace(c))
+            {
+                // Record the start of the run of whitespace
+                if (space < 0)
+                {
+                    space = i;
+                    spaceContainsNewline = false;
+                }
 
-            if (line.IsWhiteSpace()) // equivalent to string.IsNullOrWhitespace()
-                break;
+                spaceContainsNewline |= c == '\n';
+            }
+            else
+            {
+                // The whitespace before a character: a space if it has a newline, otherwise as is
+                if (space >= 0)
+                {
+                    if (spaceContainsNewline)
+                    {
+                        summary.Append(' ');
+                    }
+                    else
+                    {
+                        summary.Append(message, space, i - space);
+                    }
 
-            if (lineEnd == message.Length)
-                break;
+                    space = -1;
+                }
 
-            lineStart = lineEnd + 1;
+                summary.Append(c);
+            }
         }
 
-        return message.AsSpan(lineEnd).Trim().ToString();
+        return summary.ToString();
+    }
+
+    // The body of the message, without the leading newlines
+    internal static string? GetBody(string message)
+    {
+        message = message.TrimStart('\n');
+
+        // The end of the summary
+        int start = 0;
+
+        while (start < message.Length && !(message[start] == '\n' && (start + 1 == message.Length || message[start + 1] == '\n')))
+        {
+            start++;
+        }
+
+        // Trim the leading and trailing whitespace
+        while (start < message.Length && IsSpace(message[start]))
+        {
+            start++;
+        }
+
+        int end = message.Length;
+
+        while (end > start && IsSpace(message[end - 1]))
+        {
+            end--;
+        }
+
+        return start < end ? message[start..end] : null;
+    }
+
+    private GitObjectID tree;
+
+    internal GitCommit(in GitObjectID oid, GitRepository repository) : base(in oid, repository)
+    {
+    }
+
+    /// <summary>The id of the tree of the commit.</summary>
+    public ref readonly GitObjectID TreeId => ref this.tree;
+
+    /// <summary>The time of the commit, with the committer's time zone offset.</summary>
+    public DateTimeOffset CommitTime => this.Committer.When;
+
+    /// <summary>Looks up the tree of the commit.</summary>
+    /// <returns>The tree.</returns>
+    public GitTree GetTree()
+    {
+        return this.Repository.Objects.LookupTree(in this.tree);
+    }
+
+    internal override void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType)
+    {
+        if (!TryParse(data, oidType, this, out string? error))
+        {
+            throw new GitInvalidObjectException(error);
+        }
     }
 
     /// <summary>
-    /// 
+    /// Checks that <paramref name="data"/> is a well-formed commit, without creating any objects.
     /// </summary>
-    /// <returns>
-    /// The commit summary (the first paragraph of the commit message)
-    /// </returns>
-    public string GetSummary()
+    internal static bool IsValid(ReadOnlySpan<byte> data, GitObjectIDType oidType)
     {
-        // This is a managed implementation of git_commit_summary().
-        // The only downside is that it doesn't cache the result, unlike the original.
-        // Bypasses an issue where the original doesn't respect the character encoding of the message when parsing.
+        return TryParse(data, oidType, null, out _);
+    }
 
-        var message = this.GetMessage();
-        if (string.IsNullOrEmpty(message))
-            return "";
-
-        var builder = new StringBuilder();
-
-        int lineStart = 0;
-        int lineEnd;
-
-        while (true)
+    /// <summary>
+    /// Checks that <paramref name="data"/> is a well-formed commit and reads its tree and parents, without creating a
+    /// <see cref="GitCommit"/> (for raw commit contents that aren't in the object database yet).
+    /// </summary>
+    internal static bool TryParseTreeAndParents(
+        ReadOnlySpan<byte> data,
+        GitObjectIDType oidType,
+        out GitObjectID tree,
+        out GitObjectID[] parents)
+    {
+        if (!IsValid(data, oidType) || !TryParseOidHeader(ref data, "tree "u8, oidType, out tree))
         {
-            lineEnd = message.IndexOf('\n', lineStart);
-            if (lineEnd < 0)
+            tree = default;
+            parents = [];
+            return false;
+        }
+
+        var list = new List<GitObjectID>();
+
+        while (TryParseOidHeader(ref data, "parent "u8, oidType, out var parent))
+        {
+            list.Add(parent);
+        }
+
+        parents = [.. list];
+        return true;
+    }
+
+    /// <summary>
+    /// The commit grammar, shared by parsing and validation so the two cannot disagree.
+    /// </summary>
+    /// <param name="target">
+    /// The commit to fill in, or <see langword="null"/> to only check the syntax. Nothing is allocated in that case.
+    /// </param>
+    /// <param name="data">The content of the commit object.</param>
+    /// <param name="oidType">The object ID type.</param>
+    /// <param name="error">Why the data isn't a valid commit.</param>
+    private static bool TryParse(
+        ReadOnlySpan<byte> data,
+        GitObjectIDType oidType,
+        GitCommit? target,
+        [NotNullWhen(false)] out string? error)
+    {
+        const string BadCommit = "Failed to parse bad commit object!";
+
+        // Tree
+        if (!TryParseOidHeader(ref data, "tree "u8, oidType, out var tree))
+        {
+            error = BadCommit;
+            return false;
+        }
+
+        // Parents
+        ReadOnlySpan<byte> header = "parent "u8;
+
+        InlineArray4<GitObjectID> idBuffer = default;
+
+        using (var list = ValueList<GitObjectID>.FromBuffer(idBuffer))
+        {
+            // A malformed parent line ends the loop and is then rejected when the author header is expected.
+            while (TryParseOidHeader(ref data, header, oidType, out var parentCommit))
             {
-                lineEnd = message.Length;
+                if (target != null)
+                {
+                    list.Add(parentCommit);
+                }
             }
 
-            ReadOnlySpan<char> line = message.AsSpan(lineStart, lineEnd - lineStart).Trim();
-
-            if (line.IsEmpty)
-                break;
-
-            if (builder.Length > 0)
+            if (target != null)
             {
-                builder.Append(' ');
+                target.tree = tree;
+                target.Parents = [.. list.AsSpan()];
+            }
+        }
+
+        // Author
+        header = "author "u8;
+        bool hasAuthor = false;
+
+        int endOfLine;
+        // Some tools create multiple author fields...
+        while (data.StartsWith(header))
+        {
+            endOfLine = data.Slice(header.Length).IndexOf((byte)'\n');
+
+            // Only the first author is kept; the extras must still be well-formed.
+            if (endOfLine < 0
+                || !ReadSignature(data.Slice(header.Length, endOfLine), hasAuthor ? null : target, isAuthor: true))
+            {
+                error = BadCommit;
+                return false;
             }
 
-            builder.Append(line);
-
-            if (lineEnd == message.Length)
-                break;
-
-            lineStart = lineEnd + 1;
+            hasAuthor = true;
+            data = data.Slice(header.Length + endOfLine + 1);
         }
 
-        return builder.ToString();
-    }
-
-    public string GetHeaderField(string field)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitBuffer headerBuffer = default;
-
-        Git2.ThrowIfError(git_commit_header_field(&headerBuffer, handle.NativeHandle, field));
-
-        try
+        if (!hasAuthor)
         {
-            return headerBuffer.AsString();
+            error = BadCommit;
+            return false;
         }
-        finally
+
+        // Committer
+        header = "committer "u8;
+        if (!data.StartsWith(header))
         {
-            git_buf_dispose(&headerBuffer);
+            error = BadCommit;
+            return false;
         }
-    }
 
-    public GitCommit GetNthGenerationAncestor(uint n)
-    {
-        var handle = this.ThrowIfNull();
+        endOfLine = data.Slice(header.Length).IndexOf((byte)'\n');
 
-        Git2.Commit* result = null;
-        Git2.ThrowIfError(git_commit_nth_gen_ancestor(&result, handle.NativeHandle, n));
-
-        return new(result);
-    }
-
-    public string GetRawHeader()
-    {
-        var handle = this.ThrowIfNull();
-
-        return Utf8StringMarshaller.ConvertToManaged(git_commit_raw_header(handle.NativeHandle))!;
-    }
-
-    public DateTimeOffset GetCommitTime()
-    {
-        var handle = this.ThrowIfNull();
-
-        var time = git_commit_time(handle.NativeHandle);
-        var offset = git_commit_time_offset(handle.NativeHandle);
-
-        return (DateTimeOffset)new GitTime(time, offset);
-    }
-
-    private Encoding GetMessageEncoding()
-    {
-        var encodingName = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(git_commit_message_encoding(this.NativeHandle));
-
-        return IsUtf8(encodingName) ? Encoding.UTF8 : Encoding.GetEncoding(Encoding.UTF8.GetString(encodingName));
-
-        static bool IsUtf8(ReadOnlySpan<byte> encodingName)
+        if (endOfLine < 0 || !ReadSignature(data.Slice(header.Length, endOfLine), target, isAuthor: false))
         {
-            const string Utf8Name = "UTF-8";
+            error = BadCommit;
+            return false;
+        }
 
-            if (encodingName.IsEmpty)
-                return true;
+        // Extra committer lines are skipped with the other unknown headers below; only the first one is read
+        data = data.Slice(header.Length + endOfLine + 1);
 
-            Span<char> span = stackalloc char[Utf8Name.Length];
+        ReadOnlySpan<byte> encodingName = default;
+        bool encodingFound = false;
 
-            return Utf8.ToUtf16(encodingName, span, out _, out int written) == OperationStatus.Done
-                && written == span.Length
-                && ((ReadOnlySpan<char>)span).Equals(Utf8Name, StringComparison.OrdinalIgnoreCase);
+        if (!data.StartsWith((byte)'\n'))
+        {
+            // Additional (optional) headers, only one of which we are interested in.
+            header = "encoding "u8;
+            while (data.Length > 0)
+            {
+                endOfLine = data.IndexOf((byte)'\n');
+
+                if (endOfLine < 0)
+                {
+                    data = default;
+                    break;
+                }
+
+                if (endOfLine == 0)
+                {
+                    data = data.Slice(1);
+                    break;
+                }
+
+                if (data.StartsWith(header))
+                {
+                    if (encodingFound)
+                    {
+                        error = "Multiple encoding headers in commit object? What were they thinking?";
+                        return false;
+                    }
+
+                    encodingName = data[header.Length..endOfLine];
+                    encodingFound = true;
+                }
+
+                data = data.Slice(endOfLine + 1);
+            }
+        }
+        else
+        {
+            data = data.Slice(1);
+        }
+
+        if (target != null)
+        {
+            target.MessageEncoding = encodingFound ? GetEncodingName(encodingName) : null;
+            target.Message = DecodeMessage(encodingName, data);
+        }
+
+        error = null;
+        return true;
+
+        static bool ReadSignature(ReadOnlySpan<byte> value, GitCommit? target, bool isAuthor)
+        {
+            // Existing history is read leniently; strict rules only apply to signatures in new objects.
+            if (target == null)
+            {
+                return GitSignature.CanParseStored(value);
+            }
+
+            if (!GitSignature.TryParseStored(value, out var signature))
+            {
+                return false;
+            }
+
+            if (isAuthor)
+            {
+                target.Author = signature;
+            }
+            else
+            {
+                target.Committer = signature;
+            }
+
+            return true;
+        }
+
+        static string GetEncodingName(ReadOnlySpan<byte> encodingNameBytes)
+        {
+            // Names like "ISO-8859-1" repeat across commits, so share one string for each.
+            if (encodingNameBytes.Length > 128)
+            {
+                return Encoding.UTF8.GetString(encodingNameBytes);
+            }
+
+            Span<char> chars = stackalloc char[128];
+            int written = Encoding.UTF8.GetChars(encodingNameBytes, chars);
+
+            return Utilities.GetPooledString(chars.Slice(0, written));
+        }
+
+        static GitCommitMessage DecodeMessage(ReadOnlySpan<byte> encodingNameBytes, ReadOnlySpan<byte> message)
+        {
+            // The common case: no header (UTF-8). Validate first, so invalid messages don't cost an exception.
+            if (encodingNameBytes.IsEmpty)
+            {
+                return Utf8.IsValid(message) ? Encoding.UTF8.GetString(message) : message.ToArray();
+            }
+
+            var encoding = TryGetStrictEncoding(Encoding.UTF8.GetString(encodingNameBytes));
+
+            if (encoding == null)
+            {
+                return message.ToArray();
+            }
+
+            try
+            {
+                return encoding.GetString(message);
+            }
+            catch (DecoderFallbackException)
+            {
+                return message.ToArray();
+            }
         }
     }
 
-    public static explicit operator GitCommit(GitObject obj)
+    /// <summary>
+    /// Replaces the parsed parents with the repository's grafted parents, if this commit is grafted or is a shallow
+    /// boundary. Kept separate from <see cref="Parse(ReadOnlySpan{byte}, GitObjectIDType)"/>, which only interprets the
+    /// object's bytes.
+    /// </summary>
+    internal void ApplyGrafts()
     {
-        return obj.IsNull || obj.Type == GitObjectType.Commit
-            ? new GitCommit((Git2.Commit*)obj.NativeHandle)
-            : throw new InvalidCastException("Git Object is not of type Commit!");
+        if (this.Repository.TryGetGraftedParents(in this.Oid, out var parents))
+        {
+            this.Parents = parents;
+        }
     }
 
-    public static implicit operator GitObject(GitCommit commit)
+    /// <inheritdoc/>
+    protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
     {
-        return new((Git2.Object*)commit.NativeHandle);
+        peeledObject = this.GetTree();
+        return true;
     }
 
-    Git2.Object* IGitObject<GitCommit>.NativeHandle => (Git2.Object*)this.NativeHandle;
-
-    static GitCommit IGitObject<GitCommit>.FromObjectPointer(Git2.Object* obj)
+    /// <summary>
+    /// Writes the header lines of a new commit, up to but not including the blank line before the message.
+    /// The caller validates every argument.
+    /// </summary>
+    internal static void WriteCommitHeader(
+        IBufferWriter<byte> destination,
+        GitSignature author,
+        GitSignature committer,
+        string? encodingName,
+        in GitObjectID tree,
+        ReadOnlySpan<GitObjectID> parents,
+        IReadOnlyList<GitCommitHeader>? extraHeaders)
     {
-        return new((Git2.Commit*)obj);
+        WriteOidHeader(destination, "tree "u8, in tree);
+
+        for (int i = 0; i < parents.Length; ++i)
+        {
+            WriteOidHeader(destination, "parent "u8, in parents[i]);
+        }
+
+        author.WriteToBuffer("author "u8, destination);
+        committer.WriteToBuffer("committer "u8, destination);
+
+        if (encodingName != null)
+        {
+            WriteHeaderField(destination, "encoding", encodingName);
+        }
+
+        if (extraHeaders != null)
+        {
+            for (int i = 0; i < extraHeaders.Count; ++i)
+            {
+                WriteHeaderField(destination, extraHeaders[i].Field, extraHeaders[i].Value);
+            }
+        }
     }
 
-    static GitObjectType IGitObject<GitCommit>.ObjectType => GitObjectType.Commit;
+    /// <summary>
+    /// Formats a header field: <c>&lt;field&gt; &lt;value&gt;\n</c>, with every newline in the value
+    /// followed by a space to mark a continuation line.
+    /// </summary>
+    /// <remarks>
+    /// Like git, a newline that ends the value ends the header line, instead of starting an empty continuation line.
+    /// Signatures made by gpg or ssh end with a newline.
+    /// </remarks>
+    internal static void WriteHeaderField(IBufferWriter<byte> destination, string field, string value)
+    {
+        Encoding.UTF8.GetBytes(field, destination);
+        destination.Write(" "u8);
+
+        var remaining = value.AsSpan();
+
+        if (remaining.EndsWith('\n'))
+        {
+            remaining = remaining[..^1];
+        }
+
+        int lf;
+
+        while ((lf = remaining.IndexOf('\n')) >= 0)
+        {
+            Encoding.UTF8.GetBytes(remaining[..lf], destination);
+            destination.Write("\n "u8);
+            remaining = remaining[(lf + 1)..];
+        }
+
+        Encoding.UTF8.GetBytes(remaining, destination);
+        destination.Write("\n"u8);
+    }
+
+    /// <summary>
+    /// <see cref="WriteHeaderField(IBufferWriter{byte}, string, string)"/> for a value given as bytes.
+    /// </summary>
+    internal static void WriteHeaderField(IBufferWriter<byte> destination, string field, ReadOnlySpan<byte> value)
+    {
+        Encoding.UTF8.GetBytes(field, destination);
+        destination.Write(" "u8);
+
+        if (value.EndsWith((byte)'\n'))
+        {
+            value = value[..^1];
+        }
+
+        int lf;
+
+        while ((lf = value.IndexOf((byte)'\n')) >= 0)
+        {
+            destination.Write(value[..lf]);
+            destination.Write("\n "u8);
+            value = value[(lf + 1)..];
+        }
+
+        destination.Write(value);
+        destination.Write("\n"u8);
+    }
+
+    /// <summary>
+    /// Throws if <paramref name="header"/> can't be written into a new commit; see <see cref="GitCommitHeader"/>.
+    /// </summary>
+    internal static void ValidateExtraHeader(GitCommitHeader header, string fieldParamName, string valueParamName)
+    {
+        if (header.Field is null)
+        {
+            throw new ArgumentNullException(fieldParamName, "A commit header's field can not be null.");
+        }
+
+        if (header.Value is null)
+        {
+            throw new ArgumentNullException(valueParamName, "A commit header's value can not be null.");
+        }
+
+        if (header.Field.Length == 0 || header.Field.AsSpan().IndexOfAny(" \n\0") >= 0)
+        {
+            throw new ArgumentException(
+                $"The commit header field '{header.Field}' is empty or contains a space, newline or NUL.", fieldParamName);
+        }
+
+        if (header.Field is "tree" or "parent" or "author" or "committer" or "encoding")
+        {
+            throw new ArgumentException(
+                $"The commit header field '{header.Field}' is reserved by the commit format.", fieldParamName);
+        }
+
+        if (header.Value.Contains('\0'))
+        {
+            throw new ArgumentException($"The value of the commit header '{header.Field}' contains a NUL.", valueParamName);
+        }
+    }
+
+    /// <summary>
+    /// The bytes of this commit's message as they are stored, without the leading newlines.
+    /// <see cref="Message"/> keeps those.
+    /// </summary>
+    internal ReadOnlySpan<byte> GetMessageBytesWithoutLeadingNewlines()
+    {
+        ReadOnlySpan<byte> message;
+
+        if (this.Message is byte[] bytes)
+        {
+            message = bytes;
+        }
+        else
+        {
+            var odbObject = this.Repository.ObjectDatabase.Read(in this.Oid)
+                ?? throw new GitObjectNotFoundException($"The commit '{this.ObjectID}' could not be read.");
+
+            var data = odbObject.ObjectData;
+            int end = data.IndexOf("\n\n"u8);
+
+            message = end < 0 ? [] : data[(end + 2)..];
+        }
+
+        return message.TrimStart((byte)'\n');
+    }
+
+    /// <summary>
+    /// The summary for reflog messages. Unlike <see cref="Summary"/>, this never throws: an undecodable message is
+    /// still summarized (here as UTF-8, with replacement characters).
+    /// </summary>
+    internal string GetReflogSummary()
+    {
+        return this.Message is byte[] bytes ? GetSummary(Encoding.UTF8.GetString(bytes)) : this.Summary;
+    }
+
+    /// <summary>Looks up a parent commit.</summary>
+    /// <param name="index">The position of the parent, from 0 to the number of <see cref="Parents"/> - 1.</param>
+    /// <returns>The parent commit.</returns>
+    /// <exception cref="IndexOutOfRangeException">There is no parent at <paramref name="index"/>.</exception>
+    public GitCommit GetParent(int index)
+    {
+        var parents = ImmutableCollectionsMarshal.AsArray(this.Parents);
+        if (parents != null && (uint)index < (uint)parents.Length)
+        {
+            return (GitCommit)this.Repository.ObjectLookup(in parents[index], GitObjectType.Commit);
+        }
+
+        throw new IndexOutOfRangeException("Invalid parent index!");
+    }
+
+    /// <summary>Follows first parents <paramref name="n"/> times, like <c>commit~n</c>.</summary>
+    /// <param name="n">The number of generations; 0 returns this commit.</param>
+    /// <returns>The ancestor.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="n"/> is negative.</exception>
+    /// <exception cref="GitObjectNotFoundException">A commit along the way has no parent.</exception>
+    public GitCommit NthGenerationAncestor(int n)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(n);
+
+        if (n == 0)
+            return this;
+
+        var current = this; // No need to duplicate, objects should not be modifiable.
+
+        while (n > 0)
+        {
+            // Running out of parents means the ancestor doesn't exist
+            if (current.Parents.IsDefaultOrEmpty)
+            {
+                throw new GitObjectNotFoundException($"Commit {current.ObjectID} has no parent; the ancestor does not exist.");
+            }
+
+            current = current.GetParent(0);
+
+            n -= 1;
+        }
+
+        return current;
+    }
 }

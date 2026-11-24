@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+  </Folder>
+  <Project Path="SharpGit2.Tests/SharpGit2.Tests.csproj" />
+  <Project Path="SharpGit2/SharpGit2.csproj" />
+  <Project Path="SharpGit2.Benchmarks/SharpGit2.Benchmarks.csproj" />
+</Solution>

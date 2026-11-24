@@ -1,308 +1,162 @@
-﻿using System.Buffers;
-using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics.X86;
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 
-using static SharpGit2.GitNativeApi;
+using JetBrains.Annotations;
+
+using SharpGit2.ReferenceDB;
 
 namespace SharpGit2;
 
-public unsafe readonly struct GitBranch : IDisposable, IGitHandle
+/// <summary>
+/// A branch: a reference under <c>refs/heads/</c> (<see cref="GitLocalBranch"/>) or <c>refs/remotes/</c>
+/// (<see cref="GitRemoteBranch"/>). Every reference object with such a name is one of these, whichever API returned
+/// it, so <c>reference is GitLocalBranch branch</c> works on any <see cref="GitReference"/>.
+/// </summary>
+/// <remarks>
+/// The branch operations exist only on the kind of branch they apply to.
+/// </remarks>
+[PublicAPI]
+public abstract class GitBranch : GitReference
 {
+    private protected GitBranch(string referenceName, GitObjectID target, GitObjectID? peel, GitReferenceDatabase? database)
+        : base(referenceName, target, peel, database)
+    {
+    }
+
+    private protected GitBranch(string referenceName, string symbolicTarget, GitReferenceDatabase? database)
+        : base(referenceName, symbolicTarget, database)
+    {
+    }
+
     /// <summary>
-    /// Underlying reference of this branch
+    /// The branch name: the reference name without <c>refs/heads/</c> (<c>main</c>) or <c>refs/remotes/</c>
+    /// (<c>origin/main</c>).
     /// </summary>
-    public GitReference Reference { get; }
+    public string Name => Utilities.GetPooledString(this.NameSpan);
+
+    /// <inheritdoc cref="Name"/>
+    public abstract ReadOnlySpan<char> NameSpan { get; }
+
+    /// <summary>
+    /// Deletes the branch. For a local branch this refuses to delete the branch HEAD points to (or that a linked
+    /// worktree has checked out) and removes its <c>branch.&lt;name&gt;</c> configuration.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="GitReference.Delete"/> stays the plain reference deletion, without those checks or the
+    /// configuration cleanup.
+    /// </remarks>
+    public abstract void DeleteBranch();
+
+    /// <summary>
+    /// Determines whether a name can be used for a new local branch: a valid reference name under
+    /// <c>refs/heads/</c> that doesn't start with a dash and isn't <c>HEAD</c>.
+    /// </summary>
+    public static bool IsValidBranchName(string? branchName)
+    {
+        return BranchNameIsValid(branchName);
+    }
+}
+
+/// <summary>
+/// A local branch: a reference under <c>refs/heads/</c>.
+/// </summary>
+[PublicAPI]
+public sealed partial class GitLocalBranch : GitBranch
+{
+    internal GitLocalBranch(string referenceName, GitObjectID target, GitObjectID? peel, GitReferenceDatabase? database)
+        : base(referenceName, target, peel, database)
+    {
+        Debug.Assert(ReferenceNameIsBranch(referenceName));
+    }
+
+    internal GitLocalBranch(string referenceName, string symbolicTarget, GitReferenceDatabase? database)
+        : base(referenceName, symbolicTarget, database)
+    {
+        Debug.Assert(ReferenceNameIsBranch(referenceName));
+    }
 
     /// <inheritdoc/>
-    public bool IsNull => Reference.IsNull;
-
-    internal GitBranch(GitReference reference)
-    {
-        Reference = reference;
-    }
-
-    // This constructor is for situations where we know the reference is a branch reference
-    internal GitBranch(Git2.Reference* nativeHandle)
-    {
-        Reference = new GitReference(nativeHandle);
-    }
-
-    public void Dispose()
-    {
-        this.Reference.Dispose();
-    }
-
-    public bool IsCheckedOut
-    {
-        get
-        {
-            var handle = this.ThrowIfNull();
-
-            return Git2.ErrorOrBoolean(git_branch_is_checked_out(handle.Reference.NativeHandle));
-        }
-    }
-
-    public bool IsHead
-    {
-        get
-        {
-            var handle = this.ThrowIfNull();
-
-            return Git2.ErrorOrBoolean(git_branch_is_head(handle.Reference.NativeHandle));
-        }
-    }
-
-    public void Delete()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_branch_delete(handle.Reference.NativeHandle));
-    }
+    public override ReadOnlySpan<char> NameSpan => this.ReferenceName.AsSpan(Constants.RefsHeadsDir.Length);
 
     /// <summary>
-    /// Rename the branch
+    /// Whether HEAD points to this branch. <see langword="false"/> when HEAD is missing or unborn.
     /// </summary>
-    /// <param name="new_branch_name"></param>
-    /// <param name="force"></param>
-    /// <returns></returns>
-    public GitBranch Rename(string new_branch_name, bool force)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Reference* result = null;
-        Git2.ThrowIfError(git_branch_move(&result, handle.Reference.NativeHandle, new_branch_name, force ? 1 : 0));
-
-        return new(result);
-    }
-
-    public string GetBranchName()
-    {
-        var handle = this.ThrowIfNull();
-
-        byte* _name = null;
-
-        Git2.ThrowIfError(git_branch_name(&_name, handle.Reference.NativeHandle));
-
-        return Git2.GetPooledString(_name);
-    }
-
-    public void SetUpstream(string branch_name)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_branch_set_upstream(handle.Reference.NativeHandle, branch_name));
-    }
-
-    public GitBranch GetUpstream()
-    {
-        var handle = this.Reference.ThrowIfNull();
-
-        Git2.Reference* result = null;
-        Git2.ThrowIfError(git_branch_upstream(&result, handle.NativeHandle));
-
-        return new(result);
-    }
-
-    public bool TryGetUpstream(out GitBranch upstream)
-    {
-        var handle = this.Reference.ThrowIfNull();
-
-        Git2.Reference* result = null;
-        var error = git_branch_upstream(&result, handle.NativeHandle);
-
-        switch (error)
-        {
-            case GitError.OK:
-                upstream = new(result);
-                return true;
-            case GitError.NotFound:
-                upstream = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public string? GetUpstreamName()
-    {
-        var referencePtr = this.ThrowIfNull().Reference.NativeHandle;
-
-        var repoPtr = git_reference_owner(referencePtr);
-
-        Native.GitBuffer buffer = default;
-        var error = git_branch_upstream_name(&buffer, repoPtr, git_reference_name(referencePtr));
-
-        switch (error)
-        {
-            case GitError.OK:
-                try
-                {
-                    return Git2.GetPooledString(buffer.Span);
-                }
-                finally
-                {
-                    git_buf_dispose(&buffer);
-                }
-            case GitError.NotFound:
-                return null;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
+    public bool IsHead => this.BranchIsHead();
 
     /// <summary>
-    /// Retreive the upstream remote of a local branch
+    /// Whether this branch is checked out in the repository or in any of its linked worktrees (bare ones excluded).
     /// </summary>
-    /// <returns></returns>
-    /// <exception cref="InvalidOperationException"></exception>
-    public string? GetUpstreamRemote()
-    {
-        var referencePtr = this.Reference.ThrowIfNull().NativeHandle;
-
-        var refName = git_reference_name(referencePtr);
-
-        // Check this here so we can override the error given by libgit2 with our own
-        if (!MemoryMarshal.CreateReadOnlySpanFromNullTerminated(refName).StartsWith("refs/heads/"u8)) // git_reference_is_branch() == 0
-        {
-            throw new InvalidOperationException("The given reference must be a local branch reference!");
-        }
-
-        var repoPtr = git_reference_owner(referencePtr);
-
-        Native.GitBuffer buffer = default;
-        var error = git_branch_upstream_remote(&buffer, repoPtr, refName);
-
-        switch (error)
-        {
-            case GitError.OK:
-                try
-                {
-                    return Git2.GetPooledString(buffer.Span);
-                }
-                finally
-                {
-                    git_buf_dispose(&buffer);
-                }
-            case GitError.NotFound:
-                return null;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public string? GetUpstreamMerge()
-    {
-        var referencePtr = this.Reference.ThrowIfNull().NativeHandle;
-
-        var refName = git_reference_name(referencePtr);
-
-        // Check this here so we can override the error given by libgit2 with our own
-        if (!MemoryMarshal.CreateReadOnlySpanFromNullTerminated(refName).StartsWith("refs/heads/"u8)) // git_reference_is_branch() == 0
-        {
-            throw new InvalidOperationException("The given reference must be a local branch reference!");
-        }
-
-        var repoPtr = git_reference_owner(referencePtr);
-
-        Native.GitBuffer buffer = default;
-        var error = git_branch_upstream_merge(&buffer, repoPtr, refName);
-
-        switch (error)
-        {
-            case GitError.OK:
-                try
-                {
-                    return Git2.GetPooledString(buffer.Span);
-                }
-                finally
-                {
-                    git_buf_dispose(&buffer);
-                }
-            case GitError.NotFound:
-                return null;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public GitObjectID? GetTarget()
-    {
-        return this.Reference.GetTarget();
-    }
-
-    public GitBranch SetTarget(GitObjectID target, string? reflog_message)
-    {
-        return new(this.Reference.SetTarget(target, reflog_message));
-    }
-
-    public GitBranch SetTarget(in GitObjectID target, string? reflog_message)
-    {
-        return new(this.Reference.SetTarget(in target, reflog_message));
-    }
-
-    public ref readonly GitObjectID DangerousGetTarget()
-    {
-        return ref this.Reference.DangerousGetTarget();
-    }
-
-    public static explicit operator GitBranch(GitReference reference)
-    {
-        if (!reference.IsNull && !reference.IsBranch)
-        {
-            throw new InvalidCastException("GitReference isn't a branch reference!");
-        }
-
-        return new(reference);
-    }
+    public bool IsCheckedOut => this.BranchIsCheckedOut();
 
     /// <summary>
-    /// Implicit conversion to a git reference
+    /// Looks up the reference this branch tracks, from its <c>branch.&lt;name&gt;.remote</c> and
+    /// <c>branch.&lt;name&gt;.merge</c> configuration.
     /// </summary>
-    /// <param name="branch">The branch to convert</param>
-    public static implicit operator GitReference(GitBranch branch)
+    /// <param name="upstream">
+    /// The upstream reference. Usually a <see cref="GitRemoteBranch"/>, or a <see cref="GitLocalBranch"/> when the
+    /// remote is <c>.</c>; a fetch refspec mapping elsewhere can make it a plain <see cref="GitReference"/>.
+    /// </param>
+    /// <returns>
+    /// <see langword="false"/> when no upstream is configured, or the reference it names doesn't exist.
+    /// </returns>
+    public bool TryGetUpstream([NotNullWhen(true)] out GitReference? upstream) => this.BranchTryGetUpstream(out upstream);
+
+    /// <summary>
+    /// Makes this branch track <paramref name="branchName"/>: a local branch name, else a remote-tracking branch name
+    /// such as <c>origin/main</c>.
+    /// </summary>
+    /// <exception cref="GitBranchNotFoundException">There is no such local or remote-tracking branch.</exception>
+    public void SetUpstream(string branchName) => this.BranchSetUpstream(branchName);
+
+    /// <summary>
+    /// Removes this branch's upstream configuration.
+    /// </summary>
+    public void UnsetUpstream() => this.BranchSetUpstream(null);
+
+    /// <summary>
+    /// Renames the branch, moving its <c>branch.&lt;name&gt;</c> configuration along, and updates the HEAD of every
+    /// worktree that has it checked out.
+    /// </summary>
+    /// <exception cref="GitBranchExistsException">
+    /// A branch named <paramref name="newName"/> exists and <paramref name="force"/> is <see langword="false"/>.
+    /// </exception>
+    public GitLocalBranch Move(string newName, bool force) => this.BranchMove(newName, force);
+
+    /// <inheritdoc/>
+    public override void DeleteBranch() => this.BranchDelete();
+}
+
+/// <summary>
+/// A remote-tracking branch: a reference under <c>refs/remotes/</c>.
+/// </summary>
+[PublicAPI]
+public sealed class GitRemoteBranch : GitBranch
+{
+    internal GitRemoteBranch(string referenceName, GitObjectID target, GitObjectID? peel, GitReferenceDatabase? database)
+        : base(referenceName, target, peel, database)
     {
-        return branch.Reference;
+        Debug.Assert(ReferenceNameIsRemote(referenceName));
     }
 
-    public static bool IsValidBranchName(ReadOnlySpan<char> name)
+    internal GitRemoteBranch(string referenceName, string symbolicTarget, GitReferenceDatabase? database)
+        : base(referenceName, symbolicTarget, database)
     {
-        if (name.IsEmpty)
-        {
-            return false;
-        }
-
-        if (name[0] == '-' || name.SequenceEqual("HEAD"))
-        {
-            return false;
-        }
-
-        const string RefsHeadsDirectory = "refs/heads/";
-
-        var length = RefsHeadsDirectory.Length + name.Length;
-        char[] array = ArrayPool<char>.Shared.Rent(length);
-        try
-        {
-            Span<char> buffer = array;
-            RefsHeadsDirectory.CopyTo(buffer);
-
-            name.CopyTo(buffer[RefsHeadsDirectory.Length..]);
-
-            return GitReference.IsValidReferenceName(buffer[..length]);
-        }
-        finally
-        {
-            ArrayPool<char>.Shared.Return(array);
-        }
+        Debug.Assert(ReferenceNameIsRemote(referenceName));
     }
 
-    internal static void ThrowIfInvalidBranchName(ReadOnlySpan<char> branchName)
-    {
-        if (!IsValidBranchName(branchName))
-            Throw(branchName);
-        
-        static void Throw(ReadOnlySpan<char> branchName)
-        {
-            throw new ArgumentException($"Invalid branch name '{branchName}'!", nameof(branchName));
-        }
-    }
+    /// <inheritdoc/>
+    public override ReadOnlySpan<char> NameSpan => this.ReferenceName.AsSpan(Constants.RefsRemotesDir.Length);
+
+    /// <summary>
+    /// Finds the remote whose fetch refspecs map to this branch.
+    /// </summary>
+    /// <returns><see langword="null"/> when no remote matches.</returns>
+    /// <exception cref="GitReferenceException">More than one remote matches.</exception>
+    public string? GetRemoteName() => this.Repository.BranchRemoteName(this.ReferenceName);
+
+    /// <summary>
+    /// Deletes the remote-tracking branch. A remote-tracking branch is never HEAD and has no configuration, so this is
+    /// the plain reference deletion.
+    /// </summary>
+    public override void DeleteBranch() => this.Delete();
 }

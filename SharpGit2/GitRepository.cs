@@ -1,3628 +1,1055 @@
-﻿using System.Buffers;
-using System.Collections;
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
-using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.Marshalling;
-using System.Text;
 
-using SharpGit2.Marshalling;
+using JetBrains.Annotations;
 
-using static SharpGit2.GitNativeApi;
+using Microsoft.IO;
+
+using SharpGit2.Config;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
+using SharpGit2.ReferenceDB;
+using SharpGit2.Worktree;
 
 namespace SharpGit2;
 
-/// <summary>
-/// Representation of an existing git repository, including all its object contents
-/// </summary>
-/// <param name="handle">The native object pointer</param>
-public unsafe readonly partial struct GitRepository(Git2.Repository* handle) : IDisposable, IGitHandle
+/// <summary>Options controlling how <see cref="GitRepository.Open(string?, GitRepositoryOpenFlags, string?)"/> finds and opens a repository.</summary>
+[Flags, PublicAPI]
+public enum GitRepositoryOpenFlags : uint
 {
     /// <summary>
-    /// The native object pointer
+    /// Only open the repository if it can be found directly in the start path. Parent directories are not searched.
     /// </summary>
-    public Git2.Repository* NativeHandle { get; } = handle;
+    NoSearch = 1,
 
     /// <summary>
-    /// Is this instance null? e.g. <c>NativeHandle == null</c>
+    /// Without this flag, the search stops at filesystem boundaries, i.e. where the device changes from a directory to
+    /// its parent. For example, a search starting in "/home/user/source/" will not return "/.git/" as the repository
+    /// when "/" is on a different filesystem from "/home".
     /// </summary>
-    public bool IsNull => this.NativeHandle == null;
+    CrossFileSystem = 1 << 1,
 
     /// <summary>
-    /// Is this a bare repository?
+    /// Opens the repository as a bare one regardless of core.bare, and defers loading the config file, for a faster
+    /// setup. Unlike <seealso cref="GitRepository.Open(string, GitRepositoryOpenFlags, string?)"/>, this can follow gitlinks.
     /// </summary>
-    public bool IsBare
-    {
-        get
-        {
-            var code = git_repository_is_bare(this.ThrowIfNull().NativeHandle);
-
-            return Git2.ErrorOrBoolean(code);
-        }
-    }
+    Bare = 1 << 2,
 
     /// <summary>
-    /// Is this repository empty?
+    /// Skips the search that appends "/.git" to the start path. The repository is opened only when the start path
+    /// is itself the git directory.
+    /// </summary>
+    NoDotGit = 1 << 3,
+
+    /// <summary>
+    /// Finds and opens a repository the way the git command-line tools do, honoring the environment variables they read.
+    ///
+    /// When set, the other flags and the ceiling directories argument are ignored, and a null path is accepted: the
+    /// repository is located through <c>GIT_DIR</c>, or by searching from the current directory.
+    ///
+    /// The search honors $GIT_CEILING_DIRECTORIES and $GIT_DISCOVERY_ACROSS_FILESYSTEM. The opened repository honors
+    /// $GIT_INDEX_FILE, $GIT_NAMESPACE, $GIT_OBJECT_DIRECTORY and $GIT_ALTERNATE_OBJECT_DIRECTORIES.
+    ///
+    /// This flag will later also make
+    /// <see cref="GitRepository.Open(string?, GitRepositoryOpenFlags, string?)"/>
+    /// honor $GIT_WORK_TREE and $GIT_COMMON_DIR. For now, that method fails when either of them is set.
+    /// </summary>
+    FromEnvironment = 1 << 4
+}
+
+
+/// <summary>Options controlling how <see cref="GitRepository.InitRepository(string, in GitRepositoryInitOptions)"/> creates a repository.</summary>
+[Flags, PublicAPI]
+public enum GitRepositoryInitFlags : uint
+{
+    /// <summary>
+    /// Creates a bare repository with no working directory.
+    /// </summary>
+    Bare = 1,
+
+    /// <summary>
+    /// Throws <see cref="GitException"/> if the path already appears to be a git repository.
+    /// </summary>
+    NoReinit = 1 << 1,
+
+    /// <summary>
+    /// Normally a "/.git/" will be appended to the repo path for
+    /// non-bare repos (if it is not already there), but passing this flag
+    /// prevents that behavior.
+    /// </summary>
+    NoDotGitFolder = 1 << 2,
+
+    /// <summary>
+    /// Creates the repository path and the working directory path as needed. The ".git" directory is created regardless
+    /// of this flag. With this flag, the last component of both paths is created as needed too.
+    /// </summary>
+    MakeDirectory = 1 << 3,
+
+    /// <summary>
+    /// Recursively creates all components of the repository and working directory paths as necessary.
+    /// </summary>
+    MakePath = 1 << 4,
+
+    /// <summary>
+    /// By default the repository is set up from the built-in templates. This flag switches to external templates. The
+    /// template directory is taken from the options when set, otherwise from the <c>init.templatedir</c> global config,
+    /// otherwise from "/usr/share/git-core/templates" if that exists.
+    /// </summary>
+    ExternalTemplate = 1 << 5,
+
+    /// <summary>
+    /// If an alternate working directory is specified, relative paths are used for the git directory and core.worktree.
+    /// </summary>
+    RelativeGitlink = 1 << 6
+}
+
+/// <summary>
+/// A well-known file or directory of a repository, located with <see cref="GitRepository.GetItemPath"/>.
+/// </summary>
+/// <remarks>
+/// Most items live in the common directory, which is the git directory except for linked worktrees, where it is the
+/// git directory of the main repository.
+/// </remarks>
+[PublicAPI]
+public enum GitRepositoryItemType
+{
+    /// <summary>The git directory (".git" for non-bare repositories).</summary>
+    GitDir,
+    /// <summary>The working directory; not available for bare repositories.</summary>
+    WorkDir,
+    /// <summary>The common directory, shared by all worktrees of the repository.</summary>
+    CommonDir,
+    /// <summary>The index file ("index" in the git directory).</summary>
+    Index,
+    /// <summary>The object directory ("objects" in the common directory).</summary>
+    Objects,
+    /// <summary>The loose references directory ("refs" in the common directory).</summary>
+    Refs,
+    /// <summary>The packed references file ("packed-refs" in the common directory).</summary>
+    PackedRefs,
+    /// <summary>The legacy remotes directory ("remotes" in the common directory).</summary>
+    Remotes,
+    /// <summary>The repository configuration file ("config" in the common directory).</summary>
+    Config,
+    /// <summary>The info directory ("info" in the common directory), holding files such as "info/exclude".</summary>
+    Info,
+    /// <summary>The hooks directory ("hooks" in the common directory).</summary>
+    Hooks,
+    /// <summary>The reflog directory ("logs" in the common directory).</summary>
+    Logs,
+    /// <summary>The directory holding the git directories of submodules ("modules" in the git directory).</summary>
+    Modules,
+    /// <summary>The directory holding the git directories of linked worktrees ("worktrees" in the common directory).</summary>
+    WorkTrees,
+    /// <summary>The per-worktree configuration file ("config.worktree" in the git directory).</summary>
+    WorkTreeConfig,
+    /// <summary>The number of item types; not a valid item.</summary>
+    _Last
+}
+
+/// <summary>Options for <see cref="GitRepository.InitRepository(string, in GitRepositoryInitOptions)"/>.</summary>
+[PublicAPI]
+public struct GitRepositoryInitOptions
+{
+    /// <summary>Flags controlling how the repository is created.</summary>
+    public GitRepositoryInitFlags Flags { get; set; }
+
+    /// <summary>
+    /// The permissions of the created directories and files, as in <c>git init --shared</c>.
     /// </summary>
     /// <remarks>
-    /// An empty repository has just been initialized and contains no references
-    /// apart from HEAD, which must be pointing to the unborn master branch,
-    /// or the branch specified for the repository in the <see cref="GitRepositoryInitOptions.InitialHead"/> configuration variable.
+    /// 0 uses the process umask. <c>02775</c> (group-writable, set-group-ID) shares the repository with the group, and
+    /// <c>02777</c> shares it with everyone; <c>core.sharedRepository</c> is set accordingly. Any other value is used as the
+    /// directory mode.
     /// </remarks>
-    public bool IsEmpty
-    {
-        get
-        {
-            return Git2.ErrorOrBoolean(git_repository_is_empty(this.ThrowIfNull().NativeHandle));
-        }
-    }
+    public UnixFileMode Mode { get; set; }
 
     /// <summary>
-    /// Is this repository's HEAD detached?
+    /// The working directory of a non-bare repository, when it is not the parent of the git directory. A relative path is
+    /// relative to the repository path; <c>core.worktree</c> is set and a ".git" gitlink file is written there.
     /// </summary>
-    /// <remarks>
-    /// A repository's HEAD is detached when it points directly to a commit instead of a branch.
-    /// </remarks>
-    public bool IsHeadDetached
-    {
-        get
-        {
-            return Git2.ErrorOrBoolean(git_repository_head_detached(this.ThrowIfNull().NativeHandle));
-        }
-    }
+    public string? WorkingDirectoryPath { get; set; }
+
+    /// <summary>The content of the "description" file, used when the templates don't provide one.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>The template directory, used with <see cref="GitRepositoryInitFlags.ExternalTemplate"/>.</summary>
+    public string? TemplatePath { get; set; }
 
     /// <summary>
-    /// Is the current branch unborn?
+    /// The branch HEAD points to, as a short name (<c>main</c>) or a full reference name (<c>refs/heads/main</c>). When
     /// </summary>
-    /// <remarks>
-    /// An unborn branch is one named from HEAD but which doesn't exist
-    /// in the refs namespace, because it doesn't have any commit to point to.
-    /// </remarks>
-    public bool IsHeadUnborn
-    {
-        get
-        {
-            return Git2.ErrorOrBoolean(git_repository_head_unborn(this.ThrowIfNull().NativeHandle));
-        }
-    }
+    /// <see langword="null"/>, <c>init.defaultBranch</c> is used, or <c>master</c>.
+    public string? InitialHead { get; set; }
+
+    /// <summary>When set, a remote named "origin" is created with this URL.</summary>
+    public string? OriginUrl { get; set; }
+
+    /// <summary>The object format of the new repository; 0 means the default, SHA-1.</summary>
+    public GitObjectIDType ObjectIDType { get; set; }
+
+    /// <summary>The reference storage of a new repository; 0 means the default, <see cref="GitReferenceDatabaseType.Files"/>.</summary>
+    public GitReferenceDatabaseType ReferenceDatabaseType { get; set; }
+}
+
+/// <summary>
+/// A git repository: its object database, references, index, configuration and working directory.
+/// </summary>
+/// <remarks>
+/// Dispose the repository to release the resources it owns (open pack files, memory maps and caches).
+/// </remarks>
+[PublicAPI]
+public sealed partial class GitRepository : IDisposable
+{
+    internal static readonly RecyclableMemoryStreamManager StreamManager = new();
 
     /// <summary>
-    /// Is this repository a shallow clone?
+    /// Opens the repository at <paramref name="repoPath"/>, which is either the git directory or a working directory
+    /// containing ".git". Parent directories are not searched.
     /// </summary>
-    public bool IsShallow
+    /// <param name="repoPath">The path of the repository.</param>
+    /// <returns>The opened repository.</returns>
+    /// <exception cref="GitRepositoryNotFoundException">No repository was found at <paramref name="repoPath"/>.</exception>
+    public static GitRepository Open(string repoPath)
     {
-        get
-        {
-            return git_repository_is_shallow(this.ThrowIfNull().NativeHandle) != 0;
-        }
+        return Open(repoPath, GitRepositoryOpenFlags.NoSearch, null);
     }
 
-    /// <summary>
-    /// Is this repository a linked work tree?
-    /// </summary>
-    public bool IsWorktree
-    {
-        get
-        {
-            return git_repository_is_worktree(this.ThrowIfNull().NativeHandle) != 0;
-        }
-    }
-
-    /// <summary>
-    /// The current state of this repository.
-    /// </summary>
-    public GitRepositoryState State
-    {
-        get
-        {
-            return git_repository_state(this.ThrowIfNull().NativeHandle);
-        }
-    }
-
-    /// <summary>
-    /// Free's this Git Repository
-    /// </summary>
-    /// <remarks>
-    /// Do not call this twice!
-    /// </remarks>
-    public void Dispose()
-    {
-        git_repository_free(this.NativeHandle);
-    }
-
-    #region Annotated Commits
-    /// <summary>
-    /// Create an annotated commit from the given fetch head data.
-    /// </summary>
-    /// <param name="branchName">name of the (remote) branch</param>
-    /// <param name="remoteUrl">url of the remote</param>
-    /// <param name="id">the commit object id of the remote branch</param>
-    /// <returns>The resulting Annotated Commit</returns>
-    /// <exception cref="Git2Exception"/>
-    public GitAnnotatedCommit GetAnnotatedCommitFromFetchHead(string branchName, string remoteUrl, GitObjectID id)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.AnnotatedCommit* result = null;
-        Git2.ThrowIfError(git_annotated_commit_from_fetchhead(&result, handle.NativeHandle, branchName, remoteUrl, &id));
-
-        return new(result);
-    }
-
-    /// <inheritdoc cref="GetAnnotatedCommitFromFetchHead(string, string, GitObjectID)"/>
-    public GitAnnotatedCommit GetAnnotatedCommitFromFetchHead(string branchName, string remoteUrl, in GitObjectID id)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.AnnotatedCommit* result = null;
-        Git2.ThrowIfError(git_annotated_commit_from_fetchhead(&result, handle.NativeHandle, branchName, remoteUrl, in id));
-
-        return new(result);
-    }
-
-    /// <summary>
-    /// Creates an annotated commit from the given reference.
-    /// </summary>
-    /// <param name="reference">Reference to lookup the annotated commit</param>
-    /// <returns>The resulting Annotated Commit</returns>
-    /// <exception cref="Git2Exception"/>
-    public GitAnnotatedCommit GetAnnotatedCommitFromReference(GitReference reference)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfNullArgument(reference);
-
-        Git2.AnnotatedCommit* result = null;
-        Git2.ThrowIfError(git_annotated_commit_from_ref(&result, handle.NativeHandle, reference.NativeHandle));
-
-        return new(result);
-    }
-
-    /// <summary>
-    /// Creates an annotated commit from a revision string.
-    /// </summary>
-    /// <param name="revspec">The extended SHA syntax string to use to lookup the commit</param>
-    /// <returns>The resulting Annotated Commit</returns>
-    /// <exception cref="Git2Exception"/>
-    public GitAnnotatedCommit GetAnnotatedCommitFromRevspec(string revspec)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.AnnotatedCommit* result = null;
-        Git2.ThrowIfError(git_annotated_commit_from_revspec(&result, handle.NativeHandle, revspec: revspec));
-
-        return new(result);
-    }
-
-    /// <summary>
-    /// Creates an annotated commit from the given id.
-    /// </summary>
-    /// <param name="id">The commit object id to lookup</param>
-    /// <returns>The resulting Annotated Commit</returns>
-    /// <exception cref="Git2Exception"/>
-    public GitAnnotatedCommit GetAnnotatedCommit(GitObjectID id)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.AnnotatedCommit* result = null;
-        Git2.ThrowIfError(git_annotated_commit_lookup(&result, handle.NativeHandle, &id));
-
-        return new(result);
-    }
-
-    /// <inheritdoc cref="GetAnnotatedCommit(GitObjectID)"/>
-    public GitAnnotatedCommit GetAnnotatedCommit(in GitObjectID id)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.AnnotatedCommit* result = null;
-        Git2.ThrowIfError(git_annotated_commit_lookup(&result, handle.NativeHandle, in id));
-
-        return new(result);
-    }
-
-    /// <summary>
-    /// Attempts to create an annotated commit from the given id. 
-    /// </summary>
-    /// <param name="id">The commit object id to lookup</param>
-    /// <param name="commit">The resulting commit, or <see langword="default"/> if false is returned.</param>
-    /// <returns><see langword="true"/> if successful, <see langword="false"/> otherwise.</returns>
-    public bool TryGetAnnotatedCommit(GitObjectID id, out GitAnnotatedCommit commit)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.AnnotatedCommit* result = null;
-        var error = git_annotated_commit_lookup(&result, handle.NativeHandle, &id);
-
-        switch (error)
-        {
-            case GitError.OK:
-                commit = new(result);
-                return true;
-            case GitError.NotFound:
-                commit = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    /// <inheritdoc cref="TryGetAnnotatedCommit(GitObjectID, out GitAnnotatedCommit)"/>
-    public bool TryGetAnnotatedCommit(in GitObjectID id, out GitAnnotatedCommit commit)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.AnnotatedCommit* result = null;
-        var error = git_annotated_commit_lookup(&result, handle.NativeHandle, in id);
-
-        switch (error)
-        {
-            case GitError.OK:
-                commit = new(result);
-                return true;
-            case GitError.NotFound:
-                commit = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-    #endregion
-
-    #region Apply
-    /// <summary>
-    /// Apply a <see cref="GitDiff"/> to the given repository, making changes directly in the working directory, the index, or both.
-    /// </summary>
-    /// <param name="diff">The diff to apply</param>
-    /// <param name="location">The location to apply (workdir, index or both)</param>
-    public void Apply(GitDiff diff, GitApplyLocationType location)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_apply(handle.NativeHandle, diff.NativeHandle, location, null));
-    }
-
-    /// <summary>
-    /// Apply a <see cref="GitDiff"/> to the given repository, making changes directly in the working directory, the index, or both.
-    /// </summary>
-    /// <param name="diff">The diff to apply</param>
-    /// <param name="location">The location to apply (workdir, index or both)</param>
-    /// <param name="options">The options for the apply</param>
-    public void Apply(GitDiff diff, GitApplyLocationType location, in GitApplyOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_apply(handle.NativeHandle, diff.NativeHandle, location, in options));
-    }
-
-    /// <summary>
-    /// Apply a <see cref="GitDiff"/> to a <see cref="GitTree"/>, and return the resulting image as an Index.
-    /// </summary>
-    /// <param name="preimage">The tree to apply the diff to</param>
-    /// <param name="diff">The diff to apply</param>
-    /// <returns>The postimage of the application</returns>
-    public GitIndex ApplyToTree(GitTree preimage, GitDiff diff)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Index* result = null;
-
-        Git2.ThrowIfError(git_apply_to_tree(&result, handle.NativeHandle, preimage.NativeHandle, diff.NativeHandle, null));
-
-        return new(result);
-    }
-
-    /// <summary>
-    /// Apply a <see cref="GitDiff"/> to a <see cref="GitTree"/>, and return the resulting image as an Index.
-    /// </summary>
-    /// <param name="preimage">The tree to apply the diff to</param>
-    /// <param name="diff">The diff to apply</param>
-    /// <param name="options">The options for the apply</param>
-    /// <returns>The postimage of the application</returns>
-    public GitIndex ApplyToTree(GitTree preimage, GitDiff diff, in GitApplyOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Index* result = null;
-
-        Git2.ThrowIfError(git_apply_to_tree(&result, handle.NativeHandle, preimage.NativeHandle, diff.NativeHandle, in options));
-
-        return new(result);
-    }
-    #endregion
-
-    #region Attributes
-    /// <summary>
-    /// Add a macro definition.
-    /// </summary>
-    /// <param name="name">The name of the macro.</param>
-    /// <param name="values">The value for the macro.</param>
-    /// <remarks>
-    /// Macros will automatically be loaded from the top level .gitattributes file of the repository (plus the built-in "binary" macro).
-    /// This function allows you to add others. For example, to add the default macro, you would call:
-    /// <code>
-    /// repository.AttributeAddMacro("binary", "-diff crlf");
-    /// </code>
-    /// </remarks>
-    public void AttributeAddMacro(string name, string values)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_attr_add_macro(handle.NativeHandle, name, values));
-    }
-
-    /// <summary>
-    /// Flush the gitattributes cache.
-    /// </summary>
-    /// <remarks>
-    /// Call this if you have reason to believe that the attributes files on disk no longer match the cached contents of memory.
-    /// This will cause the attributes files to be reloaded the next time that an attribute access function is called.
-    /// </remarks>
-    public void AttributeCacheFlush()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_attr_cache_flush(handle.NativeHandle));
-    }
-
-    /// <summary>
-    /// Loop over all the git attributes for a path.
-    /// </summary>
-    /// <param name="flags"></param>
-    /// <param name="path">
-    /// Path inside the repo to check attributes. This does not have to exist, but if it does not,
-    /// then it will be treated as a plain file (i.e. not a directory).
+    /// <param name="repoPath">
+    /// Where to start looking. May be <see langword="null"/> with <see cref="GitRepositoryOpenFlags.FromEnvironment"/>:
+    /// then <c>GIT_DIR</c>, or else the current directory.
     /// </param>
-    /// <param name="callbacks">Function to invoke on each attribute name and value</param>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public void AttributeForEach(GitAttributeCheckFlags flags, string path, ForeachAttributeCallback callbacks)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.CallbackContext<ForeachAttributeCallback> context = new(callbacks);
-
-        var error = git_attr_foreach(handle.NativeHandle, flags, path, &AttributeForeachCallback, (nint)(void*)&context);
-
-        context.ExceptionInfo?.Throw();
-        if (error < 0)
-            Git2.ThrowError((GitError)error);
-    }
-
-    /// <summary>
-    /// Loop over all the git attributes for a path with extended options.
-    /// </summary>
-    /// <param name="options">The options to use when querying these attributes.</param>
-    /// <param name="path">
-    /// Path inside the repo to check attributes. This does not have to exist, but if it does not,
-    /// then it will be treated as a plain file (i.e. not a directory).
+    /// <param name="flags">How the repository is searched for and opened.</param>
+    /// <param name="ceilingDirectories">
+    /// A list of absolute directories, separated by <see cref="Path.PathSeparator"/>, at which the search for a repository
+    /// stops before reaching their parents; <see langword="null"/> for none.
     /// </param>
-    /// <param name="callbacks">Function to invoke on each attribute name and value</param>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public void AttributeForEach(in GitAttributeOptions options, string path, ForeachAttributeCallback callbacks)
+    /// <returns>The opened repository.</returns>
+    /// <exception cref="GitRepositoryNotFoundException">No repository was found.</exception>
+    public static GitRepository Open(string? repoPath, GitRepositoryOpenFlags flags, string? ceilingDirectories = null)
     {
-        var handle = this.ThrowIfNull();
-
-        Git2.CallbackContext<ForeachAttributeCallback> context = new(callbacks);
-        Native.GitAttributeOptions nOptions = default;
-        GitError error;
-
-        try
-        {
-            nOptions.FromManaged(in options);
-
-            error = (GitError)git_attr_foreach_ext(handle.NativeHandle, &nOptions, path, &AttributeForeachCallback, (nint)(void*)&context);
-        }
-        finally
-        {
-            nOptions.Free();
-        }
-
-        context.ExceptionInfo?.Throw();
-        Git2.ThrowIfError(error);
-    }
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static int AttributeForeachCallback(byte* name, byte* value, nint payload)
-    {
-        ref var context = ref *(Git2.CallbackContext<ForeachAttributeCallback>*)payload;
-
-        try
-        {
-            string mName = Git2.GetPooledString(name);
-
-            var type = git_attr_value(value);
-
-            GitAttributeValue mValue = new(type, type is GitAttributeValueType.String ? Utf8StringMarshaller.ConvertToManaged(value) : null);
-
-            bool breakLoop = false;
-            context.Callback(mName, mValue, ref breakLoop);
-
-            return breakLoop ? 1 : 0;
-        }
-        catch (Exception e)
-        {
-            context.ExceptionInfo = ExceptionDispatchInfo.Capture(e);
-            return -1;
-        }
-    }
-
-    /// <summary>
-    /// Lookup the value for one git attribute for <paramref name="path"/>.
-    /// </summary>
-    /// <param name="flags"></param>
-    /// <param name="path">
-    /// The path to check for attributes. Relative paths are
-    /// interpreted relative to the repo root. The file does
-    /// not have to exist, but if it does not, then it will
-    /// be treated as a plain file (not a directory).
-    /// </param>
-    /// <param name="name">The name of the attribute to look up</param>
-    /// <returns></returns>
-    public GitAttributeValue GetAttribute(GitAttributeCheckFlags flags, string path, string name)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_attr_get(out GitAttributeValue value, handle.NativeHandle, flags, path, name));
-
-        return value;
-    }
-
-    public GitAttributeValue GetAttribute(in GitAttributeOptions options, string path, string name)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitAttributeOptions nOptions = default;
-        try
-        {
-            nOptions.FromManaged(in options);
-
-            Git2.ThrowIfError(git_attr_get_ext(out GitAttributeValue value, handle.NativeHandle, &nOptions, path, name));
-
-            return value;
-        }
-        finally
-        {
-            nOptions.Free();
-        }
-    }
-
-    public GitAttributeValue[] GetAttributes(GitAttributeCheckFlags flags, string path, IEnumerable<string> names)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_attr_get_many(out var values, handle.NativeHandle, flags, path, names));
-
-        return values;
-    }
-
-    public GitAttributeValue[] GetAttributes(in GitAttributeOptions options, string path, IEnumerable<string> names)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitAttributeOptions nOptions = default;
-        try
-        {
-            nOptions.FromManaged(in options);
-
-            Git2.ThrowIfError(git_attr_get_many_ext(out var values, handle.NativeHandle, &nOptions, path, names));
-
-            return values;
-        }
-        finally
-        {
-            nOptions.Free();
-        }
-    }
-
-    public delegate void ForeachAttributeCallback(string name, GitAttributeValue value, ref bool breakLoop);
-    #endregion
-
-    #region Blame
-    public GitBlame GetBlame(string filePath)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Blame* result = null;
-        Git2.ThrowIfError(git_blame_file(&result, handle.NativeHandle, filePath, null));
-        return new(result);
-    }
-
-    public GitBlame GetBlame(string filePath, in GitBlameOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Blame* result = null;
-        GitError error;
-
-        Native.GitBlameOptions nOptions = default;
-        List<GCHandle> gchandles = [];
-        try
-        {
-            nOptions.FromManaged(in options, gchandles);
-
-            error = git_blame_file(&result, handle.NativeHandle, filePath, &nOptions);
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            nOptions.Free();
-        }
-
-        Git2.ThrowIfError(error);
-        return new(result);
-    }
-    #endregion
-
-    #region Blob
-    public GitObjectID CreateBlobFromBuffer(ReadOnlySpan<byte> buffer)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitObjectID result = default;
-        GitError error;
-
-        fixed (byte* _buffer = buffer)
-        {
-            error = git_blob_create_from_buffer(&result, handle.NativeHandle, _buffer, (nuint)buffer.Length);
-        }
-
-        Git2.ThrowIfError(error);
-        return result;
-    }
-
-    public GitObjectID CreateBlobFromDisk(string path)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitObjectID result = default;
-
-        Git2.ThrowIfError(git_blob_create_from_disk(&result, handle.NativeHandle, path));
-
-        return result;
-    }
-
-    public GitObjectID CreateBlobFromWorkingDirectory(string relativePath)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitObjectID result = default;
-
-        Git2.ThrowIfError(git_blob_create_from_workdir(&result, handle.NativeHandle, relativePath));
-
-        return result;
-    }
-
-    public GitBlobWriteStream CreateBlobFromStream(string? hintpath = null)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitWriteStream* resultStream = null;
-
-        Git2.ThrowIfError(git_blob_create_from_stream(&resultStream, handle.NativeHandle, hintpath));
-
-        return new GitBlobWriteStream(resultStream);
-    }
-
-    public GitBlob GetBlob(in GitObjectID id)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Blob* result = null;
-        GitError error;
-
-        fixed (GitObjectID* pId = &id)
-        {
-            error = git_blob_lookup(&result, handle.NativeHandle, pId);
-        }
-
-        Git2.ThrowIfError(error);
-        return new(result);
-    }
-
-    public GitBlob GetBlob(in GitObjectID id, uint length)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Blob* result = null;
-        GitError error;
-
-        fixed (GitObjectID* pId = &id)
-        {
-            error = git_blob_lookup_prefix(&result, handle.NativeHandle, pId, length);
-        }
-
-        Git2.ThrowIfError(error);
-        return new(result);
-    }
-
-    public bool TryGetBlob(in GitObjectID id, out GitBlob blob)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Blob* result = null;
-        GitError error;
-
-        fixed (GitObjectID* pId = &id)
-        {
-            error = git_blob_lookup(&result, handle.NativeHandle, pId);
-        }
-
-        switch (error)
-        {
-            case GitError.OK:
-                blob = new(result);
-                return true;
-            case GitError.NotFound:
-                blob = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public bool TryGetBlob(in GitObjectID id, uint length, out GitBlob blob)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Blob* result = null;
-        GitError error;
-
-        fixed (GitObjectID* pId = &id)
-        {
-            error = git_blob_lookup_prefix(&result, handle.NativeHandle, pId, length);
-        }
-
-        switch (error)
-        {
-            case GitError.OK:
-                blob = new(result);
-                return true;
-            case GitError.NotFound:
-            case GitError.Ambiguous:
-                blob = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-    #endregion
-
-    #region Branch
-    public GitBranch CreateBranch(string branchName, GitCommit target, bool force)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitBranch.ThrowIfInvalidBranchName(branchName);
-        if (target.IsNull)
-            throw new ArgumentNullException(nameof(target), "A branch must have a target!");
-
-        Git2.Reference* result = null;
-        Git2.ThrowIfError(git_branch_create(&result, handle.NativeHandle, branchName, target.NativeHandle, force ? 1 : 0));
-
-        return new(result);
-    }
-
-    public GitBranch CreateBranch(string branchName, GitAnnotatedCommit target, bool force)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitBranch.ThrowIfInvalidBranchName(branchName);
-        if (target.IsNull)
-            throw new ArgumentNullException(nameof(target), "A branch must have a target!");
-
-        Git2.Reference* result = null;
-        Git2.ThrowIfError(git_branch_create_from_annotated(&result, handle.NativeHandle, branchName, target.NativeHandle, force ? 1 : 0));
-
-        return new(result);
-    }
-
-    /// <summary>
-    /// Remember to free all returned objects yourself!
-    /// </summary>
-    /// <param name="filter"></param>
-    /// <returns></returns>
-    public BranchEnumerable EnumerateBranches(GitBranchType filter)
-    {
-        var handle = this.ThrowIfNull();
-
-        if (!Enum.IsDefined(filter))
-            throw new ArgumentOutOfRangeException(nameof(filter));
-
-        return new BranchEnumerable(handle, filter);
-    }
-
-    public GitBranch GetBranch(string branchName, GitBranchType type)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitBranch.ThrowIfInvalidBranchName(branchName);
-        if (!Enum.IsDefined(type))
-            throw new ArgumentOutOfRangeException(nameof(type));
-
-        Git2.Reference* result = null;
-        Git2.ThrowIfError(git_branch_lookup(&result, handle.NativeHandle, branchName, type));
-
-        return new(result);
-    }
-
-    public bool TryGetBranch(string branchName, GitBranchType type, out GitBranch branch)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitBranch.ThrowIfInvalidBranchName(branchName);
-        if (!Enum.IsDefined(type))
-            throw new ArgumentOutOfRangeException(nameof(type));
-
-        Git2.Reference* result = null;
-        var error = git_branch_lookup(&result, handle.NativeHandle, branchName, type);
-
-        switch (error)
-        {
-            case GitError.OK:
-                branch = new(result);
-                return true;
-            case GitError.NotFound:
-                branch = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    /// <summary>
-    /// Find the remote name of a remote-tracking branch
-    /// </summary>
-    /// <param name="refName"></param>
-    /// <returns></returns>
-    /// <remarks>
-    /// This will return the name of the remote whose fetch refspec is matching the given branch.
-    /// E.g. given a branch "refs/remotes/test/master", it will extract the "test" part.
-    /// If refspecs from multiple remotes match, the method will throw an exception.
-    /// </remarks>
-    /// <exception cref="Git2Exception"/>
-    public string? GetBranchRemoteName(string refName)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitReference.ThrowIfInvalidReferenceName(refName, GitReferenceFormat.Normal);
-
-        Native.GitBuffer buffer = default;
-        var error = git_branch_remote_name(&buffer, handle.NativeHandle, refName);
-
-        switch (error)
-        {
-            case GitError.OK:
-                try
-                {
-                    return Git2.GetPooledString(buffer.Span);
-                }
-                finally
-                {
-                    git_buf_dispose(&buffer);
-                }
-            case GitError.NotFound:
-                return null;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public string? GetBranchUpstreamMerge(string refName)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitReference.ThrowIfInvalidReferenceName(refName, GitReferenceFormat.Normal);
-
-        Native.GitBuffer buffer = default;
-        Git2.ThrowIfError(git_branch_upstream_merge(&buffer, handle.NativeHandle, refName));
-
-        try
-        {
-            return buffer.AsString();
-        }
-        finally
-        {
-            git_buf_dispose(&buffer);
-        }
-    }
-
-    /// <summary>
-    /// Get the upstream name of a branch.
-    /// </summary>
-    /// <param name="refName">The full name of the branch reference</param>
-    /// <returns>The upstream name, or null if no remote tracking reference exists.</returns>
-    public string? GetBranchUpstreamName(string refName)
-    {
-        var handle = this.ThrowIfNull();
-
-        if (!refName.StartsWith("refs/heads/"))
-        {
-            throw new ArgumentException("Reference name must be a local branch!", nameof(refName));
-        }
-
-        GitReference.ThrowIfInvalidReferenceName(refName, GitReferenceFormat.Normal);
-
-        Native.GitBuffer buffer = default;
-        var error = git_branch_upstream_name(&buffer, handle.NativeHandle, refName);
-
-        switch (error)
-        {
-            case GitError.OK:
-                try
-                {
-                    return Git2.GetPooledString(buffer.Span);
-                }
-                finally
-                {
-                    git_buf_dispose(&buffer);
-                }
-            case GitError.NotFound:
-                return null;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    /// <summary>
-    /// Retreive the upstream remote of a local branch
-    /// </summary>
-    /// <param name="refName">The full name of the branch reference</param>
-    /// <returns></returns>
-    /// <exception cref="ArgumentException"></exception>
-    /// <exception cref="Git2Exception"></exception>
-    public string? GetBranchUpstreamRemote(string refName)
-    {
-        var handle = this.ThrowIfNull();
-
-        if (!refName.StartsWith("refs/heads/"))
-        {
-            throw new ArgumentException("Reference name must be a local branch!", nameof(refName));
-        }
-
-        GitReference.ThrowIfInvalidReferenceName(refName, GitReferenceFormat.Normal);
-
-        Native.GitBuffer buffer = default;
-        var error = git_branch_upstream_remote(&buffer, handle.NativeHandle, refName);
-
-        switch (error)
-        {
-            case GitError.OK:
-                try
-                {
-                    return Git2.GetPooledString(buffer.Span);
-                }
-                finally
-                {
-                    git_buf_dispose(&buffer);
-                }
-            case GitError.NotFound:
-                return null;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-
-    }
-
-    public readonly struct BranchEnumerable(GitRepository repo, GitBranchType type) : IEnumerable<(GitBranch, GitBranchType)>
-    {
-        private readonly GitRepository _repository = repo;
-        private readonly GitBranchType _filter = type;
-
-        public BranchEnumerator GetEnumerator()
-        {
-            Git2.BranchIterator* iterator = null;
-            Git2.ThrowIfError(git_branch_iterator_new(&iterator, _repository.NativeHandle, _filter));
-
-            return new(iterator);
-        }
-
-        IEnumerator<(GitBranch, GitBranchType)> IEnumerable<(GitBranch, GitBranchType)>.GetEnumerator() => GetEnumerator();
-
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-    }
-
-    public struct BranchEnumerator(Git2.BranchIterator* iterator) : IEnumerator<(GitBranch, GitBranchType)>
-    {
-        private Git2.BranchIterator* _iterator = iterator;
-
-        public (GitBranch, GitBranchType) Current { get; private set; }
-
-        public bool MoveNext()
-        {
-            Git2.Reference* branch = default;
-            GitBranchType type = default;
-
-            var error = git_branch_next(&branch, &type, _iterator);
-
-            switch (error)
-            {
-                case GitError.OK:
-                    Current = (new GitBranch(branch), type);
-                    return true;
-                case GitError.IterationOver:
-                    Current = default;
-                    return false;
-                default:
-                    throw Git2.ExceptionForError(error);
-            }
-        }
-
-        public void Dispose()
-        {
-            git_branch_iterator_free(_iterator);
-            _iterator = null;
-        }
-
-        readonly object IEnumerator.Current => this.Current;
-
-        void IEnumerator.Reset()
-        {
-            throw new NotSupportedException();
-        }
-    }
-    #endregion
-
-    #region Checkout
-    public void Checkout(GitCommit commit)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_checkout_tree(handle.NativeHandle, (Git2.Object*)commit.NativeHandle, null));
-    }
-
-    public void Checkout(GitCommit commit, in GitCheckoutOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_checkout_tree(handle.NativeHandle, (Git2.Object*)commit.NativeHandle, in options));
-    }
-
-    public void Checkout(GitTag tag)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_checkout_tree(handle.NativeHandle, (Git2.Object*)tag.NativeHandle, null));
-    }
-
-    public void Checkout(GitTag tag, in GitCheckoutOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_checkout_tree(handle.NativeHandle, (Git2.Object*)tag.NativeHandle, in options));
-    }
-
-    public void Checkout(GitTree tree)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_checkout_tree(handle.NativeHandle, (Git2.Object*)tree.NativeHandle, null));
-    }
-
-    public void Checkout(GitTree tree, in GitCheckoutOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_checkout_tree(handle.NativeHandle, (Git2.Object*)tree.NativeHandle, in options));
-    }
-
-    public void Checkout(GitObject treeish, in GitCheckoutOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_checkout_tree(handle.NativeHandle, treeish.NativeHandle, in options));
-    }
-
-    public void Checkout(GitIndex index, in GitCheckoutOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_checkout_index(handle.NativeHandle, index.NativeHandle, in options));
-    }
-
-    public void CheckoutHead()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_checkout_head(handle.NativeHandle, null));
-    }
-
-    public void CheckoutHead(in GitCheckoutOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_checkout_head(handle.NativeHandle, in options));
-    }
-    #endregion
-
-    #region Cherrypick
-    public void Cherrypick(GitCommit commit, in GitCherrypickOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitCherrypickOptions _options = default;
-        List<GCHandle> gchandles = [];
-        GitError error;
-
-        try
-        {
-            _options.FromManaged(in options, gchandles);
-
-            error = git_cherrypick(handle.NativeHandle, commit.NativeHandle, &_options);
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            _options.Free();
-        }
-
-        Git2.ThrowIfError(error);
-    }
-
-    public GitIndex Cherrypick(GitCommit cherrypick_commit, GitCommit our_commit, uint mainline, in GitMergeOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitMergeOptions _options = default;
-        List<GCHandle> gchandles = [];
-        Git2.Index* result = null;
-        GitError error;
-
-        try
-        {
-            _options.FromManaged(in options, gchandles);
-
-            error = git_cherrypick_commit(&result, handle.NativeHandle, cherrypick_commit.NativeHandle, our_commit.NativeHandle, mainline, &_options);
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            _options.Free();
-        }
-
-        Git2.ThrowIfError(error);
-        return new(result);
-    }
-    #endregion
-
-    #region Clone
-    public static GitRepository Clone(string url, string localDirectory)
-    {
-        Git2.Repository* result = null;
-        Git2.ThrowIfError(git_clone(&result, url, localDirectory, null));
-
-        return new(result);
-    }
-
-    public static GitRepository Clone(string url, string localDirectory, in GitCloneOptions options)
-    {
-        Git2.Repository* result = null;
-        GitError error;
-
-        List<GCHandle> gchandles = [];
-        Native.GitCloneOptions nativeOptions = default;
-        try
-        {
-            nativeOptions.FromManaged(in options, gchandles);
-
-            error = git_clone(&result, url, localDirectory, &nativeOptions);
-        }
-        finally
-        {
-            foreach (var handle in gchandles)
-            {
-                handle.Free();
-            }
-
-            nativeOptions.Free();
-        }
-
-        Git2.ThrowIfError(error);
-
-        return new(result);
-    }
-
-    public static GitRepository Clone(string url, string localDirectory, in Native.GitCloneOptions options)
-    {
-        Git2.Repository* result = null;
-        Git2.ThrowIfError(git_clone(&result, url, localDirectory, in options));
-
-        return new(result);
-    }
-
-    #endregion
-
-    #region Commit
-    public GitCommit GetCommit(in GitObjectID id)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Commit* result = null;
-
-        // Relatively heavy struct, pin the reference instead of copying for performance
-        fixed (GitObjectID* ptr = &id)
-        {
-            Git2.ThrowIfError(git_commit_lookup(&result, handle.NativeHandle, ptr));
-        }
-
-        return new(result);
-    }
-
-    public GitCommit GetCommit(in GitObjectID id, ushort prefixLength)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Commit* result = null;
-
-        fixed (GitObjectID* ptr = &id)
-        {
-            Git2.ThrowIfError(git_commit_lookup_prefix(&result, handle.NativeHandle, ptr, prefixLength));
-        }
-
-        return new(result);
-    }
-
-    public bool TryGetCommit(in GitObjectID id, out GitCommit commit)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitError error;
-        Git2.Commit* result = null;
-
-        fixed (GitObjectID* ptr = &id)
-        {
-            error = git_commit_lookup(&result, handle.NativeHandle, ptr);
-        }
-
-        switch (error)
-        {
-            case GitError.OK:
-                commit = new(result);
-                return true;
-            case GitError.NotFound:
-                commit = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public bool TryGetCommit(in GitObjectID id, ushort prefixLength, out GitCommit commit)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitError error;
-        Git2.Commit* result = null;
-
-        fixed (GitObjectID* ptr = &id)
-        {
-            error = git_commit_lookup_prefix(&result, handle.NativeHandle, ptr, prefixLength);
-        }
-
-        switch (error)
-        {
-            case GitError.OK:
-                commit = new(result);
-                return true;
-            case GitError.NotFound:
-            case GitError.Ambiguous:
-                commit = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public GitObjectID CreateCommit(
-        string? updateRef,
-        GitSignature author,
-        GitSignature committer,
-        ReadOnlySpan<char> message,
-        GitTree tree,
-        ReadOnlySpan<GitCommit> parents)
-    {
-        var handle = this.ThrowIfNull();
-
-        Debug.Assert(sizeof(GitCommit) == sizeof(Git2.Commit*));
-
-        GitObjectID result = default;
-        Native.GitSignature* _author = null, _committer = null;
-        GitError error;
-        try
-        {
-            _author = GitSignatureMarshaller.ConvertToUnmanaged(author);
-            _committer = GitSignatureMarshaller.ConvertToUnmanaged(committer);
-
-            fixed (GitCommit* _parents = parents)
-            {
-                error = git_commit_create(
-                    &result,
-                    handle.NativeHandle,
-                    updateRef,
-                    _author,
-                    _committer,
-                    null,
-                    message,
-                    tree.NativeHandle,
-                    (nuint)parents.Length,
-                    (Git2.Commit**)_parents);
-            }
-        }
-        finally
-        {
-            GitSignatureMarshaller.Free(_author);
-            GitSignatureMarshaller.Free(_committer);
-        }
-
-        Git2.ThrowIfError(error);
-        return result;
-    }
-
-    public void CreateCommitToBuffer(
-        IBufferWriter<byte> writer,
-        GitSignature author,
-        GitSignature committer,
-        string message,
-        GitTree tree,
-        ReadOnlySpan<GitCommit> parents)
-    {
-        var handle = this.ThrowIfNull();
-
-        Debug.Assert(sizeof(GitCommit) == sizeof(Git2.Commit*));
-
-        Native.GitBuffer result = default;
-        Native.GitSignature* _author = null, _committer = null;
-        GitError error;
-        try
-        {
-            _author = GitSignatureMarshaller.ConvertToUnmanaged(author);
-            _committer = GitSignatureMarshaller.ConvertToUnmanaged(committer);
-
-            fixed (GitCommit* _parents = parents)
-            {
-                error = git_commit_create_buffer(
-                    &result,
-                    handle.NativeHandle,
-                    _author,
-                    _committer,
-                    null,
-                    message,
-                    tree.NativeHandle,
-                    (nuint)parents.Length,
-                    (Git2.Commit**)_parents);
-            }
-        }
-        finally
-        {
-            GitSignatureMarshaller.Free(_author);
-            GitSignatureMarshaller.Free(_committer);
-        }
-
-        Git2.ThrowIfError(error);
-
-        try
-        {
-            result.CopyToBufferWriter(writer);
-        }
-        finally
-        {
-            git_buf_dispose(&result);
-        }
-    }
-
-    public GitObjectID CreateCommitWithSignature(byte* commitContent, byte* signature, string? signature_field)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitObjectID result = default;
-        Git2.ThrowIfError(git_commit_create_with_signature(&result, handle.NativeHandle, commitContent, signature, signature_field));
-
-        return result;
-    }
-
-    public (byte[] signature, byte[] signed_data) ExtractCommitSignature(in GitObjectID commitId, string? field)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitBuffer signature = default, signed_data = default;
-
-        fixed (GitObjectID* _id = &commitId)
-        {
-            Git2.ThrowIfError(git_commit_extract_signature(&signature, &signed_data, handle.NativeHandle, _id, field));
-        }
-
-        try
-        {
-            return (signature.Span.ToArray(), signed_data.Span.ToArray());
-        }
-        finally
-        {
-            git_buf_dispose(&signature);
-            git_buf_dispose(&signed_data);
-        }
-    }
-
-    #endregion
-
-    #region Describe
-    public GitDescribeResult DescribeWorkingDirectory(in GitDescribeOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.DescribeResult* result = null;
-        GitError error;
-
-        Native.GitDescribeOptions _options = default;
-        List<GCHandle> gchandles = [];
-        try
-        {
-            _options.FromManaged(in options, gchandles);
-
-            error = git_describe_workdir(&result, handle.NativeHandle, &_options);
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            _options.Free();
-        }
-
-        Git2.ThrowIfError(error);
-
-        return new(result);
-    }
-    #endregion
-
-    #region Diff
-    public GitDiff GetDiff(GitTree oldTree, GitTree newTree, in GitDiffOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Diff* result = null;
-        GitError error;
-        Native.GitDiffOptions nOptions = default;
-        List<GCHandle> gchandles = [];
-
-        try
-        {
-            nOptions.FromManaged(in options, gchandles);
-
-            error = git_diff_tree_to_tree(&result, handle.NativeHandle, oldTree.NativeHandle, newTree.NativeHandle, &nOptions);
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            nOptions.Free();
-        }
-
-        Git2.ThrowIfError(error);
-
-        return new(result);
-    }
-
-    public GitDiff GetDiff(GitTree oldTree, GitTree newTree, in Native.GitDiffOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Diff* result = null;
-
-        fixed (Native.GitDiffOptions* pOptions = &options)
-            Git2.ThrowIfError(git_diff_tree_to_tree(&result, handle.NativeHandle, oldTree.NativeHandle, newTree.NativeHandle, pOptions));
-
-        return new(result);
-    }
-
-    public GitDiff GetDiffToWorkDir(GitTree oldTree, in GitDiffOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Diff* result = null;
-        GitError error;
-        Native.GitDiffOptions nOptions = default;
-        List<GCHandle> gchandles = [];
-
-        try
-        {
-            nOptions.FromManaged(in options, gchandles);
-
-            error = git_diff_tree_to_workdir(&result, handle.NativeHandle, oldTree.NativeHandle, &nOptions);
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            nOptions.Free();
-        }
-
-        Git2.ThrowIfError(error);
-
-        return new(result);
-    }
-
-    public GitDiff GetDiffToWorkDirWithIndex(GitTree oldTree, in GitDiffOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Diff* result = null;
-        GitError error;
-        Native.GitDiffOptions nOptions = default;
-        List<GCHandle> gchandles = [];
-
-        try
-        {
-            nOptions.FromManaged(in options, gchandles);
-
-            error = git_diff_tree_to_workdir_with_index(&result, handle.NativeHandle, oldTree.NativeHandle, &nOptions);
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            nOptions.Free();
-        }
-
-        Git2.ThrowIfError(error);
-
-        return new(result);
-    }
-
-    #endregion
-
-    #region Graph
-    public (nuint ahead, nuint behind) GetGraphAheadBehind(in GitObjectID local, in GitObjectID upstream)
-    {
-        var handle = this.ThrowIfNull();
-
-        nuint _ahead = 0, _behind = 0;
-        GitError error;
-
-        fixed (GitObjectID* pLocal = &local, pUpstream = &upstream)
-            error = git_graph_ahead_behind(&_ahead, &_behind, handle.NativeHandle, pLocal, pUpstream);
-
-        Git2.ThrowIfError(error);
-        return (_ahead, _behind);
-    }
-    #endregion
-
-    #region Merge
-    public void Merge(
-        ReadOnlySpan<GitAnnotatedCommit> commits,
-        in GitMergeOptions mergeOptions,
-        in GitCheckoutOptions checkoutOptions)
-    {
-        var handle = this.ThrowIfNull();
-
-        Debug.Assert(sizeof(GitAnnotatedCommit) == sizeof(Git2.AnnotatedCommit*));
-        Native.GitMergeOptions _merge = default;
-        Native.GitCheckoutOptions _checkout = default;
-        List<GCHandle> gchandles = [];
-        GitError error;
-
-        try
-        {
-            _merge.FromManaged(in mergeOptions, gchandles);
-            _checkout.FromManaged(in checkoutOptions, gchandles);
-
-            fixed (GitAnnotatedCommit* pCommits = commits)
-            {
-                error = git_merge(handle.NativeHandle, (Git2.AnnotatedCommit**)pCommits, (nuint)commits.Length, &_merge, &_checkout);
-            }
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            _merge.Free();
-            _checkout.Free();
-        }
-
-        Git2.ThrowIfError(error);
-    }
-
-    public (GitMergeAnalysisResult analysis, GitMergePreference preference) GetMergeAnalysis(ReadOnlySpan<GitAnnotatedCommit> commits)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitMergeAnalysisResult analysis = default;
-        GitMergePreference preference = default;
-
-        fixed (GitAnnotatedCommit* pCommits = commits)
-        {
-            Git2.ThrowIfError(git_merge_analysis(
-                &analysis,
-                &preference,
-                handle.NativeHandle,
-                (Git2.AnnotatedCommit**)pCommits,
-                (nuint)commits.Length));
-        }
-
-        return (analysis, preference);
-    }
-
-    public (GitMergeAnalysisResult analysis, GitMergePreference preference) GetMergeAnalysisForReference(GitReference our_ref, ReadOnlySpan<GitAnnotatedCommit> commits)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitMergeAnalysisResult analysis = default;
-        GitMergePreference preference = default;
-
-        fixed (GitAnnotatedCommit* pCommits = commits)
-        {
-            Git2.ThrowIfError(git_merge_analysis_for_ref(
-                &analysis,
-                &preference,
-                handle.NativeHandle,
-                our_ref.NativeHandle,
-                (Git2.AnnotatedCommit**)pCommits,
-                (nuint)commits.Length));
-        }
-
-        return (analysis, preference);
-    }
-
-    public GitObjectID GetMergeBase(in GitObjectID one, in GitObjectID two)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitObjectID result;
-        fixed (GitObjectID* pOne = &one, pTwo = &two)
-            Git2.ThrowIfError(git_merge_base(&result, handle.NativeHandle, pOne, pTwo));
-
-        return result;
-    }
-
-    public GitObjectID GetMergeBase(ReadOnlySpan<GitObjectID> ids)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitObjectID result;
-        fixed (GitObjectID* pIds = ids)
-            Git2.ThrowIfError(git_merge_base_many(&result, handle.NativeHandle, (nuint)ids.Length, pIds));
-
-        return result;
-    }
-
-    public GitObjectID GetMergeBaseOctopus(ReadOnlySpan<GitObjectID> ids)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitObjectID result;
-        fixed (GitObjectID* pIds = ids)
-            Git2.ThrowIfError(git_merge_base_octopus(&result, handle.NativeHandle, (nuint)ids.Length, pIds));
-
-        return result;
-    }
-
-
-    public GitObjectID[] GetMergeBases(in GitObjectID one, in GitObjectID two)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitObjectIDArray array = default;
-
-        fixed (GitObjectID* pOne = &one, pTwo = &two)
-            Git2.ThrowIfError(git_merge_bases(&array, handle.NativeHandle, pOne, pTwo));
-
-        try
-        {
-            return new ReadOnlySpan<GitObjectID>(array.Ids, checked((int)array.Count)).ToArray();
-        }
-        finally
-        {
-            git_oidarray_dispose(&array);
-        }
-    }
-
-    public GitObjectID[] GetMergeBases(ReadOnlySpan<GitObjectID> ids)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitObjectIDArray array = default;
-
-        fixed (GitObjectID* pIds = ids)
-            Git2.ThrowIfError(git_merge_bases_many(&array, handle.NativeHandle, (nuint)ids.Length, pIds));
-
-        try
-        {
-            return new ReadOnlySpan<GitObjectID>(array.Ids, checked((int)array.Count)).ToArray();
-        }
-        finally
-        {
-            git_oidarray_dispose(&array);
-        }
-    }
-
-    public GitIndex MergeCommits(GitCommit ours, GitCommit theirs, in GitMergeOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Index* result = null;
-        GitError error;
-
-        Native.GitMergeOptions _options = default;
-        List<GCHandle> gchandles = [];
-        try
-        {
-            _options.FromManaged(in options, gchandles);
-
-            error = git_merge_commits(&result, handle.NativeHandle, ours.NativeHandle, theirs.NativeHandle, &_options);
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            _options.Free();
-        }
-
-        Git2.ThrowIfError(error);
-        return new(result);
-    }
-
-    public GitMergeFileResult GetMergeFileFromIndex(GitIndexEntry ancestor, GitIndexEntry ours, GitIndexEntry theirs, in GitMergeFileOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitIndexEntry _ancestor = default, _ours = default, _theirs = default;
-        Native.GitMergeFileResult _result = default;
-        Native.GitMergeFileOptions _options = default;
-        GitError error;
-
-        List<GCHandle> gchandles = [];
-        try
-        {
-            _ancestor.FromManaged(ancestor);
-            _ours.FromManaged(ours);
-            _theirs.FromManaged(theirs);
-
-            _options.FromManaged(in options);
-
-            error = git_merge_file_from_index(&_result, handle.NativeHandle, &_ancestor, &_ours, &_theirs, &_options);
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            _ancestor.Free();
-            _ours.Free();
-            _theirs.Free();
-            _options.Free();
-        }
-
-        Git2.ThrowIfError(error);
-
-        // Take ownership of the resulting data, and free the unmanaged memory
-        try
-        {
-            GitMergeFileResult result = default;
-
-            result.AutoMergeable = _result.AutoMergeable != 0;
-            result.Path = Git2.GetPooledString(_result.Path);
-            result.Mode = _result.Mode;
-
-            var source = new ReadOnlySpan<byte>(_result.FileContent, checked((int)_result.ContentLength));
-            var destination = GC.AllocateUninitializedArray<byte>(source.Length);
-            source.CopyTo(destination);
-
-            result.FileContent = destination;
-
-            return result;
-        }
-        finally
-        {
-            git_merge_file_result_free(&_result);
-        }
-    }
-
-    #endregion
-
-    #region Object
-
-    public GitObject GetObject(in GitObjectID id)
-    {
-        return GetObject<GitObject>(in id);
-    }
-
-    public GitObject GetObject(in GitObjectID id, GitObjectType type)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Object* result = null;
-
-        // Relatively heavy struct, pin the reference instead of copying for performance
-        fixed (GitObjectID* ptr = &id)
-        {
-            Git2.ThrowIfError(git_object_lookup(&result, handle.NativeHandle, ptr, type));
-        }
-
-        return new(result);
-    }
-
-    public TObject GetObject<TObject>(in GitObjectID id)
-        where TObject: struct, IGitHandle, IGitObject<TObject>
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Object* result = null;
-
-        // Relatively heavy struct, pin the reference instead of copying for performance
-        fixed (GitObjectID* ptr = &id)
-        {
-            Git2.ThrowIfError(git_object_lookup(&result, handle.NativeHandle, ptr, TObject.ObjectType));
-        }
-
-        return TObject.FromObjectPointer(result);
-    }
-
-    public bool TryGetObject(in GitObjectID id, out GitObject obj)
-    {
-        return TryGetObject<GitObject>(in id, out obj);
-    }
-
-    public bool TryGetObject(in GitObjectID id, GitObjectType type, out GitObject obj)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitError error;
-        Git2.Object* result = null;
-
-        // Relatively heavy struct, pin the reference instead of copying for performance
-        fixed (GitObjectID* ptr = &id)
-        {
-            error = git_object_lookup(&result, handle.NativeHandle, ptr, type);
-        }
-
-        switch (error)
-        {
-            case GitError.OK:
-                obj = new(result);
-                return true;
-            case GitError.NotFound:
-                obj = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public bool TryGetObject<TObject>(in GitObjectID id, out TObject obj)
-        where TObject: struct, IGitHandle, IGitObject<TObject>
-    {
-        var handle = this.ThrowIfNull();
-
-        GitError error;
-        Git2.Object* result = null;
-
-        // Relatively heavy struct, pin the reference instead of copying for performance
-        fixed (GitObjectID* ptr = &id)
-        {
-            error = git_object_lookup(&result, handle.NativeHandle, ptr, TObject.ObjectType);
-        }
-
-        switch (error)
-        {
-            case GitError.OK:
-                obj = TObject.FromObjectPointer(result);
-                return true;
-            case GitError.NotFound:
-                obj = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public GitObject GetObjectWithPrefix(in GitObjectID id, ushort prefix_length, GitObjectType type)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Object* result = null;
-
-        // Relatively heavy struct, pin the reference instead of copying for performance
-        fixed (GitObjectID* ptr = &id)
-        {
-            Git2.ThrowIfError(git_object_lookup_prefix(&result, handle.NativeHandle, ptr, prefix_length, type));
-        }
-
-        return new(result);
-    }
-
-    public TObject GetObjectWithPrefix<TObject>(in GitObjectID id, ushort prefix_length)
-        where TObject: struct, IGitHandle, IGitObject<TObject>
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Object* result = null;
-
-        // Relatively heavy struct, pin the reference instead of copying for performance
-        fixed (GitObjectID* ptr = &id)
-        {
-            Git2.ThrowIfError(git_object_lookup_prefix(&result, handle.NativeHandle, ptr, prefix_length, TObject.ObjectType));
-        }
-
-        return TObject.FromObjectPointer(result);
-    }
-
-    public bool TryGetObjectWithPrefix(in GitObjectID id, ushort prefix_length, GitObjectType type, out GitObject obj)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitError error;
-        Git2.Object* result = null;
-
-        // Relatively heavy struct, pin the reference instead of copying for performance
-        fixed (GitObjectID* ptr = &id)
-        {
-            error = git_object_lookup_prefix(&result, handle.NativeHandle, ptr, prefix_length, type);
-        }
-
-        switch (error)
-        {
-            case GitError.OK:
-                obj = new(result);
-                return true;
-            case GitError.NotFound:
-            case GitError.Ambiguous:
-                obj = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public bool TryGetObjectWithPrefix<TObject>(in GitObjectID id, ushort prefix_length, out TObject obj)
-        where TObject: struct, IGitHandle, IGitObject<TObject>
-    {
-        var handle = this.ThrowIfNull();
-
-        GitError error;
-        Git2.Object* result = null;
-
-        // Relatively heavy struct, pin the reference instead of copying for performance
-        fixed (GitObjectID* ptr = &id)
-        {
-            error = git_object_lookup_prefix(&result, handle.NativeHandle, ptr, prefix_length, TObject.ObjectType);
-        }
-
-        switch (error)
-        {
-            case GitError.OK:
-                obj = TObject.FromObjectPointer(result);
-                return true;
-            case GitError.NotFound:
-            case GitError.Ambiguous:
-                obj = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    #endregion
-
-    #region Rebase
-    /// <summary>
-    /// Creates a rebase operation, rebasing the changes in <paramref name="branch"/> relative to <paramref name="upstream"/> onto another branch.
-    /// </summary>
-    /// <param name="branch">The terminal commit to rebase, or <see langword="default"/> to rebase the current branch</param>
-    /// <param name="upstream">The commit to begin rebasing from, or <see langword="default"/> to rebase all reachable commits</param>
-    /// <param name="onto">The branch to rebase onto, or <see langword="default"/> to rebase onto the given upstream</param>
-    /// <returns>The created rebase object</returns>
-    public GitRebase CreateRebase(GitAnnotatedCommit branch, GitAnnotatedCommit upstream, GitAnnotatedCommit onto)
-    {
-        var handle = this.ThrowIfNull();
-
-        ValidateRebaseParameters(branch, upstream, onto);
-
-        Git2.Rebase* rebase = null;
-
-        Git2.ThrowIfError(git_rebase_init(&rebase, handle.NativeHandle, branch.NativeHandle, upstream.NativeHandle, onto.NativeHandle, null));
-
-        return new(rebase);
-    }
-
-    /// <summary>
-    /// Creates a rebase operation, rebasing the changes in <paramref name="branch"/> relative to <paramref name="upstream"/> onto another branch.
-    /// </summary>
-    /// <param name="branch">The terminal commit to rebase, or <see langword="default"/> to rebase the current branch</param>
-    /// <param name="upstream">The commit to begin rebasing from, or <see langword="default"/> to rebase all reachable commits</param>
-    /// <param name="onto">The branch to rebase onto, or <see langword="default"/> to rebase onto the given upstream</param>
-    /// <param name="options">Options to specify how rebase is performed</param>
-    /// <returns>The created rebase object</returns>
-    public GitRebase StartRebase(GitAnnotatedCommit branch, GitAnnotatedCommit upstream, GitAnnotatedCommit onto, in GitRebaseOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        ValidateRebaseParameters(branch, upstream, onto);
-
-        List<GCHandle> gchandles = [];
-        Native.GitRebaseOptions nativeOptions = default;
-
-        Git2.Rebase* rebase = null;
-
-        try
-        {
-            nativeOptions.FromManaged(in options, gchandles);
-
-            Git2.ThrowIfError(git_rebase_init(&rebase, handle.NativeHandle, branch.NativeHandle, upstream.NativeHandle, onto.NativeHandle, &nativeOptions));
-        }
-        finally
-        {
-            nativeOptions.Free();
-
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-        }
-
-        return new(rebase);
-    }
-
-    private static void ValidateRebaseParameters(GitAnnotatedCommit branch, GitAnnotatedCommit upstream, GitAnnotatedCommit onto)
-    {
-        if (upstream.IsNull && onto.IsNull)
-        {
-            throw new ArgumentException("Rebase upstream or onto must be specified!");
-        }
-    }
-
-    public GitRebase OpenRebase(in GitRebaseOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        List<GCHandle> gchandles = [];
-        Native.GitRebaseOptions nativeOptions = default;
-
-        Git2.Rebase* rebase = null;
-
-        try
-        {
-            nativeOptions.FromManaged(in options, gchandles);
-
-            Git2.ThrowIfError(git_rebase_open(&rebase, handle.NativeHandle, &nativeOptions));
-        }
-        finally
-        {
-            nativeOptions.Free();
-
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-        }
-
-        return new(rebase);
-    }
-
-    #endregion
-
-    #region Reference
-
-    public GitReference CreateReference(string name, GitObjectID id, bool force, string? logMessage)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Reference* result = null;
-        Git2.ThrowIfError(git_reference_create(&result, handle.NativeHandle, name, &id, force ? 1 : 0, logMessage));
-
-        return new(result);
-    }
-
-    public GitReference CreateReference(string name, in GitObjectID id, bool force, string? logMessage)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Reference* result = null;
-        GitError error;
-
-        fixed (GitObjectID* ptr = &id)
-        {
-            error = git_reference_create(&result, handle.NativeHandle, name, ptr, force ? 1 : 0, logMessage);
-        }
-
-        Git2.ThrowIfError(error);
-
-        return new(result);
-    }
-
-    public GitReference CreateMatchingReference(string name, GitObjectID id, bool force, GitObjectID currentId, string? logMessage)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Reference* result = null;
-        Git2.ThrowIfError(git_reference_create_matching(&result, handle.NativeHandle, name, &id, force ? 1 : 0, &currentId, logMessage));
-
-        return new(result);
-    }
-
-    public GitReference CreateMatchingReference(string name, in GitObjectID id, bool force, in GitObjectID currentId, string? logMessage)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Reference* result = null;
-        fixed (GitObjectID* idPtr = &id, currentIdPtr = &currentId)
-        {
-            Git2.ThrowIfError(git_reference_create_matching(&result, handle.NativeHandle, name, idPtr, force ? 1 : 0, currentIdPtr, logMessage));
-        }
-
-        return new(result);
-    }
-
-    public GitReference CreateSymbolicReference(string name, string target, bool force, string? logMessage)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Reference* result = null;
-        Git2.ThrowIfError(git_reference_symbolic_create(&result, handle.NativeHandle, name, target, force ? 1 : 0, logMessage));
-
-        return new(result);
-    }
-
-    public GitReference CreateSymbolicReferenceMatching(string name, string target, bool force, string? currentValue, string? logMessage)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Reference* result = null;
-        Git2.ThrowIfError(git_reference_symbolic_create_matching(&result, handle.NativeHandle, name, target, force ? 1 : 0, currentValue, logMessage));
-
-        return new(result);
-    }
-
-    public GitReference GetReference(string name)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Reference* result = null;
-        Git2.ThrowIfError(git_reference_lookup(&result, handle.NativeHandle, name));
-
-        return new(result);
-    }
-
-    /// <summary>
-    /// Looks up a reference from the repository
-    /// </summary>
-    /// <param name="name">Name of the reference object</param>
-    /// <param name="reference">The returned reference handle</param>
-    /// <returns>true if successful, false if not or if the reference name is malformed</returns>
-    /// <exception cref="Git2Exception"/>
-    public bool TryGetReference(string name, out GitReference reference)
-    {
-        var handle = this.ThrowIfNull();
-
-        if (string.IsNullOrEmpty(name))
-        {
-            reference = default;
-            return false;
-        }
-
-        Git2.Reference* result = null;
-        var error = git_reference_lookup(&result, handle.NativeHandle, name);
-
-        switch (error)
-        {
-            case GitError.OK:
-                reference = new(result);
-                return true;
-            case GitError.NotFound:
-                reference = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public string[] GetReferenceNameList()
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitStringArray nativeArray = default;
-
-        Git2.ThrowIfError(git_reference_list(&nativeArray, handle.NativeHandle));
-
-        try
-        {
-            return nativeArray.ToManaged(true);
-        }
-        finally
-        {
-            git_strarray_dispose(&nativeArray);
-        }
-    }
-
-    public void ReferenceEnsureLog(string referenceName)
-    {
-        var handle = this.ThrowIfNull();
-
-        ArgumentException.ThrowIfNullOrEmpty(referenceName);
-
-        Git2.ThrowIfError(git_reference_ensure_log(handle.NativeHandle, referenceName));
-    }
-
-    public bool ReferenceHasLog(string referenceName)
-    {
-        var handle = this.ThrowIfNull();
-
-        var code = git_reference_has_log(handle.NativeHandle, referenceName);
-
-        return Git2.ErrorOrBoolean(code);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public void ForEachReference(ForEachReferenceCallback callback, bool autoDispose = true)
-    {
-        var handle = this.ThrowIfNull();
-
-        var context = new ForEachReferenceContext(callback) { AutoDispose = autoDispose };
-        var error = git_reference_foreach(handle.NativeHandle, &_Callback, (nint)(void*)&context);
-
-        context.ExceptionInfo?.Throw();
-        Git2.ThrowIfError(error);
-
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-        static int _Callback(Git2.Reference* reference, nint payload)
-        {
-            var referenceHandle = new GitReference(reference);
-
-            ref var context = ref *(ForEachReferenceContext*)payload;
-
-            try
-            {
-                bool breakLoop = false;
-                context.Callback(referenceHandle, ref breakLoop);
-
-                return breakLoop ? 1 : 0;
-            }
-            catch (Exception e)
-            {
-                Debug.Assert(context.ExceptionInfo is null);
-                context.ExceptionInfo = ExceptionDispatchInfo.Capture(e);
-
-                return (int)GitError.User;
-            }
-            finally
-            {
-                if (context.AutoDispose)
-                    referenceHandle.Dispose();
-            }
-        }
-    }
-
-    public delegate void ForEachReferenceUTF8NameCallback(ReadOnlySpan<byte> utf8Name, ref bool breakLoop);
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public void ForEachReferenceName(ForEachReferenceUTF8NameCallback callback, string? glob = null)
-    {
-        var handle = this.ThrowIfNull();
-
-        var context = new Git2.CallbackContext<ForEachReferenceUTF8NameCallback>(callback);
-
-        GitError error = glob is null || glob == "*"
-            ? git_reference_foreach_name(handle.NativeHandle, &_Callback, (nint)(void*)&context)
-            : git_reference_foreach_glob(handle.NativeHandle, glob, &_Callback, (nint)(void*)&context);
-
-        context.ExceptionInfo?.Throw();
-        Git2.ThrowIfError(error);
-
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-        static int _Callback(byte* name, nint payload)
-        {
-            ref var context = ref *(Git2.CallbackContext<ForEachReferenceUTF8NameCallback>*)payload;
-
-            try
-            {
-                var span = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(name);
-
-                bool breakLoop = false;
-                context.Callback(span, ref breakLoop);
-
-                return breakLoop ? 1 : 0;
-            }
-            catch (Exception e)
-            {
-                Debug.Assert(context.ExceptionInfo is null);
-                context.ExceptionInfo = ExceptionDispatchInfo.Capture(e);
-
-                return (int)GitError.User;
-            }
-        }
-    }
-
-    public delegate void ForEachReferenceNameCallback(string referenceName, ref bool breakLoop);
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public void ForEachReferenceName(ForEachReferenceNameCallback callback, string? glob = null)
-    {
-        var handle = this.ThrowIfNull();
-
-        var context = new Git2.CallbackContext<ForEachReferenceNameCallback>(callback);
-
-        GitError error = glob is null || glob == "*"
-            ? git_reference_foreach_name(handle.NativeHandle, &_Callback, (nint)(void*)&context)
-            : git_reference_foreach_glob(handle.NativeHandle, glob, &_Callback, (nint)(void*)&context);
-
-        context.ExceptionInfo?.Throw();
-        Git2.ThrowIfError(error);
-
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-        static int _Callback(byte* name, nint payload)
-        {
-            ref var context = ref *(Git2.CallbackContext<ForEachReferenceNameCallback>*)payload;
-
-            try
-            {
-                string _name = Git2.GetPooledString(name);
-
-                bool breakLoop = false;
-                context.Callback(_name, ref breakLoop);
-
-                return !breakLoop ? 0 : 1;
-            }
-            catch (Exception e)
-            {
-                Debug.Assert(context.ExceptionInfo is null);
-                context.ExceptionInfo = ExceptionDispatchInfo.Capture(e);
-
-                return (int)GitError.User;
-            }
-        }
-    }
-
-    public ReferenceEnumerable EnumerateReferences(string? glob = null)
-    {
-        var handle = this.ThrowIfNull();
-
-        return new ReferenceEnumerable(handle, glob);
-    }
-
-    public ReferenceNameEnumerable EnumerateReferenceNames(string? glob = null)
-    {
-        var handle = this.ThrowIfNull();
-
-        return new ReferenceNameEnumerable(handle, glob);
-    }
-
-    /// <summary>
-    /// Remove a reference without generating a reference handle
-    /// </summary>
-    /// <param name="name">The reference to remove</param>
-    /// <remarks>
-    /// This method removes the named reference from the repository without creating a reference handle.
-    /// </remarks>
-    public void RemoveReference(string name)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_reference_remove(handle.NativeHandle, name));
-    }
-
-    public bool TryGetReferenceByShorthand(string shorthand, out GitReference reference)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitReference result;
-        var error = git_reference_dwim((Git2.Reference**)&result, handle.NativeHandle, shorthand);
-
-        switch (error)
-        {
-            case GitError.OK:
-                reference = result;
-                return true;
-            case GitError.NotFound:
-            case GitError.InvalidSpec:
-                reference = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public bool TryGetId(string referenceName, out GitObjectID id)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitError error;
-
-        // Relatively heavy struct, pin the reference instead of copying for performance
-        fixed (GitObjectID* ptr = &id)
-        {
-            error = git_reference_name_to_id(ptr, handle.NativeHandle, referenceName);
-        }
-
-        switch (error)
-        {
-            case GitError.OK:
-                return true;
-            case GitError.NotFound:
-            case GitError.InvalidSpec:
-                id = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public delegate void ForEachReferenceCallback(GitReference reference, ref bool breakLoop);
-
-    [method: SetsRequiredMembers]
-    private ref struct ForEachReferenceContext(ForEachReferenceCallback callback)
-    {
-        public required ForEachReferenceCallback Callback { get; init; } = callback;
-
-        internal ExceptionDispatchInfo? ExceptionInfo { get; set; }
-
-        public bool AutoDispose { get; init; }
-    }
-
-    public readonly struct ReferenceEnumerable(GitRepository repo, string? glob) : IEnumerable<GitReference>
-    {
-        private readonly GitRepository _repository = repo;
-        private readonly string? _glob = glob;
-
-        public ReferenceEnumerator GetEnumerator()
-        {
-            Git2.ReferenceIterator* handle = null;
-
-            if (_glob is null)
-            {
-                Git2.ThrowIfError(git_reference_iterator_new(&handle, _repository.NativeHandle));
-            }
-            else
-            {
-                Git2.ThrowIfError(git_reference_iterator_glob_new(&handle, _repository.NativeHandle, _glob));
-            }
-
-            return new(handle);
-        }
-
-        IEnumerator<GitReference> IEnumerable<GitReference>.GetEnumerator() => GetEnumerator();
-
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-    }
-
-    public struct ReferenceEnumerator : IEnumerator<GitReference>
-    {
-        private Git2.ReferenceIterator* _iteratorHandle;
-
-        internal ReferenceEnumerator(Git2.ReferenceIterator* handle) => _iteratorHandle = handle;
-
-        public GitReference Current { get; private set; }
-
-        public bool MoveNext()
-        {
-            Git2.Reference* reference = null;
-            var code = git_reference_next(&reference, _iteratorHandle);
-
-            switch (code)
-            {
-                case GitError.OK:
-                    Current = new(reference);
-                    return true;
-                case GitError.IterationOver:
-                    Current = default;
-                    return false;
-                default:
-                    throw Git2.ExceptionForError(code);
-            }
-        }
-
-        public void Reset()
-        {
-            throw new NotSupportedException();
-        }
-
-        readonly object IEnumerator.Current => throw new NotImplementedException();
-
-        public void Dispose()
-        {
-            if (_iteratorHandle is not null)
-            {
-                git_reference_iterator_free(_iteratorHandle);
-                _iteratorHandle = null;
-            }
-        }
-    }
-
-    public readonly struct ReferenceNameEnumerable(GitRepository repo, string? glob) : IEnumerable<string>
-    {
-        private readonly GitRepository _repository = repo;
-        private readonly string? _glob = glob;
-
-        public ReferenceNameEnumerator GetEnumerator()
-        {
-            Git2.ReferenceIterator* handle = null;
-
-            if (_glob is null)
-            {
-                Git2.ThrowIfError(git_reference_iterator_new(&handle, _repository.NativeHandle));
-            }
-            else
-            {
-                Git2.ThrowIfError(git_reference_iterator_glob_new(&handle, _repository.NativeHandle, _glob));
-            }
-
-            return new(handle);
-        }
-
-        IEnumerator<string> IEnumerable<string>.GetEnumerator() => GetEnumerator();
-
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-    }
-
-    public struct ReferenceNameEnumerator : IEnumerator<string>
-    {
-        private Git2.ReferenceIterator* _iteratorHandle;
-
-        internal ReferenceNameEnumerator(Git2.ReferenceIterator* handle) => _iteratorHandle = handle;
-
-        public string Current { readonly get; private set; } = null!;
-
-        public bool MoveNext()
-        {
-            byte* name = null;
-            var code = git_reference_next_name(&name, _iteratorHandle);
-
-            switch (code)
-            {
-                case GitError.OK:
-                    Current = Git2.GetPooledString(name);
-                    return true;
-                case GitError.IterationOver:
-                    Current = default!;
-                    return false;
-                default:
-                    throw Git2.ExceptionForError(code);
-            }
-        }
-
-        public void Reset()
-        {
-            throw new NotSupportedException();
-        }
-
-        readonly object IEnumerator.Current => this.Current;
-
-        public void Dispose()
-        {
-            git_reference_iterator_free(_iteratorHandle);
-            _iteratorHandle = null;
-        }
-    }
-
-    #endregion
-
-    #region Remote
-    public GitRemote CreateRemote(string name, string url)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Remote* result = null;
-
-        Git2.ThrowIfError(git_remote_create(&result, handle.NativeHandle, name, url));
-
-        return new(result);
-    }
-
-    public GitRemote CreateAnonymousRemote(string url)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Remote* result = null;
-
-        Git2.ThrowIfError(git_remote_create_anonymous(&result, handle.NativeHandle, url));
-
-        return new(result);
-    }
-
-    public GitRemote CreateRemote(string name, string url, string fetchspec)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Remote* result = null;
-
-        Git2.ThrowIfError(git_remote_create_with_fetchspec(&result, handle.NativeHandle, name, url, fetchspec));
-
-        return new(result);
-    }
-
-    public void DeleteRemote(string name)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_remote_delete(handle.NativeHandle, name));
-    }
-
-    public string[] GetRemoteList()
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitStringArray array = default;
-
-        Git2.ThrowIfError(git_remote_list(&array, handle.NativeHandle));
-
-        try
-        {
-            return array.ToManaged();
-        }
-        finally
-        {
-            git_strarray_dispose(&array);
-        }
-    }
-
-    public GitRemote GetRemote(string name)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Remote* result = null;
-
-        Git2.ThrowIfError(git_remote_lookup(&result, handle.NativeHandle, name));
-
-        return new(result);
-    }
-
-    public bool TryGetRemote(string name, out GitRemote remote)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Remote* result = null;
-
-        var error = git_remote_lookup(&result, handle.NativeHandle, name);
-
-        switch (error)
-        {
-            case GitError.OK:
-                remote = new(result);
-                return true;
-            case GitError.NotFound:
-                remote = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public void RenameRemote(string current_name, string new_name, out string[] problemRefspecs)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitStringArray problems = default;
-
-        Git2.ThrowIfError(git_remote_rename(&problems, handle.NativeHandle, current_name, new_name));
-
-        try
-        {
-            problemRefspecs = problems.ToManaged();
-        }
-        finally
-        {
-            git_strarray_dispose(&problems);
-        }
-    }
-
-    public void SetRemoteAutotag(string remote_name, GitRemoteAutoTagOption value)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_remote_set_autotag(handle.NativeHandle, remote_name, value));
-    }
-
-    public void SetRemotePushUrl(string remote_name, string remote_pushurl)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_remote_set_pushurl(handle.NativeHandle, remote_name, remote_pushurl));
-    }
-
-    public void SetRemoteUrl(string remote_name, string remote_url)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_remote_set_pushurl(handle.NativeHandle, remote_name, remote_url));
-    }
-    #endregion
-
-    #region Reset
-    public void Reset(GitTag tag, GitResetType type)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_reset(handle.NativeHandle, (Git2.Object*)tag.NativeHandle, type, null));
-    }
-
-    public void Reset(GitTag tag, GitResetType type, in GitCheckoutOptions checkoutOptions)
-    {
-        ResetInternal(tag, type, in checkoutOptions);
-    }
-
-    public void Reset(GitCommit commit, GitResetType type)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_reset(handle.NativeHandle, (Git2.Object*)commit.NativeHandle, type, null));
-    }
-
-    public void Reset(GitCommit commit, GitResetType type, in GitCheckoutOptions checkoutOptions)
-    {
-        ResetInternal(commit, type, in checkoutOptions);
-    }
-
-    private void ResetInternal(GitObject committish, GitResetType type, in GitCheckoutOptions checkoutOptions)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitCheckoutOptions _options = default;
-        List<GCHandle> gchandles = [];
-
-        try
-        {
-            _options.FromManaged(in checkoutOptions, gchandles);
-
-            Git2.ThrowIfError(git_reset(handle.NativeHandle, committish.NativeHandle, type, &_options), "Reset");
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            _options.Free();
-        }
-    }
-
-    public void Reset(GitAnnotatedCommit commit, GitResetType type)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_reset_from_annotated(handle.NativeHandle, commit.NativeHandle, type, null));
-    }
-
-    public void Reset(GitAnnotatedCommit commit, GitResetType type, in GitCheckoutOptions checkoutOptions)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitCheckoutOptions _options = default;
-        List<GCHandle> gchandles = [];
-
-        try
-        {
-            _options.FromManaged(in checkoutOptions, gchandles);
-
-            Git2.ThrowIfError(git_reset_from_annotated(handle.NativeHandle, commit.NativeHandle, type, &_options));
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            _options.Free();
-        }
-    }
-
-    public void ResetDefault(params ReadOnlySpan<string> pathspecs)
-    {
-        ResetDefaultInternal(default, pathspecs);
-    }
-
-    public void ResetDefault(GitTag tag, params ReadOnlySpan<string> pathspecs)
-    {
-        ResetDefaultInternal(tag, pathspecs);
-    }
-
-    public void ResetDefault(GitCommit commit, params ReadOnlySpan<string> pathspecs)
-    {
-        ResetDefaultInternal(commit, pathspecs);
-    }
-
-    private void ResetDefaultInternal(GitObject committish, ReadOnlySpan<string> pathspecs)
-    {
-        Git2.ThrowIfError(git_reset_default(this.NativeHandle, committish.NativeHandle, pathspecs), "ResetDefault");
-    }
-    #endregion
-
-    #region Signature
-    public GitSignature DefaultSignature()
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitSignature* result = null;
-        Git2.ThrowIfError(git_signature_default(&result, handle.NativeHandle));
-
-        try
-        {
-            return new(in *result);
-        }
-        finally
-        {
-            git_signature_free(result);
-        }
-    }
-
-    public bool TryGetDefaultSignature(out GitSignature signature)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitSignature* result = null;
-        
-        var error = git_signature_default(&result, handle.NativeHandle);
-
-        switch (error)
-        {
-            case GitError.OK:
-                try
-                {
-                    signature = new(in *result);
-                    return true;
-                }
-                finally
-                {
-                    git_signature_free(result);
-                }
-            case GitError.NotFound:
-                signature = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-    #endregion
-
-    #region Stash
-
-    #endregion
-
-    #region Status
-    public GitStatusFlags GetFileStatus(string path)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitStatusFlags status = default;
-        Git2.ThrowIfError(git_status_file(&status, handle.NativeHandle, path));
-        return status;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public void ForEachStatus(Func<string, GitStatusFlags, int> callback)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.CallbackContext<Func<string, GitStatusFlags, int>> context = new(callback);
-        var error = git_status_foreach(handle.NativeHandle, &_Callback, (nint)(void*)&context);
-
-        context.ExceptionInfo?.Throw();
-        Git2.ThrowIfError(error);
-
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-        static int _Callback(byte* path, GitStatusFlags status, nint payload)
-        {
-            ref var context = ref *(Git2.CallbackContext<Func<string, GitStatusFlags, int>>*)payload;
-
-            try
-            {
-                return context.Callback(Git2.GetPooledString(path), status);
-            }
-            catch (Exception e)
-            {
-                context.ExceptionInfo = ExceptionDispatchInfo.Capture(e);
-                return -1;
-            }
-        }
-    }
-
-    public void ForEachStatus(in GitStatusOptions options, Func<string, GitStatusFlags, int> callback)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.CallbackContext<Func<string, GitStatusFlags, int>> context = new(callback);
-
-        Native.GitStatusOptions _options = default;
-        GitError error;
-        try
-        {
-            _options.FromManaged(in options);
-
-            error = git_status_foreach_ext(handle.NativeHandle, &_options, &_Callback, (nint)(void*)&context);
-        }
-        finally
-        {
-            _options.Free();
-        }
-
-        context.ExceptionInfo?.Throw();
-        Git2.ThrowIfError(error);
-
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-        static int _Callback(byte* path, GitStatusFlags status, nint payload)
-        {
-            ref var context = ref *(Git2.CallbackContext<Func<string, GitStatusFlags, int>>*)payload;
-
-            try
-            {
-                return context.Callback(Git2.GetPooledString(path), status);
-            }
-            catch (Exception e)
-            {
-                context.ExceptionInfo = ExceptionDispatchInfo.Capture(e);
-                return -1;
-            }
-        }
-    }
-
-    public bool IsDirty
-    {
-        get
-        {
-            var handle = this.ThrowIfNull();
-
-            return Git2.ErrorOrBoolean((int)git_status_foreach(handle.NativeHandle, &_Callback, 0));
-
-            [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-            static int _Callback(byte* path, GitStatusFlags status, nint payload)
-            {
-                if ((status & GitStatusFlags.Ignored) != 0)
-                    return 0;
-
-                return status != GitStatusFlags.Current ? 1 : 0;
-            }
-        }
-    }
-
-    public bool IsIndexDirty
-    {
-        get
-        {
-            var handle = this.ThrowIfNull();
-
-            return Git2.ErrorOrBoolean((int)git_status_foreach(handle.NativeHandle, &_Callback, 0));
-
-            [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-            static int _Callback(byte* path, GitStatusFlags status, nint payload)
-            {
-                if ((status & GitStatusFlags.Ignored) != 0)
-                    return 0;
-
-                const GitStatusFlags flags = GitStatusFlags.IndexNew
-                    | GitStatusFlags.IndexDeleted
-                    | GitStatusFlags.IndexModified
-                    | GitStatusFlags.IndexTypeChange;
-
-                return (status & flags) != 0 ? 1 : 0;
-            }
-        }
-    }
-
-    public bool IsWorkingTreeDirty
-    {
-        get
-        {
-            var handle = this.ThrowIfNull();
-
-            return Git2.ErrorOrBoolean((int)git_status_foreach(handle.NativeHandle, &_Callback, 0));
-
-            [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-            static int _Callback(byte* path, GitStatusFlags status, nint payload)
-            {
-                if ((status & GitStatusFlags.Ignored) != 0)
-                    return 0;
-
-                const GitStatusFlags flags = GitStatusFlags.WorkingTreeNew
-                    | GitStatusFlags.WorkingTreeDeleted
-                    | GitStatusFlags.WorkingTreeModified
-                    | GitStatusFlags.WorkingTreeTypeChange;
-
-                return (status & flags) != 0 ? 1 : 0;
-            }
-        }
-    }
-
-    public bool StatusShouldIgnore(string path)
-    {
-        var handle = this.ThrowIfNull();
-
-        int ignored = 0;
-        Git2.ThrowIfError(git_status_should_ignore(&ignored, handle.NativeHandle, path));
-
-        return ignored != 0;
-    }
-
-    #endregion
-
-    #region Tree
-    public GitObjectID CreateUpdatedTree(GitTree baseline, ReadOnlySpan<GitTreeUpdate> updates)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitObjectID id;
-        Git2.ThrowIfError(git_tree_create_updated(&id, handle.NativeHandle, baseline.NativeHandle, (nuint)updates.Length, updates));
-
-        return id;
-    }
-
-    public GitTree GetTree(in GitObjectID id)
-    {
-        return GetObject<GitTree>(in id);
-    }
-
-    public bool TryGetTree(in GitObjectID id, out GitTree tree)
-    {
-        return TryGetObject(in id, out tree);
-    }
-
-    #endregion
-
-    #region Worktree
-    public GitWorkTree AddWorktree(string name, string path, in GitWorktreeAddOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Worktree* result = null;
-        GitError error;
-
-        Native.GitWorktreeAddOptions _options = default;
-        List<GCHandle> gchandles = [];
-        try
-        {
-            _options.FromManaged(in options, gchandles);
-
-            error = git_worktree_add(&result, handle.NativeHandle, name, path, &_options);
-        }
-        finally
-        {
-            foreach (var gchandle in gchandles)
-            {
-                gchandle.Free();
-            }
-
-            _options.Free();
-        }
-
-        Git2.ThrowIfError(error);
-
-        return new(result);
-    }
-
-    public string[] GetWorktreeList()
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitStringArray _strings = default;
-
-        Git2.ThrowIfError(git_worktree_list(&_strings, handle.NativeHandle));
-
-        try
-        {
-            return _strings.ToManaged();
-        }
-        finally
-        {
-            git_strarray_dispose(&_strings);
-        }
-    }
-
-    public GitWorkTree GetWorktree(string name)
-    {
-        var handle = this.ThrowIfNull();
-
-        ArgumentException.ThrowIfNullOrEmpty(name, nameof(name));
-
-        Git2.Worktree* result = null;
-
-        Git2.ThrowIfError(git_worktree_lookup(&result, handle.NativeHandle, name));
-
-        return new(result);
-    }
-
-    public bool TryGetWorktree(string name, out GitWorkTree worktree)
-    {
-        var handle = this.ThrowIfNull();
-
-        ArgumentException.ThrowIfNullOrEmpty(name, nameof(name));
-
-        Git2.Worktree* result = null;
-
-        var error = git_worktree_lookup(&result, handle.NativeHandle, name);
-
-        switch (error)
-        {
-            case GitError.OK:
-                worktree = new(result);
-                return true;
-            case GitError.NotFound:
-                worktree = default;
-                return false;
-            default:
-                throw Git2.ExceptionForError(error);
-        }
-    }
-
-    public GitReference GetHeadForWorktree(string worktreeName)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Reference* result = null;
-
-        Git2.ThrowIfError(git_repository_head_for_worktree(&result, handle.NativeHandle, worktreeName));
-
-        return new(result);
-    }
-    #endregion
-
-    /// <summary>
-    /// Remove all the metadata associated with an ongoing command like merge, revert, cherry-pick, etc. For example: MERGE_HEAD, MERGE_MSG, etc.
-    /// </summary>
-    public void CleanupState()
-    {
-        Git2.ThrowIfError(git_repository_state_cleanup(this.NativeHandle));
-    }
-
-    public void DetachHead(out bool unbornBranch)
-    {
-        var handle = this.ThrowIfNull();
-
-        var error = git_repository_detach_head(handle.NativeHandle);
-
-        if (error is not GitError.OK and not GitError.UnbornBranch)
+        if ((flags & GitRepositoryOpenFlags.FromEnvironment) == 0)
         {
-            Git2.ThrowError(error);
+            ArgumentException.ThrowIfNullOrEmpty(repoPath);
         }
 
-        unbornBranch = error == GitError.UnbornBranch;
-    }
+        RepoPaths paths = default;
 
-    internal GitError ForEachFetchHead(delegate* unmanaged[Cdecl]<byte*, byte*, GitObjectID*, uint, nint, int> callback, nint payload)
-    {
-        var handle = this.ThrowIfNull();
-
-        return git_repository_fetchhead_foreach(handle.NativeHandle, callback, payload);
-    }
-
-    public delegate void ForEachFetchHeadCallback(string referenceName, string remoteUrl, in GitObjectID objectId, bool isMerge, ref bool breakLoop);
-
-    [MethodImpl(MethodImplOptions.NoInlining)] // preserve callstack for exceptions
-    public void ForEachFetchHead(ForEachFetchHeadCallback callback)
-    {
-        var handle = this.ThrowIfNull();
-
-        var context = new Git2.CallbackContext<ForEachFetchHeadCallback>(callback);
-
-        var error = git_repository_fetchhead_foreach(handle.NativeHandle, &_Callback, (nint)(void*)&context);
-
-        context.ExceptionInfo?.Throw();
-        Git2.ThrowIfError(error);
-
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-        static int _Callback(byte* ref_name, byte* remote_url, GitObjectID* oid, uint is_merge, nint payload)
-        {
-            ref var context = ref *(Git2.CallbackContext<ForEachFetchHeadCallback>*)payload;
-
-            try
-            {
-                string referenceName = Git2.GetPooledString(ref_name);
-                string remoteUrl = Git2.GetPooledString(remote_url);
-
-                bool breakLoop = false;
-                context.Callback(referenceName, remoteUrl, in *oid, is_merge != 0, ref breakLoop);
-
-                return breakLoop ? 1 : 0;
-            }
-            catch (Exception e)
-            {
-                Debug.Assert(context.ExceptionInfo is null);
-                context.ExceptionInfo = ExceptionDispatchInfo.Capture(e);
-                return (int)GitError.User;
-            }
-        }
-    }
-
-    internal GitError ForEachMergeHead(delegate* unmanaged[Cdecl]<GitObjectID*, nint, int> callback, nint payload)
-    {
-        var handle = this.ThrowIfNull();
+        FindRepository(ref paths, repoPath ?? "", ceilingDirectories, flags);
 
-        return git_repository_mergehead_foreach(handle.NativeHandle, callback, payload);
-    }
-
-    /// <summary>
-    /// Callback used to iterate over each MERGE_HEAD entry
-    /// </summary>
-    /// <param name="objectId">The merge OID</param>
-    /// <returns><see langword="true"/> to continue iterating, <see langword="false"/> to break iteration</returns>
-    public delegate void ForEachMergeHeadCallback(in GitObjectID objectId, ref bool breakLoop);
-
-    /// <summary>
-    /// If a merge is in progress, invoke <paramref name="callback"/> for each commit ID in the MERGE_HEAD file.
-    /// </summary>
-    /// <param name="callback"></param>
-    public void ForEachMergeHead(ForEachMergeHeadCallback callback)
-    {
-        var handle = this.ThrowIfNull();
-
-        var context = new Git2.CallbackContext<ForEachMergeHeadCallback>(callback);
-
-        var error = git_repository_mergehead_foreach(handle.NativeHandle, &_Callback, (nint)(void*)&context);
-
-        context.ExceptionInfo?.Throw();
-        if (error < 0 && error != GitError.NotFound)
-        {
-            Git2.ThrowError(error);
-        }
-
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-        static int _Callback(GitObjectID* objectId, nint payload)
+        var repo = new GitRepository()
         {
-            ref var context = ref *(Git2.CallbackContext<ForEachMergeHeadCallback>*)payload;
-
-            try
-            {
-                bool breakLoop = false;
-                context.Callback(in *objectId, ref breakLoop);
-                return breakLoop ? 1 : 0;
-            }
-            catch (Exception e)
-            {
-                Debug.Assert(context.ExceptionInfo is null);
-                context.ExceptionInfo = ExceptionDispatchInfo.Capture(e);
-                return (int)GitError.User;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets the parents of the next commit, given the current repository state.
-    /// Generally, this is the HEAD commit, except when performing a merge,
-    /// in which case it is two or more commits.
-    /// </summary>
-    /// <returns>
-    /// A native commit array
-    /// </returns>
-    /// <remarks>
-    /// The returned object needs to be disposed. (<see cref="Git2.CommitArray.Dispose"/>)<br/>
-    /// The lifetime of all objects in the array are connected to the lifetime of the array.
-    /// Disposal of the array disposes of every underlying object. Use <see cref="GitCommit.Duplicate()"/>
-    /// to copy any objects you need to be outside the lifetime of the array.
-    /// </remarks>
-    public Git2.CommitArray GetCommitParents()
-    {
-        var handle = this.ThrowIfNull();
-
-        if (Git2.NativeLibraryVersion < new Git2.Version(1, 8, 0))
-            throw new NotSupportedException($"This function isn't part of libgit2 version {Git2.NativeLibraryVersion}!");
-
-        Git2.CommitArray array = default;
-
-        Git2.ThrowIfError(git_repository_commit_parents(&array, handle.NativeHandle));
+            UseEnv = (flags & GitRepositoryOpenFlags.FromEnvironment) != 0,
+            GitDirectory = paths.GitDirectory!
+        };
 
-        return array;
-    }
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <returns></returns>
-    public string? GetCommonDirectory()
-    {
-        var handle = this.ThrowIfNull();
-
-        var nativeString = git_repository_commondir(handle.NativeHandle);
-
-        return nativeString == null ? null : Git2.GetPooledString(nativeString);
-    }
-
-    /// <summary>
-    /// Get the configuration file for this repository.
-    /// Needs disposal when no longer needed.
-    /// </summary>
-    /// <returns>The git config file object.</returns>
-    public GitConfig GetConfig()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Config* config = null;
-        Git2.ThrowIfError(git_repository_config(&config, handle.NativeHandle));
-
-        return new(config);
-    }
-
-    public GitConfig GetConfigSnapshot()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Config* config = null;
-        Git2.ThrowIfError(git_repository_config_snapshot(&config, handle.NativeHandle));
-
-        return new(config);
-    }
-
-    public GitReference GetHead(out bool unborn)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Reference* result = null;
-        var error = git_repository_head(&result, handle.NativeHandle);
-
-        switch (error)
+        if (!string.IsNullOrEmpty(paths.GitLink))
         {
-            case GitError.OK:
-                unborn = false;
-                return new(result);
-            case GitError.UnbornBranch:
-                unborn = true;
-                return new(result);
-            default:
-                throw Git2.ExceptionForError(error);
+            repo.GitLink = paths.GitLink;
         }
-    }
 
-    /// <summary>
-    /// Gets the configured identity to use for reflogs
-    /// </summary>
-    /// <param name="name">Identity name</param>
-    /// <param name="email">Identity email</param>
-    public void GetIdentity(out string name, out string email)
-    {
-        var handle = this.ThrowIfNull();
-
-        byte* __name = null, __email = null;
-
-        Git2.ThrowIfError(git_repository_ident(&__name, &__email, handle.NativeHandle));
-
-        name = Git2.GetPooledString(__name);
-        email = Git2.GetPooledString(__email);
-    }
-
-    public GitIndex GetIndex()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Index* index = null;
-        Git2.ThrowIfError(git_repository_index(&index, handle.NativeHandle));
-
-        return new(index);
-    }
-
-    public string GetItemPath(GitRepositoryItemType itemType)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitBuffer buffer = default;
-        Git2.ThrowIfError(git_repository_item_path(&buffer, handle.NativeHandle, itemType));
-
-        try
+        if (!string.IsNullOrEmpty(paths.CommonDirectory))
         {
-            return Git2.GetPooledString(new ReadOnlySpan<byte>(buffer.Pointer, checked((int)buffer.Size)));
+            repo.CommonDirectory = paths.CommonDirectory;
         }
-        finally
-        {
-            git_buf_dispose(&buffer);
-        }
-    }
 
-    public string? GetMessage()
-    {
-        var handle = this.ThrowIfNull();
+        repo.IsWorktree = repo.RepositoryIsWorktree();
 
-        Native.GitBuffer buffer = default;
+        repo.ReadRepositoryFormat();
 
-        var error = git_repository_message(&buffer, handle.NativeHandle);
+        repo.LoadGrafts();
 
-        if (error == GitError.OK)
-        {
-            try
-            {
-                return Encoding.UTF8.GetString(buffer.Pointer, checked((int)buffer.Size));
-            }
-            finally
-            {
-                git_buf_dispose(&buffer);
-            }
-        }
-        else if (error == GitError.NotFound)
+        if ((flags & GitRepositoryOpenFlags.Bare) != 0)
         {
-            return null;
+            repo.IsBare = true;
         }
         else
         {
-            throw Git2.ExceptionForError(error);
+            using var config = repo.GetConfigSnapshot();
+
+            if (config != null)
+            {
+                repo.LoadConfigData(config);
+                repo.LoadWorkDirectory(config, paths.WorkDirectory);
+            }
         }
+
+        repo.LoadNamespace();
+
+        if (ValidateOwnership)
+        {
+            repo.ValidateOwnershipOperation();
+        }
+
+        return repo;
     }
 
     /// <summary>
-    /// Gets the currently active namespace for this repository.
+    /// Opens the bare repository whose git directory is <paramref name="barePath"/>, without searching for it or reading its
+    /// configuration for a working directory.
+    /// </summary>
+    /// <param name="barePath">The git directory of the repository.</param>
+    /// <returns>The opened repository.</returns>
+    /// <exception cref="GitException"><paramref name="barePath"/> is not a repository.</exception>
+    public static GitRepository OpenBare(string barePath)
+    {
+        string path = PrettifyPath_Directory(barePath, null);
+
+        if (!IsValidRepositoryPath(path, default, out string commonPath))
+        {
+            throw new GitException("Path is not a repository!");
+        }
+
+        var repo = new GitRepository()
+        {
+            GitDirectory = path,
+            CommonDirectory = commonPath,
+            IsBare = true
+        };
+
+        repo.ReadRepositoryFormat();
+
+        return repo;
+    }
+
+    /// <summary>
+    /// Creates a repository that exists only in memory: bare, with no git directory and no working directory.
     /// </summary>
     /// <remarks>
-    /// Always allocates a new string.
+    /// It comes with almost nothing:
+    /// <list type="bullet">
+    /// <item><description>no object database: set one with <see cref="SetObjectDatabase"/> (for instance holding a
+    /// <see cref="GitMempackBackend"/>), until then <see cref="ObjectDatabase"/> throws;</description></item>
+    /// <item><description>no index: set one with <see cref="SetIndex"/>, until then <see cref="Index"/>
+    /// throws;</description></item>
+    /// <item><description>no references: lookups find nothing, enumerations are empty and writes throw;</description></item>
+    /// <item><description>only the global and system configuration: <see cref="Config"/> writes go to the global file,
+    /// unless you set your own configuration with <see cref="SetConfig"/>.</description></item>
+    /// </list>
+    /// Whatever needs the git directory on disk (FETCH_HEAD, a gitlink from <see cref="SetWorkingDirectory"/>, ...)
+    /// throws.
     /// </remarks>
-    /// <returns>
-    /// The namespace string, or <see langword="null"/> if there isn't one.
-    /// </returns>
-    public string? GetNamespace()
+    /// <param name="objectIdType">The object ID type; <see cref="GitObjectIDType.Default"/> is SHA-1.</param>
+    public static GitRepository CreateInMemory(GitObjectIDType objectIdType = GitObjectIDType.Default) => new(objectIdType);
+
+    /// <summary>
+    /// Creates a repository in memory (like <see cref="CreateInMemory"/>) around an existing object database, which
+    /// decides its object ID type.
+    /// </summary>
+    /// <param name="objectDatabase">The object database.</param>
+    /// <param name="repositoryOwns">
+    /// <see langword="true"/> gives the repository sole ownership of <paramref name="objectDatabase"/>: it is disposed
+    /// with the repository. <see langword="false"/> leaves the ownership with the caller, who is responsible for disposing
+    /// it, after the repository stops using it.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="objectDatabase"/> belongs to another repository.</exception>
+    public static GitRepository WrapObjectDatabase(GitObjectDatabase objectDatabase, bool repositoryOwns)
     {
-        var handle = this.ThrowIfNull();
+        ArgumentNullException.ThrowIfNull(objectDatabase);
+        Debug.Assert(Enum.IsDefined(objectDatabase.Options_OID_Type));
 
-        var nativeString = git_repository_get_namespace(handle.NativeHandle);
-
-        return nativeString is null ? null : Git2.GetPooledString(nativeString);
-    }
-
-    public GitObjectDatabase GetObjectDatabase()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ObjectDatabase* result = null;
-        Git2.ThrowIfError(git_repository_odb(&result, handle.NativeHandle));
-
-        return new(result);
-    }
-
-    public string GetPath()
-    {
-        var handle = this.ThrowIfNull();
-
-        var nativePath = git_repository_path(handle.NativeHandle);
-
-        return Git2.GetPooledString(nativePath);
-    }
-
-    public GitReferenceDatabase GetRefDB()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ReferenceDatabase* refDB = null;
-        Git2.ThrowIfError(git_repository_refdb(&refDB, handle.NativeHandle));
-
-        return new(refDB);
-    }
-
-    public string[] GetTagList()
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitStringArray array = default;
-        Git2.ThrowIfError(git_tag_list(&array, handle.NativeHandle));
+        var repo = new GitRepository(objectDatabase.Options_OID_Type);
 
         try
         {
-            return array.ToManaged(true);
+            repo.SetObjectDatabase(objectDatabase, repositoryOwns);
         }
-        finally
+        catch
         {
-            git_strarray_dispose(&array);
-        }
-    }
-
-    public string? GetWorkDirectory()
-    {
-        var handle = this.ThrowIfNull();
-
-        var nativePath = git_repository_workdir(handle.NativeHandle);
-
-        return nativePath == null ? null : Git2.GetPooledString(nativePath);
-    }
-
-    public void HashFile(string path, GitObjectType type, string asPath, out GitObjectID @out)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitError error;
-
-        @out = default;
-
-        fixed (GitObjectID* outPtr = &@out)
-        {
-            error = git_repository_hashfile(outPtr, handle.NativeHandle, path, type, asPath);
+            repo.Dispose();
+            throw;
         }
 
-        Git2.ThrowIfError(error);
-    }
-
-    public bool IsHeadDetachedForWorktree(string worktreeName)
-    {
-        var handle = this.ThrowIfNull();
-
-        var code = git_repository_head_detached_for_worktree(handle.NativeHandle, worktreeName);
-
-        return Git2.ErrorOrBoolean(code);
-    }
-
-    public void RemoveMessage()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_repository_message_remove(handle.NativeHandle));
-    }
-
-    public void SetHead(string refName)
-    {
-        var handle = this.ThrowIfNull();
-
-        GitReference.ThrowIfInvalidReferenceName(refName, GitReferenceFormat.Normal);
-
-        Git2.ThrowIfError(git_repository_set_head(handle.NativeHandle, refName));
-    }
-
-    public void SetHead(GitReference reference)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfNullArgument(reference);
-
-        Git2.ThrowIfError(git_repository_set_head(handle.NativeHandle, reference.NativeName));
-    }
-
-    public void SetHeadDetached(GitObjectID objectId)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_repository_set_head_detached(handle.NativeHandle, &objectId));
-    }
-
-    public void SetIdentity(string? name, string? email)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_repository_set_ident(handle.NativeHandle, name, email));
-    }
-
-    public void SetNamespace(string @namespace)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_repository_set_namespace(handle.NativeHandle, @namespace));
-    }
-
-    public void SetWorkDirectory(string directory, bool updateGitlink)
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.ThrowIfError(git_repository_set_workdir(handle.NativeHandle, directory, updateGitlink ? 1 : 0));
-    }
-
-    public static GitRepository Init(string path)
-    {
-        return Init(path, false);
-    }
-
-    public static GitRepository Init(string path, bool bare)
-    {
-        Git2.Repository* result = null;
-        Git2.ThrowIfError(git_repository_init(&result, path, bare ? 1u : 0u));
-
-        return new(result);
-    }
-
-    public static GitRepository Init(string path, in GitRepositoryInitOptions options)
-    {
-        Native.GitRepositoryInitOptions nOptions = default;
-        Git2.Repository* result = null;
-        GitError error;
-
-        try
-        {
-            nOptions.FromManaged(in options);
-
-            error = git_repository_init_ext(&result, path, &nOptions);
-        }
-        finally
-        {
-            nOptions.Free();
-        }
-
-        Git2.ThrowIfError(error);
-        return new(result);
-    }
-
-    public static GitRepository Init(string path, in Native.GitRepositoryInitOptions options)
-    {
-        Git2.Repository* result = null;
-        Git2.ThrowIfError(git_repository_init_ext(&result, path, in options));
-
-        return new(result);
-    }
-
-    public static GitRepository Open(string path)
-    {
-        Git2.Repository* result = null;
-        Git2.ThrowIfError(git_repository_open(&result, path));
-
-        return new(result);
-    }
-
-    public static GitRepository OpenBare(string path)
-    {
-        Git2.Repository* result = null;
-        Git2.ThrowIfError(git_repository_open_bare(&result, path));
-
-        return new(result);
-    }
-
-    public static GitRepository Open(string path, GitRepositoryOpenFlags flags, string? ceiling_dirs = null)
-    {
-        Git2.Repository* result = null;
-        Git2.ThrowIfError(git_repository_open_ext(&result, path, flags, ceiling_dirs));
-
-        return new(result);
+        return repo;
     }
 
     /// <summary>
-    /// Look for a Git repository and return it's path as a string.
-    /// Starts searching from <paramref name="startPath"/> and if
-    /// it doesn't find a repository, searches each parent directory
-    /// until it finds one.
+    /// Opens the repository of the linked worktree <paramref name="worktree"/>, through the ".git" file of its working
+    /// directory.
     /// </summary>
-    /// <param name="startPath">The base path where the lookup starts</param>
-    /// <param name="acrossFileSystems">
-    /// If true, then the lookup will not stop when a filesystem device change is detected while exploring parent directories.
-    /// </param>
-    /// <param name="ceilingDirs">
-    /// A <see cref="Git2.PathListSeparator"/> separated list of absolute symbolic link free paths.
-    /// The lookup will stop when any of this paths is reached. Note that the lookup
-    /// always performs on <paramref name="startPath"/> no matter <paramref name="startPath"/>
-    /// appears in <paramref name="ceilingDirs"/>. <paramref name="ceilingDirs"/> might be
-    /// <see langword="null"/> (which is equivalent to an empty string).
-    /// </param>
-    /// <returns>
-    /// Returns the found git repository path, or <see langword="null"/> is one isn't found.
-    /// </returns>
-    public static string? Discover(string startPath, bool acrossFileSystems = true, string? ceilingDirs = null)
+    /// <exception cref="GitWorktreeException">The worktree's "gitdir" file doesn't point to a ".git" file.</exception>
+    /// <exception cref="GitException">The worktree can't be opened (its files or the parent repository are missing).</exception>
+    public static GitRepository OpenFromWorktree(GitWorktree worktree)
     {
-        ArgumentException.ThrowIfNullOrEmpty(startPath);
+        ArgumentNullException.ThrowIfNull(worktree);
 
-        Native.GitBuffer buffer = default;
+        string path = worktree.GitLinkPath;
 
-        var error = git_repository_discover(&buffer, startPath, acrossFileSystems ? 1 : 0, ceilingDirs);
-
-        switch (error)
+        // The gitdir file of the worktree must point to the ".git" file of its working directory
+        if (path.Length <= Constants.DotGit.Length || !path.EndsWith(Constants.DotGit, StringComparison.OrdinalIgnoreCase))
         {
-            case GitError.OK:
-                try
-                {
-                    return Encoding.UTF8.GetString(buffer.Pointer, checked((int)buffer.Size));
-                }
-                finally
-                {
-                    git_buf_dispose(&buffer);
-                }
-            case GitError.NotFound:
-                return null;
-            default:
-                throw Git2.ExceptionForError(error);
+            throw new GitWorktreeException($"Worktree gitlink '{path}' does not point to a '.git' file!");
+        }
+
+        return Open(path[..^4]);
+    }
+
+    /// <summary>
+    /// Looks for a repository, starting at <paramref name="startPath"/> and walking up its parent directories, without opening it.
+    /// </summary>
+    /// <param name="startPath">The directory to start searching from.</param>
+    /// <param name="acrossFS">Whether the search continues across file system boundaries.</param>
+    /// <param name="ceilingDirectories">
+    /// A list of absolute directories, separated by <see cref="Path.PathSeparator"/>, at which the search stops before
+    /// reaching their parents; <see langword="null"/> for none.
+    /// </param>
+    /// <returns>The path of the git directory found.</returns>
+    /// <exception cref="GitRepositoryNotFoundException">No repository was found.</exception>
+    public static string? Discover(string startPath, bool acrossFS = true, string? ceilingDirectories = null)
+    {
+        var flags = acrossFS ? GitRepositoryOpenFlags.CrossFileSystem : default;
+        RepoPaths paths = default;
+
+        FindRepository(ref paths, startPath, ceilingDirectories, flags);
+
+        return paths.GitDirectory;
+    }
+
+    /// <summary>
+    /// Creates a new repository at <paramref name="path"/>, creating missing directories, or reinitializes an existing one.
+    /// </summary>
+    /// <param name="path">
+    /// The working directory of a non-bare repository (the git directory is created as ".git" inside it), or the git
+    /// directory of a bare one.
+    /// </param>
+    /// <param name="isBare">Whether to create a bare repository, with no working directory.</param>
+    /// <returns>The created repository.</returns>
+    public static GitRepository InitRepository(string path, bool isBare)
+    {
+        GitRepositoryInitOptions options = new()
+        {
+            Flags = GitRepositoryInitFlags.MakePath // Original project does not love this default
+                | (isBare ? GitRepositoryInitFlags.Bare : 0)
+        };
+
+        return InitRepository_Internal(path, ref options);
+    }
+
+    /// <summary>
+    /// Creates a new repository at <paramref name="path"/>, or reinitializes an existing one, as configured by
+    /// <paramref name="options"/>.
+    /// </summary>
+    /// <param name="path">
+    /// The working directory of a non-bare repository (unless <see cref="GitRepositoryInitFlags.NoDotGitFolder"/> is given,
+    /// the git directory is created as ".git" inside it), or the git directory of a bare one.
+    /// </param>
+    /// <param name="options">How to create the repository.</param>
+    /// <returns>The created repository.</returns>
+    /// <exception cref="GitException">
+    /// The repository already exists and <see cref="GitRepositoryInitFlags.NoReinit"/> was given.
+    /// </exception>
+    public static GitRepository InitRepository(string path, in GitRepositoryInitOptions options)
+    {
+        var copy = options; // Internal methods are expected to modify this, so make a copy
+
+        return InitRepository_Internal(path, ref copy);
+    }
+
+    private static GitRepository InitRepository_Internal(
+        string path,
+        ref GitRepositoryInitOptions options,
+        bool useEnvironment = false)
+    {
+        var oid_type = GitObjectIDType.Default;
+
+        if (options.ObjectIDType != 0)
+            oid_type = options.ObjectIDType;
+
+        var refdbType = options.ReferenceDatabaseType != 0 ? options.ReferenceDatabaseType : GitReferenceDatabaseType.Files;
+        string? initialHead = null;
+        var refdbInitFlags = (ReferenceDatabaseBackendInitFlags)0;
+
+        InitDirectories(path, ref options, out string repoPath, out string? workdirpath);
+
+        if ((options.Flags & GitRepositoryInitFlags.Bare) != 0)
+        {
+            workdirpath = null;
+        }
+
+        if (IsValidRepositoryPath(
+                repoPath,
+                useEnvironment ? GitRepositoryOpenFlags.FromEnvironment : default,
+                out string commonPath))
+        {
+            if ((options.Flags & GitRepositoryInitFlags.NoReinit) != 0)
+            {
+                throw new GitException($"Attempted to reinitialize '{path}'");
+            }
+
+            options.Flags |= InitFlags_IsReinit;
+
+            InitConfig(repoPath, workdirpath, options.Flags, useEnvironment, options.Mode, oid_type, refdbType);
+
+            // Reinitializing only resets HEAD when a new target is given
+            if (options.InitialHead != null)
+            {
+                initialHead = GetInitialHead(options.InitialHead, ref refdbInitFlags);
+            }
+        }
+        else
+        {
+            InitStructure(repoPath, workdirpath, ref options);
+            InitConfig(repoPath, workdirpath, options.Flags, useEnvironment, options.Mode, oid_type, refdbType);
+
+            // HEAD and "refs/" must exist whatever the ref format, or the directory isn't recognized as a repository.
+            // A HEAD from the template stays; the invalid one written here is for the backend to overwrite.
+            if (!File.Exists(Path.Combine(repoPath, Constants.GitHeadFile)))
+            {
+                CreateInvalidHead(repoPath);
+                refdbInitFlags |= ReferenceDatabaseBackendInitFlags.ForceHead;
+            }
+
+            FileSystemHelpers.CreateDirectory(Path.Combine(repoPath, Constants.RefsDir), PickDirMode(options));
+
+            // Computed even with a HEAD file, which e.g. reftables don't use: the backend checks for an existing HEAD
+            initialHead = GetInitialHead(options.InitialHead, ref refdbInitFlags);
+        }
+
+        var repo = Open(repoPath);
+
+        try
+        {
+            repo.ReferenceDatabase.Initialize(initialHead, options.Mode, refdbInitFlags);
+        }
+        catch
+        {
+            repo.Dispose();
+            throw;
+        }
+
+        if (options.OriginUrl != null)
+        {
+            InitCreateOrigin(repo, options.OriginUrl);
+        }
+
+        return repo;
+    }
+
+    /// <summary>Whether the repository is bare, that is, has no working directory.</summary>
+    public bool IsBare { get; private set; }
+    /// <summary>
+    /// Whether the repository is a linked worktree (its git directory is in <c>.git/worktrees/</c> of another
+    /// repository).
+    /// </summary>
+    public bool IsWorktree { get; private set; }
+
+    /// <summary>The ".git" file pointing to the git directory, if the repository was opened through one.</summary>
+    internal string? GitLink { get; private set; }
+
+    /// <summary>The working directory, ending with a directory separator; <see langword="null"/> for a bare repository.</summary>
+    public string? WorkingDirectory { get; private set; }
+
+    private volatile bool _disposed = false;
+
+    /// <summary>
+    /// Releases the resources the repository owns: its configuration, reference database and object database, unless
+    /// they were set with the repository not owning them.
+    /// </summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref this._disposed, true))
+        {
+            return;
+        }
+
+        // Only what the repository owns is disposed (see SetObjectDatabase, SetReferenceDatabase and SetConfig)
+        if (this.SwapConfig(null, false) is { } config)
+        {
+            this.ReleaseConfig(config);
+        }
+
+        if (this.SwapReferenceDatabase(null, false) is { } refdb)
+        {
+            ReleaseOwned(refdb);
+        }
+
+        Interlocked.Exchange(ref this._indexField, null);
+        this._submoduleCache = null;
+
+        if (this.SwapObjectDatabase(null, false) is { } odb)
+        {
+            this.ReleaseObjectDatabase(odb);
         }
     }
-}
 
+    /// <summary>
+    /// Sets the working directory of the repository, which makes it non-bare.
+    /// </summary>
+    /// <param name="workingDirectory">The new working directory.</param>
+    /// <param name="updateGitLink">
+    /// <see langword="true"/> also writes a ".git" gitlink file in the working directory, sets <c>core.worktree</c> when
+    /// the working directory is not the parent of the git directory (removes it otherwise) and sets <c>core.bare</c> to
+    /// <see langword="false"/>. <see langword="false"/> only changes this instance.
+    /// </param>
+    public void SetWorkingDirectory(string workingDirectory, bool updateGitLink)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+
+        string path = PrettifyPath_Directory(workingDirectory, null);
+
+        if (this.WorkingDirectory == path)
+        {
+            return;
+        }
+
+        if (updateGitLink)
+        {
+            var config = this.Config;
+
+            bool necessary = WriteGitlink(path, this.RequireGitDirectory(), false);
+
+            if (necessary)
+            {
+                config.Set("core.worktree", path);
+            }
+            else
+            {
+                config.DeleteEntry("core.worktree");
+            }
+
+            config.Set("core.bare", false);
+        }
+
+        this.WorkingDirectory = path;
+        this.IsBare = false;
+    }
+
+    /// <summary>
+    /// Turns the repository into a bare one: sets <c>core.bare</c>, removes <c>core.worktree</c> and forgets the
+    /// working directory. The working directory's files (and a gitlink pointing here) are left alone.
+    /// </summary>
+    public void SetBare()
+    {
+        if (this.IsBare)
+        {
+            return;
+        }
+
+        var config = this.Config;
+
+        config.Set("core.bare", true);
+        config.UpdateEntry("core.worktree", null, true, true);
+
+        this.WorkingDirectory = null;
+        this.IsBare = true;
+    }
+
+    private string? GitDirectory;
+    internal string? CommonDirectory;
+
+    /// <summary>
+    /// The namespace references are kept in (<c>refs/namespaces/&lt;name&gt;/</c>), from <c>GIT_NAMESPACE</c> or
+    /// <see cref="SetNamespace"/>; <see langword="null"/> for none.
+    /// </summary>
+    public string? Namespace { get; private set; }
+
+    /// <summary>
+    /// Sets the namespace references are kept in, or clears it with <see langword="null"/>.
+    /// </summary>
+    /// <remarks>
+    /// The namespace is read when the reference database is opened, so it applies to a database opened
+    /// afterwards: set it before the first reference access. The reftable backend doesn't support namespaces and
+    /// throws <see cref="GitReferenceException"/> when it's opened with one.
+    /// </remarks>
+    /// <param name="namespace">A namespace like <c>foo</c> or <c>foo/bar</c> (nested namespaces).</param>
+    public void SetNamespace(string? @namespace)
+    {
+        this.Namespace = @namespace;
+    }
+    /// <summary>The git directory, ending with a directory separator; <see langword="null"/> for a repository in memory.</summary>
+    public string? RepositoryPath => this.GitDirectory;
+
+    /// <summary>The name used for reflog entries, set with <see cref="SetIdentity"/>.</summary>
+    public string? IdentityName { get; private set; }
+    /// <summary>The email used for reflog entries, set with <see cref="SetIdentity"/>.</summary>
+    public string? IdentityEmail { get; private set; }
+
+    /// <summary>
+    /// Sets the identity written to reflog entries, instead of the default signature from the configuration.
+    /// </summary>
+    /// <param name="name">The name.</param>
+    /// <param name="email">The email address.</param>
+    public void SetIdentity(string name, string email)
+    {
+        this.IdentityName = name;
+        this.IdentityEmail = email;
+    }
+
+    /// <summary>
+    /// The object format of the repository, from <c>extensions.objectformat</c>. Every object ID in the
+    /// repository has this type.
+    /// </summary>
+    public GitObjectIDType ObjectIdType { get; private set; } = GitObjectIDType.Default;
+
+    /// <summary>How the repository stores its references, from <c>extensions.refStorage</c>.</summary>
+    internal GitReferenceDatabaseType ReferenceDatabaseType { get; private set; } = GitReferenceDatabaseType.Files;
+
+    /// <summary>
+    /// Retrieves and resolves the reference HEAD points to.
+    /// </summary>
+    /// <returns>
+    /// <see langword="null"/> when HEAD points to a non-existent branch, or a valid <see cref="GitReference"/> object.
+    /// </returns>
+    public GitReference? GetHead()
+    {
+        var head = this.References.Lookup(Constants.GitHeadFile);
+
+        Debug.Assert(head != null, "HEAD reference was null somehow!");
+
+        if (head.ReferenceType == GitReferenceType.Direct)
+        {
+            return head;
+        }
+
+        return this.References.LookupResolved(head.SymbolicTarget!, -1);
+    }
+
+    /// <summary>
+    /// Whether HEAD points directly at a commit instead of at a branch.
+    /// </summary>
+    public bool IsHeadDetached => this.References.TryLookup(Constants.GitHeadFile, out var head) && head.ReferenceType == GitReferenceType.Direct;
+
+    /// <summary>Whether HEAD points to a branch that doesn't exist yet, as in a repository without commits.</summary>
+    public bool IsHeadUnborn => this.GetHead() == null; // TODO: Optimize this to be cheaper (`this.GetHead()` allocates, among other things)
+
+    /// <summary>
+    /// Retrieves and resolves HEAD of the linked worktree <paramref name="worktreeName"/>.
+    /// </summary>
+    /// <returns>
+    /// <see langword="null"/> when the worktree's HEAD points to a branch without commits. A branch (shared by all
+    /// worktrees) is returned as a reference of this repository; a detached HEAD, or a worktree-specific reference, is
+    /// returned without a repository (a snapshot: <see cref="GitReference.Repository"/> throws), as the worktree's
+    /// repository isn't kept open.
+    /// </returns>
+    /// <exception cref="GitWorktreeException">There's no valid worktree named <paramref name="worktreeName"/>.</exception>
+    public GitReference? GetHeadForWorktree(string worktreeName)
+    {
+        (var head, var resolved) = this.LookupHeadForWorktree(worktreeName);
+
+        if (resolved == null)
+        {
+            return null;
+        }
+
+        var database = resolved.ReferenceType == GitReferenceType.Direct
+                       && head.ReferenceType == GitReferenceType.Symbolic
+                       && !GitReferenceDatabaseFileSystemBackend.IsPerWorktreeRef(resolved.ReferenceName)
+            ? this.ReferenceDatabase
+            : null;
+
+        return GitReference.Create(resolved.ReferenceName, resolved.DirectTarget, resolved.peel, database);
+    }
+
+    /// <summary>
+    /// Whether HEAD of the linked worktree <paramref name="worktreeName"/> points directly at a commit instead of at a
+    /// branch.
+    /// </summary>
+    /// <exception cref="GitWorktreeException">There's no valid worktree named <paramref name="worktreeName"/>.</exception>
+    public bool IsHeadDetachedForWorktree(string worktreeName)
+    {
+        return this.LookupHeadForWorktree(worktreeName).Head.ReferenceType != GitReferenceType.Symbolic;
+    }
+
+    private (GitReference Head, GitReference? Resolved) LookupHeadForWorktree(string worktreeName)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(worktreeName);
+
+        var worktree = this.WorktreeLookup(worktreeName)
+                       ?? throw new GitWorktreeException($"Worktree '{worktreeName}' not found!");
+
+        using var repo = OpenFromWorktree(worktree);
+
+        var head = repo.References.Lookup(Constants.GitHeadFile);
+
+        var resolved = head.ReferenceType == GitReferenceType.Direct
+            ? head
+            : repo.References.LookupResolved(head.SymbolicTarget!, -1);
+
+        return (head, resolved);
+    }
+
+    /// <summary>
+    /// Gets the path of a well-known file or directory of the repository. The item doesn't have to exist.
+    /// </summary>
+    /// <param name="item">The item to locate.</param>
+    /// <returns>The path; directories end with a directory separator.</returns>
+    /// <exception cref="GitException">
+    /// The item isn't available, for example the working directory of a bare repository, or any item of a repository in memory.
+    /// </exception>
+    public string GetItemPath(GitRepositoryItemType item)
+    {
+        if (this.TryGetItemPath(item, out string? path))
+        {
+            return path;
+        }
+
+        throw this.GitDirectory is null
+            ? new GitException("the repository has no git directory (it's in memory)")
+            : new GitException($"Could not find path for item {item}!");
+    }
+
+    /// <summary>
+    /// The git directory, for what needs it on disk. A repository without one (<see cref="CreateInMemory"/>,
+    /// <see cref="WrapObjectDatabase"/>) throws, rather than working relative to the current directory.
+    /// </summary>
+    /// <exception cref="GitException">The repository has no git directory.</exception>
+    internal string RequireGitDirectory() =>
+        this.GitDirectory ?? throw new GitException("the repository has no git directory (it's in memory)");
+
+    /// <summary>
+    /// Gets the path of a well-known file or directory of the repository. The item doesn't have to exist.
+    /// </summary>
+    /// <param name="item">The item to locate.</param>
+    /// <param name="path">The path; directories end with a directory separator.</param>
+    /// <returns>
+    /// <see langword="false"/> if the item isn't available, for example the working directory of a bare repository.
+    /// </returns>
+    public bool TryGetItemPath(GitRepositoryItemType item, [NotNullWhen(true)] out string? path)
+    {
+        (var parent, var fallback, string? name, bool isDir) = Items[(int)item];
+
+        string? parentPath = ResolvedParentPath(this, parent, fallback);
+
+        if (parentPath == null)
+        {
+            path = null;
+            return false;
+        }
+
+        Debug.Assert(parentPath.Length > 0);
+
+        if (name != null || isDir)
+        {
+            // $"{parentPath}/{name}{(name != null && isDir ? "/" : "")}" but more efficient
+            var handler = new DefaultInterpolatedStringHandler(0, 4, null, stackalloc char[256]);
+
+            handler.AppendFormatted(parentPath);
+
+            if (!Path.EndsInDirectorySeparator(parentPath))
+            {
+                handler.AppendFormatted("/");
+            }
+
+            if (name != null)
+            {
+                handler.AppendFormatted(name);
+
+                if (isDir)
+                {
+                    handler.AppendFormatted("/");
+                }
+            }
+
+            parentPath = handler.ToStringAndClear();
+        }
+
+        path = parentPath;
+        return true;
+
+        static string? ResolvedParentPath(
+            GitRepository repo,
+            GitRepositoryItemType item,
+            GitRepositoryItemType fallback)
+        {
+            string? parent = item switch
+            {
+                GitRepositoryItemType.GitDir => repo.RepositoryPath,
+                GitRepositoryItemType.WorkDir => repo.WorkingDirectory,
+                GitRepositoryItemType.CommonDir => repo.CommonDirectory,
+                _ => throw new ArgumentException("Invalid item directory!")
+            };
+
+            if (parent == null && fallback != GitRepositoryItemType._Last)
+            {
+                parent = fallback switch
+                {
+                    GitRepositoryItemType.GitDir => repo.RepositoryPath,
+                    GitRepositoryItemType.WorkDir => repo.WorkingDirectory,
+                    GitRepositoryItemType.CommonDir => repo.CommonDirectory,
+                    _ => throw new ArgumentException("Invalid item directory!")
+                };
+            }
+
+            return parent;
+        }
+    }
+
+    /// <summary>
+    /// Creates a read-only snapshot of the repository configuration, unaffected by later changes.
+    /// </summary>
+    /// <returns>The snapshot, to be disposed by the caller.</returns>
+    public GitConfig? GetConfigSnapshot()
+    {
+        return this.Config.CreateSnapshot();
+    }
+
+    /// <summary>
+    /// Checks whether the repository is empty: HEAD points to the initial branch and there are no references.
+    /// </summary>
+    /// <returns><see langword="true"/> if the repository is empty.</returns>
+    public bool IsEmpty()
+    {
+        var head = this.ReferenceLookup(Constants.GitHeadFile);
+
+        Debug.Assert(head != null, "HEAD reference was null somehow!");
+
+        string initialBranch = this.GetInitialBranch();
+
+        return head.ReferenceType == GitReferenceType.Symbolic
+               && head.SymbolicTarget == initialBranch
+               && !this.References.Any();
+    }
+
+    /// <summary>
+    /// Gets the full name of the branch new repositories start on, from <c>init.defaultBranch</c>, or <c>refs/heads/master</c>.
+    /// </summary>
+    /// <returns>The reference name of the branch.</returns>
+    /// <exception cref="GitConfigException"><c>init.defaultBranch</c> is not a valid branch name.</exception>
+    public string GetInitialBranch()
+    {
+        string branch;
+        if (this.Config.TryGetEntry("init.defaultbranch", out var entry) && !string.IsNullOrEmpty(entry.Value))
+        {
+            branch = Constants.RefsHeadsDir + entry.Value;
+
+            if (!GitReference.IsReferenceNameValid(branch))
+            {
+                throw new GitConfigException("The value of init.defaultbranch is not a valid branch name!");
+            }
+        }
+        else
+        {
+            branch = Constants.RefsHeadsDir + Constants.GitDefaultBranch;
+            Debug.Assert(GitReference.IsReferenceNameValid(branch), "Default branch name is not a valid branch name!");
+        }
+
+        return branch;
+    }
+
+    /// <summary>
+    /// Makes HEAD point to <paramref name="referenceName"/>. A branch (even one that does not exist yet, which makes
+    /// HEAD unborn) is pointed to symbolically; any other reference detaches HEAD at the commit it points to.
+    /// </summary>
+    /// <remarks>This does not update the index or the working directory.</remarks>
+    /// <exception cref="GitException">The branch is checked out in a linked worktree.</exception>
+    public void SetHead(string referenceName)
+    {
+        ArgumentNullException.ThrowIfNull(referenceName);
+
+        var current = this.References.Lookup(Constants.GitHeadFile);
+        string logMessage = CheckoutMessage(current, referenceName);
+
+        this.References.TryLookup(referenceName, out var reference);
+
+        if (reference != null
+            && current.ReferenceType == GitReferenceType.Symbolic
+            && current.SymbolicTarget != reference.ReferenceName
+            && reference is GitLocalBranch { IsCheckedOut: true })
+        {
+            throw new GitException(
+                $"cannot set HEAD to reference '{reference.ReferenceName}' as it is the current HEAD of a linked repository.");
+        }
+
+        if (reference != null)
+        {
+            if (reference.IsBranch)
+            {
+                this.References.Create(Constants.GitHeadFile, reference.ReferenceName, true, logMessage);
+            }
+            else
+            {
+                this.Detach(reference.DirectTarget, reference.IsTag || reference.IsRemote ? referenceName : null);
+            }
+        }
+        else if (GitReference.ReferenceNameIsBranch(referenceName))
+        {
+            this.References.Create(Constants.GitHeadFile, referenceName, true, logMessage);
+        }
+        else
+        {
+            // Only a branch may be unborn; anything else that doesn't exist is reported as not found
+            throw new GitReferenceNotFoundException($"The reference '{referenceName}' could not be found!");
+        }
+    }
+
+    /// <summary>
+    /// Detaches HEAD at the commit <paramref name="committish"/> peels to.
+    /// </summary>
+    public void SetHeadDetached(in GitObjectID committish)
+    {
+        this.Detach(committish, null);
+    }
+
+    /// <summary>
+    /// Detaches HEAD at the commit of <paramref name="committish"/>; the reflog names it the way it was looked up
+    /// (for example the revspec it was parsed from).
+    /// </summary>
+    public void SetHeadDetached(GitAnnotatedCommit committish)
+    {
+        ArgumentNullException.ThrowIfNull(committish);
+
+        this.Detach(committish.Id, committish.Description);
+    }
+
+    /// <summary>
+    /// Detaches HEAD at the commit it points to (through its branch).
+    /// </summary>
+    /// <exception cref="GitUnbornBranchException">HEAD points to a branch without commits.</exception>
+    public void DetachHead()
+    {
+        var current = this.References.Lookup(Constants.GitHeadFile);
+
+        var oldHead = this.GetHead()
+                      ?? throw new GitUnbornBranchException($"reference '{current.SymbolicTarget}' not found");
+
+        var commit = this.Objects.Lookup(in oldHead.DirectTarget, GitObjectType.Commit);
+
+        string logMessage = CheckoutMessage(current, commit.ObjectID.ToString());
+
+        this.References.Create(Constants.GitHeadFile, in oldHead.DirectTarget, true, logMessage);
+    }
+
+    /// <summary>
+    /// Detaches HEAD at the commit the object peels to. The reflog names it by <paramref name="newName"/>, or by its id
+    /// when there is no name.
+    /// </summary>
+    private void Detach(in GitObjectID id, string? newName)
+    {
+        var current = this.References.Lookup(Constants.GitHeadFile);
+
+        var peeled = this.Objects.Lookup(in id).Peel(GitObjectType.Commit);
+
+        string logMessage = CheckoutMessage(current, newName ?? peeled.ObjectID.ToString());
+
+        this.References.Create(Constants.GitHeadFile, in peeled.ObjectID, true, logMessage);
+    }
+
+    /// <summary>
+    /// The reflog message of a checkout that moves HEAD: "checkout: moving from &lt;old&gt; to &lt;new&gt;".
+    /// </summary>
+    private static string CheckoutMessage(GitReference old, string newName)
+    {
+        string from = old.ReferenceType == GitReferenceType.Symbolic
+            ? GitReference.GetShorthand(old.SymbolicTarget!)
+            : old.DirectTarget.ToString();
+
+        string to = GitReference.ReferenceNameIsBranch(newName) || GitReference.ReferenceNameIsTag(newName) || GitReference.ReferenceNameIsRemote(newName)
+            ? GitReference.GetShorthand(newName)
+            : newName;
+
+        return $"checkout: moving from {from} to {to}";
+    }
+
+    /// <summary>
+    /// Finds the object a revision specification (such as <c>HEAD~2</c>, <c>main:path</c> or an abbreviated id) names.
+    /// </summary>
+    /// <param name="spec">The revision specification; ranges are not accepted.</param>
+    /// <returns>The object.</returns>
+    /// <exception cref="GitInvalidRevSpecException"><paramref name="spec"/> is not valid.</exception>
+    /// <exception cref="GitObjectNotFoundException">No object matches <paramref name="spec"/>.</exception>
+    public GitObject? RevParseSingle(string spec)
+    {
+        return GitRevParse.RevParse(this, spec).Item1;
+    }
+}

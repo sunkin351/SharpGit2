@@ -1,209 +1,234 @@
 ﻿using System.Buffers;
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
-using static SharpGit2.GitNativeApi;
+using CommunityToolkit.HighPerformance;
+
+using JetBrains.Annotations;
+
+using SharpGit2.Filter;
 
 namespace SharpGit2;
 
-public unsafe readonly struct GitBlob(Git2.Blob* nativeHandle) : IDisposable, IGitObject<GitBlob>, IGitHandle
+/// <summary>
+/// A blob object: the contents of a file (or the target of a symbolic link).
+/// </summary>
+/// <remarks>
+/// Small blobs are held in memory; large ones (see <see cref="RequiresStreaming"/>) are read with <see cref="GetContentStream"/>.
+/// </remarks>
+[PublicAPI]
+public sealed class GitBlob : GitObject
 {
-    public readonly Git2.Blob* NativeHandle = nativeHandle;
+    private ImmutableArray<byte> data;
 
-    public bool IsNull => this.NativeHandle == null;
-
-    public ref readonly GitObjectID Id
+    internal GitBlob(in GitObjectID oid, GitRepository repository) : base(in oid, repository)
     {
-        get
-        {
-            var handle = this.ThrowIfNull();
-
-            return ref *git_blob_id(handle.NativeHandle);
-        }
     }
 
-    public byte* RawContent
-    {
-        get
-        {
-            var handle = this.ThrowIfNull();
+    /// <summary>The size of the contents in bytes, as stored (before any filter).</summary>
+    public long RawSize { get; private set; }
 
-            return git_blob_rawcontent(handle.NativeHandle);
+    /// <summary>Whether the contents are too large to be held in memory, and are only available through <see cref="GetContentStream"/>.</summary>
+    public bool RequiresStreaming { get; private set; }
+
+    /// <summary>Gets the contents held in memory.</summary>
+    /// <param name="span">The contents, as stored.</param>
+    /// <returns><see langword="false"/> if the blob <see cref="RequiresStreaming"/>.</returns>
+    public bool TryGetSpan(out ReadOnlySpan<byte> span)
+    {
+        if (this.RequiresStreaming || this.data.IsDefault)
+        {
+            span = default;
+            return false;
         }
+
+        span = this.data.AsSpan();
+        return true;
     }
 
-    public ulong RawSize
+    /// <summary>Opens a stream over the contents, as stored (before any filter).</summary>
+    /// <returns>A read-only stream, to be disposed by the caller.</returns>
+    public Stream GetContentStream()
     {
-        get
+        if (!this.data.IsDefault)
         {
-            var handle = this.ThrowIfNull();
-
-            return git_blob_rawsize(handle.NativeHandle);
+            return new MemoryStream(ImmutableCollectionsMarshal.AsArray(this.data)!, false);
         }
+
+        var stream = this.Repository.ObjectDatabase.OpenReadStream(in this.Oid, out var actualType);
+
+        if (actualType != GitObjectType.Blob)
+        {
+            stream.Dispose();
+            ThrowObjectTypeMismatch();
+        }
+
+        return stream;
     }
 
+    /// <summary>
+    /// Whether the blob looks binary: a NUL byte, or too many non-printable
+    /// characters, in its first 8000 bytes.
+    /// </summary>
     public bool IsBinary
     {
         get
         {
-            var handle = this.ThrowIfNull();
+            const int cutoff = 8000;
 
-            return git_blob_is_binary(handle.NativeHandle) != 0;
+            if (this.TryGetSpan(out var span))
+            {
+                return Utilities.IsBinaryData(span.Length > cutoff ? span[..cutoff] : span);
+            }
+
+            using var stream = this.GetContentStream();
+
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(cutoff);
+
+            try
+            {
+                int read = stream.ReadAtLeast(buffer.AsSpan(0, cutoff), cutoff, throwOnEndOfStream: false);
+
+                // The number of bytes that are checked for a NUL byte
+                return Utilities.IsBinaryData(buffer.AsSpan(0, read));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
-    }
-
-    public GitRepository Owner
-    {
-        get
-        {
-            var handle = this.ThrowIfNull();
-
-            return new(git_blob_owner(handle.NativeHandle));
-        }
-    }
-
-    public void Dispose()
-    {
-        git_blob_free(this.NativeHandle);
-    }
-
-    public GitBlob Duplicate()
-    {
-        var handle = this.ThrowIfNull();
-
-        Git2.Blob* result = null;
-        Git2.ThrowIfError(git_blob_dup(&result, handle.NativeHandle));
-
-        return new(result);
-    }
-
-    public void Filter(IBufferWriter<byte> buffer, string as_path, in GitBlobFilterOptions options)
-    {
-        var handle = this.ThrowIfNull();
-
-        Native.GitBuffer _buffer = default;
-        Native.GitBlobFilterOptions _options = default;
-        GitError error;
-
-        try
-        {
-            _options.FromManaged(in options);
-
-            error = git_blob_filter(&_buffer, handle.NativeHandle, as_path, &_options);
-        }
-        finally
-        {
-            _options.Free();
-        }
-
-        Git2.ThrowIfError(error);
-
-        try
-        {
-            _buffer.CopyToBufferWriter(buffer);
-        }
-        finally
-        {
-            if (_buffer.Pointer != git_blob_rawcontent(handle.NativeHandle))
-                git_buf_dispose(&_buffer);
-        }
-    }
-
-    public SafeBuffer GetSafeBuffer(bool ownsBlob = false)
-    {
-        var handle = this.ThrowIfNull();
-
-        return new Buffer(handle, ownsBlob);
     }
 
     /// <summary>
-    /// 
+    /// Whether <paramref name="data"/> looks binary.
     /// </summary>
-    /// <param name="ownsBlob"></param>
-    /// <returns></returns>
-    public Stream GetStream(bool ownsBlob = false)
+    public static bool IsBinaryData(ReadOnlySpan<byte> data) => Utilities.IsBinaryData(data);
+
+    /// <summary>
+    /// The blob's contents as they would be checked out to <paramref name="path"/>: the filters its attributes select
+    /// (CRLF, ident, custom filters) applied in the work tree direction.
+    /// </summary>
+    /// <param name="path">The path of the file the blob is checked out to, relative to the work tree; it selects the
+    /// attributes and need not exist.</param>
+    /// <param name="output">Receives the filtered contents. Nothing is written for a binary blob when
+    /// <see cref="GitBlobFilterFlags.CheckForBinary"/> is set (the output is left empty).</param>
+    /// <param name="options">The options, or <see langword="null"/> for the defaults
+    /// (<see cref="GitBlobFilterFlags.CheckForBinary"/>).</param>
+    public void Filter(string path, IBufferWriter<byte> output, GitBlobFilterOptions? options = null)
     {
-        var handle = this.ThrowIfNull();
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(output);
 
-        if (!ownsBlob)
+        var flags = options?.Flags ?? GitBlobFilterFlags.CheckForBinary;
+
+        if ((flags & GitBlobFilterFlags.CheckForBinary) != 0 && this.IsBinary)
         {
-            return new UnmanagedMemoryStream(
-                git_blob_rawcontent(handle.NativeHandle),
-                checked((long)git_blob_rawsize(handle.NativeHandle)));
+            return;
         }
 
-        SafeBuffer? buffer = null;
-        try
+        var filterOptions = default(GitFilterOptions);
+
+        if ((flags & GitBlobFilterFlags.NoSystemAttributes) != 0)
         {
-            buffer = handle.GetSafeBuffer(true);
-            return new UnmanagedMemoryStream(buffer, 0, checked((long)buffer.ByteLength));
+            filterOptions.Flags |= GitFilterFlags.NoSystemAttributes;
         }
-        catch
+
+        if ((flags & GitBlobFilterFlags.AttributesFromHead) != 0)
         {
-            buffer?.Dispose();
-            throw;
+            filterOptions.Flags |= GitFilterFlags.AttributesFromHead;
         }
+
+        if ((flags & GitBlobFilterFlags.AttributesFromCommit) != 0)
+        {
+            filterOptions.Flags |= GitFilterFlags.AttributesFromCommit;
+            filterOptions.AttributeCommitId = options!.AttributeCommitId;
+        }
+
+        var filters = GitFilterList.Load(this.Repository, this, path, GitFilterMode.ToWorktree, in filterOptions);
+
+        if (filters != null)
+        {
+            filters.ApplyToBlob(this, output);
+            return;
+        }
+
+        // Without any filters, the raw contents
+        if (this.TryGetSpan(out var span))
+        {
+            output.Write(span);
+            return;
+        }
+
+        using var source = this.GetContentStream();
+        using var destination = output.AsStream();
+
+        source.CopyTo(destination);
     }
 
-    public bool TryGetContentSpan(out ReadOnlySpan<byte> span)
+    /// <summary>
+    /// The blob's contents as they would be checked out to <paramref name="path"/>.
+    /// See <see cref="Filter(string, IBufferWriter{byte}, GitBlobFilterOptions?)"/>.
+    /// </summary>
+    public byte[] Filter(string path, GitBlobFilterOptions? options = null)
     {
-        var handle = this.ThrowIfNull();
+        var output = new ArrayBufferWriter<byte>();
 
-        var length = git_blob_rawsize(handle.NativeHandle);
-        if (length <= int.MaxValue)
+        this.Filter(path, output, options);
+
+        return output.WrittenSpan.ToArray();
+    }
+
+    /// <summary>
+    /// The whole contents, read from the object database when the blob is too large
+    /// to have been loaded.
+    /// </summary>
+    internal ReadOnlyMemory<byte> GetRawContent()
+    {
+        if (!this.data.IsDefault)
         {
-            span = new ReadOnlySpan<byte>(git_blob_rawcontent(handle.NativeHandle), (int)length);
-            return true;
+            return ImmutableCollectionsMarshal.AsArray(this.data);
         }
 
-        span = default;
+        long expectedSize = this.RawSize;
+        if ((ulong)expectedSize > (ulong)Array.MaxLength)
+        {
+            // A blob too large to fit in memory is reported as out of memory
+            throw new OutOfMemoryException("blob contents too large to fit in memory");
+        }
+
+        using var stream = this.GetContentStream();
+
+        var result = new byte[(int)(uint)expectedSize];
+
+        stream.ReadExactly(result);
+
+        // ReadExactly stops at the declared size: probe for the end so that a longer object is caught too
+        byte throwAway = 0;
+        if (stream.Read(new Span<byte>(ref throwAway)) != 0) // Default ReadByte() allocates a `new byte[1]` every time. Bypass that.
+        {
+            throw new GitObjectDatabaseException("The size of the object did not match the declared size!");
+        }
+
+        return result;
+    }
+
+    internal override void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType)
+    {
+        this.RawSize = data.Length;
+        this.data = [.. data];
+    }
+
+    /// <inheritdoc/>
+    protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
+    {
+        peeledObject = null;
         return false;
     }
 
-    public static bool DataIsBinary(ReadOnlySpan<byte> data)
+    internal void MustStream(long length)
     {
-        fixed (byte* _data = data)
-        {
-            return git_blob_data_is_binary(_data, (nuint)data.Length);
-        }
+        this.RawSize = length;
+        this.RequiresStreaming = true;
     }
-
-    public static explicit operator GitBlob(GitObject obj)
-    {
-        return obj.IsNull || obj.Type == GitObjectType.Blob
-            ? new((Git2.Blob*)obj.NativeHandle)
-            : throw new InvalidCastException("Git Object is not of type Blob!");
-    }
-
-    public static implicit operator GitObject(GitBlob blob)
-    {
-        return new((Git2.Object*)blob.NativeHandle);
-    }
-
-    internal sealed class Buffer : SafeBuffer
-    {
-        private GitBlob _blob;
-
-        public Buffer(GitBlob blob, bool ownsBlob) : base(ownsBlob)
-        {
-            _blob = blob;
-
-            this.SetHandle((nint)_blob.RawContent);
-            this.Initialize(_blob.RawSize);
-        }
-
-        protected override bool ReleaseHandle()
-        {
-            _blob.Dispose();
-            return true;
-        }
-    }
-
-    Git2.Object* IGitObject<GitBlob>.NativeHandle => (Git2.Object*)this.NativeHandle;
-
-    static GitBlob IGitObject<GitBlob>.FromObjectPointer(Git2.Object* obj)
-    {
-        return new((Git2.Blob*)obj);
-    }
-
-    static GitObjectType IGitObject<GitBlob>.ObjectType => GitObjectType.Blob;
 }
