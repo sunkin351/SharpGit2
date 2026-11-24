@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 internal static class PathUtilities
 {

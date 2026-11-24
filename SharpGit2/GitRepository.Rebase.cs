@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Rebase;
+using SharpGit2.Rebase;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 // Rebase.
 public sealed partial class GitRepository

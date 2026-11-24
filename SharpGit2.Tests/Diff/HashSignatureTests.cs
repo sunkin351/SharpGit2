@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Diff;
+using SharpGit2.Diff;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// Tests of the file hash signatures used for similarity.

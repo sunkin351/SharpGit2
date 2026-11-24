@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Diff;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Threads;
+namespace SharpGit2.Tests.Threads;
 
 /// <summary>
 /// Diffs on many threads, each with its own repository object, over the same "status" sandbox.

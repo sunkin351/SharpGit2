@@ -3,10 +3,10 @@ using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Remote;
+using SharpGit2.ObjectDB;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Bundle;
+namespace SharpGit2.Tests.Network.Bundle;
 
 /// <summary>
 /// Parsing of bundle headers from memory and from files. <see cref="GitBundleParser.Parse"/> borrows a

@@ -2,12 +2,12 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Text;
 
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Transport;
-using SharpGit2.Managed.Tests.Network.Remote;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Transport;
+using SharpGit2.Tests.Network.Remote;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Network.Http;
+namespace SharpGit2.Tests.Network.Http;
 
 /// <summary>
 /// Fetches over the smart HTTP sub-transport from an in-process <c>git http-backend</c> (see

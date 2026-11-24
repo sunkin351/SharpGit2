@@ -1,9 +1,9 @@
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Checkout;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Index;
+namespace SharpGit2.Index;
 
 /// <summary>
 /// Holds the lock of an index file until the index is written.

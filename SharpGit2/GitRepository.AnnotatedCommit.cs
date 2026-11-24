@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public partial class GitRepository
 {

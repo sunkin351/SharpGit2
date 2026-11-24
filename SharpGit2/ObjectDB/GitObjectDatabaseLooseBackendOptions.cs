@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>Options of the loose object backend.</summary>
 [Flags]

@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 /// <summary>
 /// How hard <see cref="XDiff.Merge"/> tries to avoid conflicts.

@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /*
  * These tests are meant to test my understanding of how certain .NET API's work, as well as OS level operations.

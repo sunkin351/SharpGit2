@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-namespace SharpGit2.Managed.ReferenceDB.RefTable;
+namespace SharpGit2.ReferenceDB.RefTable;
 
 /// <summary>
 /// The generic interface for walking over reftable data.

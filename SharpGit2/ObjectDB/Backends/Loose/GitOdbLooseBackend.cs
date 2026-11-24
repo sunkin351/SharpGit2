@@ -10,9 +10,9 @@ using System.Runtime.CompilerServices;
 using Mono.Unix;
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.ObjectDB.Backends.Loose;
+namespace SharpGit2.ObjectDB.Backends.Loose;
 
 internal sealed class GitOdbLooseBackend : IGitObjectDatabaseBackend
 {

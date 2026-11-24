@@ -1,10 +1,10 @@
-using SharpGit2.Managed.Attributes;
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Status;
-using SharpGit2.Managed.Tests.Config;
-using SharpGit2.Managed.Tests.Status;
+using SharpGit2.Attributes;
+using SharpGit2.Config;
+using SharpGit2.Status;
+using SharpGit2.Tests.Config;
+using SharpGit2.Tests.Status;
 
-namespace SharpGit2.Managed.Tests.Ignore;
+namespace SharpGit2.Tests.Ignore;
 
 /// <summary>
 /// Tests of ignored files in status. <see cref="GitRepository.IsPathIgnored"/> is the path check used.

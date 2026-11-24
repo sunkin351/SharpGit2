@@ -1,8 +1,8 @@
 using System.Buffers;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests.Network;
+namespace SharpGit2.Tests.Network;
 
 public class NetworkRingBufferTests
 {

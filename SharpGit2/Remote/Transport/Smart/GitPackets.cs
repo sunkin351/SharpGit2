@@ -1,8 +1,8 @@
 using System.Buffers;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Remote.Transport.Smart;
+namespace SharpGit2.Remote.Transport.Smart;
 
 internal static class GitPacketHelpers
 {

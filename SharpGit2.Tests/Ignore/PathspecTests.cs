@@ -1,10 +1,10 @@
 using System.Diagnostics;
 
-using SharpGit2.Managed.Attributes;
-using SharpGit2.Managed.Tests.Config;
-using SharpGit2.Managed.Tests.Network.Http;
+using SharpGit2.Attributes;
+using SharpGit2.Tests.Config;
+using SharpGit2.Tests.Network.Http;
 
-namespace SharpGit2.Managed.Tests.Ignore;
+namespace SharpGit2.Tests.Ignore;
 
 /// <summary>
 /// Tests of the pattern parser shared by pathspecs and ignore files.

@@ -1,11 +1,11 @@
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
-using SharpGit2.Managed.RefSpec;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.RefSpec;
+using SharpGit2.Remote;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Online;
+namespace SharpGit2.Tests.Network.Online;
 
 /// <summary>
 /// Fetches from a real Forgejo/Gitea server: the fetch tests, and the authentication and certificate tests done as

@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Checkout;
+using SharpGit2.Config;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests.Checkout;
+namespace SharpGit2.Tests.Checkout;
 
 /// <summary>
 /// Tests checkout with case-insensitive names. The tests only run when <c>core.ignorecase</c> is true.

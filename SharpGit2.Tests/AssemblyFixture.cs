@@ -1,8 +1,8 @@
 using Xunit;
 
-[assembly: AssemblyFixture(typeof(SharpGit2.Managed.Tests.SharpGit2AssemblyFixture))]
+[assembly: AssemblyFixture(typeof(SharpGit2.Tests.SharpGit2AssemblyFixture))]
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 public sealed class SharpGit2AssemblyFixture : IDisposable
 {

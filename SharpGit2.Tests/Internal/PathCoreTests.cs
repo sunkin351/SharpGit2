@@ -1,11 +1,11 @@
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Remote;
+using SharpGit2.Internal;
+using SharpGit2.Remote;
 
-using static SharpGit2.Managed.Internal.GitPath;
+using static SharpGit2.Internal.GitPath;
 
-namespace SharpGit2.Managed.Tests.Internal;
+namespace SharpGit2.Tests.Internal;
 
 /// <summary>
 /// Tests of the path helpers (<see cref="GitPath"/>, <see cref="PathUtilities"/>). Apply-relative and the first

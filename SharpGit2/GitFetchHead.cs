@@ -2,10 +2,10 @@ using System.Text;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Remote;
+using SharpGit2.Internal;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// One line of the FETCH_HEAD file: a reference that was fetched.

@@ -1,10 +1,10 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ReferenceDB;
-using SharpGit2.Managed.Worktree;
+using SharpGit2.Internal;
+using SharpGit2.ReferenceDB;
+using SharpGit2.Worktree;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public partial class GitRepository
 {

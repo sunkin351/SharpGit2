@@ -1,7 +1,7 @@
 ﻿using System.Collections;
 using System.Runtime.InteropServices;
 
-namespace SharpGit2.Managed.ReferenceDB;
+namespace SharpGit2.ReferenceDB;
 
 /// <summary>
 /// An entry of a reference log: the reference moving from <see cref="OldId"/> to <see cref="NewId"/>.

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Merge;
+namespace SharpGit2.Tests.Merge;
 
 /// <summary>
 /// Tests of annotated commits, plus managed extras for the other lookups.

@@ -4,10 +4,10 @@ using System.IO.MemoryMappedFiles;
 
 using Microsoft.Win32.SafeHandles;
 
-using SharpGit2.Managed.ObjectDB.Backends.Loose;
-using SharpGit2.Managed.ObjectDB.Backends.Pack;
+using SharpGit2.ObjectDB.Backends.Loose;
+using SharpGit2.ObjectDB.Backends.Pack;
 
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>Where the zlib stream read by a <see cref="GitMappedInflateStream"/> comes from.</summary>
 internal enum GitInflateSource

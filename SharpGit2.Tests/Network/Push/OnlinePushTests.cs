@@ -1,12 +1,12 @@
 using System.Text;
 
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Push;
-using SharpGit2.Managed.Tests.Network.Online;
-using SharpGit2.Managed.Tests.Network.Remote;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Push;
+using SharpGit2.Tests.Network.Online;
+using SharpGit2.Tests.Network.Remote;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Network.Push;
+namespace SharpGit2.Tests.Network.Push;
 
 /// <summary>
 /// The online push tests against the Forgejo test server's push repository (<c>SHARPGIT2_TEST_PUSH_REPO</c>, by

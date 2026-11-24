@@ -1,9 +1,9 @@
+namespace SharpGit2.Benchmarks.LibGit2;
+
 using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-
-namespace SharpGit2Benchmarks.LibGit2;
 
 public enum GitObjectIDType : int
 {

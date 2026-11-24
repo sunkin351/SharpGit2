@@ -1,13 +1,13 @@
 using System.Buffers;
 using System.Diagnostics;
 
-using SharpGit2.Managed.Attributes;
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Index;
+using SharpGit2.Attributes;
+using SharpGit2.Config;
+using SharpGit2.Index;
 
 using StatMode = Mono.Unix.Native.FilePermissions;
 
-namespace SharpGit2.Managed.Filter;
+namespace SharpGit2.Filter;
 
 internal sealed class GitCrlfFilter : IGitFilter
 {

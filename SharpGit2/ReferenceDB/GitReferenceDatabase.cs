@@ -1,9 +1,9 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.ReferenceDB.RefTable;
+using SharpGit2.Config;
+using SharpGit2.ReferenceDB.RefTable;
 
-namespace SharpGit2.Managed.ReferenceDB;
+namespace SharpGit2.ReferenceDB;
 
 /// <summary>How a repository stores its references (the <c>extensions.refStorage</c> setting).</summary>
 public enum GitReferenceDatabaseType

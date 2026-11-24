@@ -1,7 +1,7 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 internal static class Constants
 {

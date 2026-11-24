@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Branches;
+namespace SharpGit2.Tests.Branches;
 
 /// <summary>
 /// Tests deleting branches.

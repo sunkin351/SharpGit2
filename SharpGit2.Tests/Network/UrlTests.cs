@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Remote;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Tests.Network;
+namespace SharpGit2.Tests.Network;
 
 /// <summary>
 /// Joining paths, redirects and patterns of remote URLs, and the remote URL string helpers. URL parsing itself isn't here:

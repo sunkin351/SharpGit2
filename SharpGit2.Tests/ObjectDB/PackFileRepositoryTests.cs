@@ -1,9 +1,9 @@
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ObjectDB.Backends.Pack;
+using SharpGit2.ObjectDB;
+using SharpGit2.ObjectDB.Backends.Pack;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 public class PackFileRepositoryTests : SharpGit2BasicTests
 {

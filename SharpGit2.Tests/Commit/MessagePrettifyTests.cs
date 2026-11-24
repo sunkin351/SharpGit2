@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Text;
 
-namespace SharpGit2.Managed.Tests.Commit;
+namespace SharpGit2.Tests.Commit;
 
 /// <summary>
 /// Tests <see cref="GitMessage.Prettify(string, bool, char)"/>, with the cases of git's t0030-stripspace.sh. Each case

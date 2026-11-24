@@ -1,14 +1,14 @@
 using System.Globalization;
 using System.Text;
 
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Tree;
 
-using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
+using static SharpGit2.Tests.Diff.DiffHelpers;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// Tests of workdir diffs. The options version checks don't apply.

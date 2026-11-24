@@ -1,9 +1,9 @@
 using System.Text;
 
-using SharpGit2.Managed.Rebase;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Rebase;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Rebase;
+namespace SharpGit2.Tests.Rebase;
 
 /// <summary>
 /// Signing of the rebased commits. The signer tests run through <see cref="GitRebaseOptions.Signer"/>, which replaces

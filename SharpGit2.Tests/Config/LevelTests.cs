@@ -1,10 +1,10 @@
 using System.Collections;
 using System.Text.RegularExpressions;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Config.Backend;
+using SharpGit2.Config;
+using SharpGit2.Config.Backend;
 
-namespace SharpGit2.Managed.Tests.Config;
+namespace SharpGit2.Tests.Config;
 
 /// <summary>
 /// Tests the configuration levels, read-only backends, and the order that writes use.

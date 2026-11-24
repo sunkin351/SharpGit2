@@ -3,7 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
-namespace SharpGit2.Managed.Tests.Network.GitProtocol;
+namespace SharpGit2.Tests.Network.GitProtocol;
 
 /// <summary>
 /// A <c>git daemon</c> serving the repositories under a directory on a free port of the loopback address, for the

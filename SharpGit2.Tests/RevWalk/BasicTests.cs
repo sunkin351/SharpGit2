@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.RevWalk;
+namespace SharpGit2.Tests.RevWalk;
 
 /// <summary>
 /// Revision walk tests on the testrepo.git fixture.

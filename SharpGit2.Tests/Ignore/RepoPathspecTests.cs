@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Tree;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Ignore;
+namespace SharpGit2.Tests.Ignore;
 
 /// <summary>
 /// Tests of pathspec matching in a repository.

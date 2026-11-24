@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Index;
+using SharpGit2.Checkout;
+using SharpGit2.Config;
+using SharpGit2.Index;
 
-namespace SharpGit2.Managed.Tests.Checkout;
+namespace SharpGit2.Tests.Checkout;
 
 /// <summary>
 /// Tests checkout with conflicts.

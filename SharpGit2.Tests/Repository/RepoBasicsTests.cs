@@ -1,7 +1,7 @@
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.ObjectDB;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.Repo;
+namespace SharpGit2.Tests.Repo;
 
 /// <summary>
 /// Helpers for the repository tests.

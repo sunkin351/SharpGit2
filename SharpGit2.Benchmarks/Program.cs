@@ -1,9 +1,9 @@
+namespace SharpGit2.Benchmarks;
+
 using System.Runtime.InteropServices;
 
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Running;
-
-namespace SharpGit2Benchmarks;
 
 public class Program
 {

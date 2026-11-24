@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed.Attributes;
+﻿namespace SharpGit2.Attributes;
 
 /// <summary>
 /// Lets several lookups share loaded files, without checking them again.

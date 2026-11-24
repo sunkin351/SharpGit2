@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Rebase;
+using SharpGit2.Checkout;
+using SharpGit2.Rebase;
 
-namespace SharpGit2.Managed.Tests.Rebase;
+namespace SharpGit2.Tests.Rebase;
 
 /// <summary>
 /// Rebase setup (<c>InitRebase</c>), plus tests of the cases the other rebase tests don't cover.

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Remote.Transport.Smart;
+namespace SharpGit2.Remote.Transport.Smart;
 
 internal enum GitPacketType
 {

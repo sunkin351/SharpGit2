@@ -1,6 +1,6 @@
 using System.Buffers;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /// <summary>
 /// Up to three spans joined in a caller's stack buffer when they fit, or in a pooled array otherwise, so a name can be

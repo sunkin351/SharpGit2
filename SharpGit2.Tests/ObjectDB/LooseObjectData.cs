@@ -4,7 +4,7 @@
 // Do not edit by hand.
 // </auto-generated>
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>A loose object as another implementation stores it, with the data it should decompress to.</summary>
 internal sealed record LooseObjectFixture(

@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Status;
+using SharpGit2.Status;
 
-namespace SharpGit2.Managed.Tests.Status;
+namespace SharpGit2.Tests.Status;
 
 /// <summary>
 /// <see cref="GitRepository.HasStatusEntries"/>: it must agree with <c>GetStatus(options).Count &gt; 0</c>.

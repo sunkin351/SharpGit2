@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Config;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Submodule;
+namespace SharpGit2.Submodule;
 
 // Changing submodules: the setters, init, sync, add and repository init. Cloning and updating are elsewhere.
 internal static partial class GitSubmodules

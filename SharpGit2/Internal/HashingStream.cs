@@ -1,6 +1,6 @@
 ﻿using System.Security.Cryptography;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /// <summary>
 /// A stream that automatically hashes the data as it's being streamed in.

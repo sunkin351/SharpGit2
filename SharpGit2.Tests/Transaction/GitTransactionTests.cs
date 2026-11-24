@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Transaction;
+using SharpGit2.Config;
+using SharpGit2.Transaction;
 
-namespace SharpGit2.Managed.Tests.Transaction;
+namespace SharpGit2.Tests.Transaction;
 
 /// <summary>
 /// Tests of reference transactions. Disposing a transaction without committing it rolls it back.

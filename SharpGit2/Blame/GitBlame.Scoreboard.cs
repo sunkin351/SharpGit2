@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Diff;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Blame;
+namespace SharpGit2.Blame;
 
 /// <summary>
 /// The history walk, from git's blame. The origins aren't reference counted; the garbage collector frees them.

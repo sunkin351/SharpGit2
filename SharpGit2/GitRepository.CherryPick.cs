@@ -1,8 +1,8 @@
-using SharpGit2.Managed.CherryPick;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Merge;
+using SharpGit2.CherryPick;
+using SharpGit2.Index;
+using SharpGit2.Merge;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public sealed partial class GitRepository
 {

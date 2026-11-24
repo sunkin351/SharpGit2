@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Grafts;
+namespace SharpGit2.Tests.Grafts;
 
 /// <summary>
 /// Tests of the grafted repository (the grafted.git fixture). Besides the revwalk test, the grafted

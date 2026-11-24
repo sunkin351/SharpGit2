@@ -2,10 +2,10 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Unicode;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Internal;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Notes;
+namespace SharpGit2.Notes;
 
 /// <summary>Reads and writes notes: blobs attached to objects through a notes reference.</summary>
 /// <remarks>

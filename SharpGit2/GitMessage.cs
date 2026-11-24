@@ -3,7 +3,7 @@ using System.Numerics;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// A trailer of a commit message ("Key: value" in the message's last paragraph), from

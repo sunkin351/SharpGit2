@@ -1,10 +1,10 @@
-using SharpGit2.Managed.Apply;
-using SharpGit2.Managed.Tests.Merge;
+using SharpGit2.Apply;
+using SharpGit2.Tests.Merge;
 
-using static SharpGit2.Managed.Tests.Apply.ApplyHelpers;
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Apply.ApplyHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Apply;
+namespace SharpGit2.Tests.Apply;
 
 /// <summary>
 /// Tests applying a patch to both the index and the working directory (<see cref="GitApplyLocation.Both"/>).

@@ -2,7 +2,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /// <summary>
 /// A set of commit grafts: replacement parent lists for specific commits. Backs both <c>info/grafts</c> and the

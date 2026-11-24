@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Config;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Attributes;
+namespace SharpGit2.Attributes;
 
 /// <summary>
 /// The result of looking a path up in the ignore rules.

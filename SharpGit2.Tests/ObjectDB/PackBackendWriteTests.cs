@@ -3,10 +3,10 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Security.Cryptography;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ObjectDB.Backends.Pack;
+using SharpGit2.ObjectDB;
+using SharpGit2.ObjectDB.Backends.Pack;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Writing through the pack backend: packs that are received, and the multi-pack-index.

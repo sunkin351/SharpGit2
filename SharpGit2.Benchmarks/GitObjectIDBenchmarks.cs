@@ -1,3 +1,5 @@
+namespace SharpGit2.Benchmarks;
+
 using System;
 using System.Collections.Generic;
 using System.Text.Unicode;
@@ -5,9 +7,7 @@ using System.Text.Unicode;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 
-using SharpGit2.Managed;
-
-namespace SharpGit2Benchmarks;
+using SharpGit2;
 
 [SimpleJob, DisassemblyDiagnoser]
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]

@@ -1,9 +1,9 @@
 using System.Text;
 
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Merge;
+using SharpGit2.Index;
+using SharpGit2.Merge;
 
-namespace SharpGit2.Managed.Tests.Merge;
+namespace SharpGit2.Tests.Merge;
 
 /// <summary>
 /// Tests of merging files.

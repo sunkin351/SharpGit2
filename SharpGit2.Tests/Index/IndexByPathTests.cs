@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Submodule;
-using SharpGit2.Managed.Tests.Submodule;
+using SharpGit2.Index;
+using SharpGit2.Submodule;
+using SharpGit2.Tests.Submodule;
 
-namespace SharpGit2.Managed.Tests.Index;
+namespace SharpGit2.Tests.Index;
 
 /// <summary>
 /// Tests of looking up index entries by path.

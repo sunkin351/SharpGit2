@@ -6,9 +6,9 @@ using System.Diagnostics.CodeAnalysis;
 using Mono.Unix;
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
+namespace SharpGit2.ObjectDB.Backends.Pack;
 
 /// <summary>
 /// Reads objects from the pack files of an object database.

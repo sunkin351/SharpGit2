@@ -1,9 +1,9 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Attributes;
-using SharpGit2.Managed.Diff;
+using SharpGit2.Attributes;
+using SharpGit2.Diff;
 
-namespace SharpGit2.Managed.Index;
+namespace SharpGit2.Index;
 
 /// <summary>
 /// What to do with a path that a bulk index operation matched.

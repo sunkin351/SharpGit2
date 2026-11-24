@@ -1,12 +1,12 @@
 using System.Text;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Merge;
+using SharpGit2.Checkout;
+using SharpGit2.Index;
+using SharpGit2.Merge;
 
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Merge.Workdir;
+namespace SharpGit2.Tests.Merge.Workdir;
 
 /// <summary>
 /// Merges of branches in a working directory, against the merge-resolve fixture: automerge, conflict styles,

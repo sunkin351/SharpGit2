@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.UtilityTests;
+namespace SharpGit2.Tests.UtilityTests;
 
 /// <summary>
 /// Tests of <c>Utilities.TryParseInt32</c> and <c>TryParseInt64</c>. The span's length is the input length.

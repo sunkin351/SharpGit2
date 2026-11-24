@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
-namespace SharpGit2.Managed.Remote.Transport;
+namespace SharpGit2.Remote.Transport;
 
 /// <summary>
 /// Smart sub-transport for git:// URLs (the git daemon protocol): a plain TCP connection, by default to port 9418,

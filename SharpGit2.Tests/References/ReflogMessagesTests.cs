@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Tree;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.References;
+namespace SharpGit2.Tests.References;
 
 /// <summary>
 /// Reflog messages written by the reference operations.

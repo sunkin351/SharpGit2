@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Network.Push;
+namespace SharpGit2.Tests.Network.Push;
 
 /// <summary>
 /// The online push tests against a local bare repository (the local transport).

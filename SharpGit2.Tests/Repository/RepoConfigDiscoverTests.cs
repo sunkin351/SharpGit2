@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Remote.Transport;
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.Config;
+using SharpGit2.Internal;
+using SharpGit2.Remote.Transport;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.Repo;
+namespace SharpGit2.Tests.Repo;
 
 /// <summary>
 /// Opening the repository's configuration.

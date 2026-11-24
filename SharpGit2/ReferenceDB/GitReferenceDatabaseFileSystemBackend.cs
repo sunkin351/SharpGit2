@@ -8,10 +8,10 @@ using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Config;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.ReferenceDB;
+namespace SharpGit2.ReferenceDB;
 
 /// <summary>
 /// The default reference database backend, storing reference information on disk in the classic Git format.

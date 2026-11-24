@@ -1,12 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Config;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Submodule;
+namespace SharpGit2.Submodule;
 
 /// <summary>
 /// Why <see cref="GitSubmodules.TryLookup"/> found no submodule.

@@ -1,6 +1,6 @@
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.Notes;
+namespace SharpGit2.Notes;
 
 /// <summary>
 /// The message of a note (see <see cref="GitNote.Message"/>): a <see cref="string"/> when the note's bytes are valid

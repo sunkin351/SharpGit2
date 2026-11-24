@@ -2,10 +2,10 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Tests.Network.Http;
+using SharpGit2.Index;
+using SharpGit2.Tests.Network.Http;
 
-namespace SharpGit2.Managed.Tests.Index;
+namespace SharpGit2.Tests.Index;
 
 /// <summary>
 /// Tests for the design choices of the managed index: string paths that sort like git's bytes, raw bytes kept for

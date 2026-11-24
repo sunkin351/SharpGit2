@@ -1,10 +1,10 @@
 using System.Collections.Immutable;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.Config;
+using SharpGit2.ObjectDB;
+using SharpGit2.ReferenceDB;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /// <summary>
 /// <see cref="GitRepository.SetObjectDatabase"/>, <see cref="GitRepository.SetReferenceDatabase"/> and

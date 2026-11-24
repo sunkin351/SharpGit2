@@ -1,12 +1,12 @@
 using System.Diagnostics;
 
-using SharpGit2.Managed.Attributes;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Tests.Config;
-using SharpGit2.Managed.Tests.Network.Http;
+using SharpGit2.Attributes;
+using SharpGit2.Index;
+using SharpGit2.ObjectDB;
+using SharpGit2.Tests.Config;
+using SharpGit2.Tests.Network.Http;
 
-namespace SharpGit2.Managed.Tests.Attributes;
+namespace SharpGit2.Tests.Attributes;
 
 /// <summary>
 /// A sandbox whose home, global and system search paths point into it, so the attribute files of the machine don't

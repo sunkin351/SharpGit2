@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// The patch and file contents used by the patch tests.

@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.Text;
 
-using SharpGit2.Managed.Notes;
-using SharpGit2.Managed.Tests.Network.Http;
+using SharpGit2.Notes;
+using SharpGit2.Tests.Network.Http;
 
 using Xunit.Sdk;
 
-namespace SharpGit2.Managed.Tests.Notes;
+namespace SharpGit2.Tests.Notes;
 
 /// <summary>
 /// Writing notes: the tests that write notes (the read-only ones are in <see cref="NotesReadTests"/>),

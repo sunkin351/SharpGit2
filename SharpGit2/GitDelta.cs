@@ -8,7 +8,7 @@ using System.Runtime.Intrinsics;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 internal static class GitDelta
 {

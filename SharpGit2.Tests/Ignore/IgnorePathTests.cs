@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.Ignore;
+namespace SharpGit2.Tests.Ignore;
 
 /// <summary>
 /// Tests of whether a path is ignored, by the ignore files that apply to it.

@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Tests.Config;
-using SharpGit2.Managed.Tests.Submodule;
+using SharpGit2.Checkout;
+using SharpGit2.Tests.Config;
+using SharpGit2.Tests.Submodule;
 
-namespace SharpGit2.Managed.Tests.Rebase;
+namespace SharpGit2.Tests.Rebase;
 
 /// <summary>
 /// Rebases that touch submodules.

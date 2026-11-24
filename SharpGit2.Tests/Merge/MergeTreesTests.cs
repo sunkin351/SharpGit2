@@ -1,10 +1,10 @@
 using System.Text;
 
-using SharpGit2.Managed.Merge;
+using SharpGit2.Merge;
 
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Merge;
+namespace SharpGit2.Tests.Merge;
 
 /// <summary>
 /// The merge driver tests change the process-wide driver registry, so they don't run in parallel with others.

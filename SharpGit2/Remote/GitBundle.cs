@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// The header of a bundle file: what it requires and what it offers.

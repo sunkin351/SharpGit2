@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Tree;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Objects;
+namespace SharpGit2.Tests.Objects;
 
 /// <summary>
 /// Looking up objects by path (<see cref="GitObject.LookupByPath"/>).

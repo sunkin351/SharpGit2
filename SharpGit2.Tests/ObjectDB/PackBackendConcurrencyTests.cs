@@ -1,9 +1,9 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// The pack backend is read from many threads while its packs and multi-pack-index come and go.

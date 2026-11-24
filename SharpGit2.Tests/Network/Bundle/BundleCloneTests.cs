@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.Config;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.Network.Bundle;
+namespace SharpGit2.Tests.Network.Bundle;
 
 /// <summary>
 /// Clones from bundle files: the initial branch and HEAD handling, detached HEADs, and refusing an incremental

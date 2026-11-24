@@ -1,9 +1,9 @@
 using System.Collections.Immutable;
 using System.Text;
 
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// The setup of the refreshing and non-refreshing backend tests: testrepo.git with a fake backend

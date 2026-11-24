@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Worktree;
+namespace SharpGit2.Tests.Worktree;
 
 /// <summary>
 /// The merge state files and references of a worktree are its own. Checked with the repository state query and its

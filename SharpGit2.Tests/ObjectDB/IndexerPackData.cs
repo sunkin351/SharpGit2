@@ -2,7 +2,7 @@
 // Generated from the indexer test data. Do not edit by hand.
 // </auto-generated>
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>The pack files used by the indexer tests.</summary>
 internal static class IndexerPackData

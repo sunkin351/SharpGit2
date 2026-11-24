@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed.Submodule;
+﻿namespace SharpGit2.Submodule;
 
 /// <summary>
 /// How a submodule is updated (the <c>submodule.&lt;name&gt;.update</c> setting).

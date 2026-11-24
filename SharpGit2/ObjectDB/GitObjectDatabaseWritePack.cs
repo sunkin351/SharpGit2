@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>
 /// Receives a pack and stores it in an object database backend, from <see cref="GitObjectDatabase.WritePack(GitIndexerProgressCallback?)"/>.

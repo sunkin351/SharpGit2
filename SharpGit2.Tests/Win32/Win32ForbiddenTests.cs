@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
+using SharpGit2.Checkout;
+using SharpGit2.Diff;
+using SharpGit2.Index;
 
-namespace SharpGit2.Managed.Tests.Win32;
+namespace SharpGit2.Tests.Win32;
 
 /// <summary>
 /// A repository whose index holds names Windows reserves ("aux", "CON", "Lpt1") and no working directory files.

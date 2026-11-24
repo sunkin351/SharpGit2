@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Config;
+using SharpGit2.ObjectDB;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Repo;
+namespace SharpGit2.Tests.Repo;
 
 /// <summary>
 /// Repositories created without a git directory.

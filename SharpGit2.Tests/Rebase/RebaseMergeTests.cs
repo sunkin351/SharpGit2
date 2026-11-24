@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Merge;
-using SharpGit2.Managed.Rebase;
+using SharpGit2.Checkout;
+using SharpGit2.Merge;
+using SharpGit2.Rebase;
 
-namespace SharpGit2.Managed.Tests.Rebase;
+namespace SharpGit2.Tests.Rebase;
 
 /// <summary>
 /// Merge-style rebases: <c>Next</c>, <c>Commit</c> and <c>Finish</c>, plus the parts the other rebase tests don't cover.

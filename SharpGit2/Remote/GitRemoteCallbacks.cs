@@ -1,9 +1,9 @@
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.RefSpec;
-using SharpGit2.Managed.Remote.Push;
-using SharpGit2.Managed.Remote.Transport;
+using SharpGit2.ObjectDB;
+using SharpGit2.RefSpec;
+using SharpGit2.Remote.Push;
+using SharpGit2.Remote.Transport;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// Callbacks for the progress and decisions of an operation with a remote (connecting, fetching and pushing).

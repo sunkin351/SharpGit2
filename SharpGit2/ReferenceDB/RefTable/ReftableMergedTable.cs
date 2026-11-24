@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-namespace SharpGit2.Managed.ReferenceDB.RefTable;
+namespace SharpGit2.ReferenceDB.RefTable;
 
 /// <summary>
 /// A unified view for reading a sequence of immutable tables, later tables shadowing earlier ones.

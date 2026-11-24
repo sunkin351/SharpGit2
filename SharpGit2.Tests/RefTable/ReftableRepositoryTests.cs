@@ -1,11 +1,11 @@
 using System.Collections.Concurrent;
 
-using SharpGit2.Managed.ReferenceDB;
-using SharpGit2.Managed.ReferenceDB.RefTable;
+using SharpGit2.ReferenceDB;
+using SharpGit2.ReferenceDB.RefTable;
 
-using static SharpGit2.Managed.Tests.RefTable.ReftableTestHelpers;
+using static SharpGit2.Tests.RefTable.ReftableTestHelpers;
 
-namespace SharpGit2.Managed.Tests.RefTable;
+namespace SharpGit2.Tests.RefTable;
 
 /// <summary>
 /// Repositories using reftables: opening, initializing (with a reference database type) and worktrees with

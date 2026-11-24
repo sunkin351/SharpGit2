@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// The object lists of testrepo.git and testrepo_256.git (the packed and loose objects), generated from the test data.

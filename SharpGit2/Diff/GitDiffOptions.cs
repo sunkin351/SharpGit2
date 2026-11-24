@@ -1,8 +1,8 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Submodule;
+using SharpGit2.Submodule;
 
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 /// <summary>
 /// Called just before a delta is added to a diff being generated. Throw to stop

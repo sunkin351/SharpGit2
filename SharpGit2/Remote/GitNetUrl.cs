@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// Helpers for remote URL strings. Remote URLs stay as strings because scp-like SSH addresses

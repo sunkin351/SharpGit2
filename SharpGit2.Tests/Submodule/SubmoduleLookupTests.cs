@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Submodule;
+using SharpGit2.Config;
+using SharpGit2.Index;
+using SharpGit2.Submodule;
 
-namespace SharpGit2.Managed.Tests.Submodule;
+namespace SharpGit2.Tests.Submodule;
 
 /// <summary>
 /// Submodule lookup, on the "submod2" fixture.

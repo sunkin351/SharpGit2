@@ -1,9 +1,9 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Merge;
+using SharpGit2.Checkout;
+using SharpGit2.Merge;
 
-namespace SharpGit2.Managed.Revert;
+namespace SharpGit2.Revert;
 
 /// <summary>
 /// How to revert a commit. The options can be reused: the revert doesn't change them.

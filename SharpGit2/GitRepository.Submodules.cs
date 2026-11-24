@@ -1,12 +1,12 @@
 using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Submodule;
-using SharpGit2.Managed.Worktree;
+using SharpGit2.Internal;
+using SharpGit2.Remote;
+using SharpGit2.Submodule;
+using SharpGit2.Worktree;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 // Submodules.
 public partial class GitRepository

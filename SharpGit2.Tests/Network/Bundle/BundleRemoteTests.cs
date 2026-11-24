@@ -1,8 +1,8 @@
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.Remote;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Bundle;
+namespace SharpGit2.Tests.Network.Bundle;
 
 /// <summary>
 /// Bundles as remote URLs. The tests name files by absolute path in the sandbox, which transport selection

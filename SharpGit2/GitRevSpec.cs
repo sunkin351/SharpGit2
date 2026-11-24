@@ -1,6 +1,6 @@
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// How a <see cref="GitRevSpec"/> was written.

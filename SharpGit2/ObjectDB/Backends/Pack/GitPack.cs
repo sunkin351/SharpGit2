@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
+namespace SharpGit2.ObjectDB.Backends.Pack;
 
 internal struct GitPackHeader
 {

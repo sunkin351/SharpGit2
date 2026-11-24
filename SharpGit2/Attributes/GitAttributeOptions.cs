@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed.Attributes;
+﻿namespace SharpGit2.Attributes;
 
 /// <summary>Options for looking up attributes.</summary>
 public struct GitAttributeOptions

@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>
 /// An index of a delta base, used to create deltas against it. The method comes from git: blocks of the base are

@@ -1,9 +1,9 @@
-using System.Diagnostics.CodeAnalysis;
-
 #pragma warning disable CS0169
 
-namespace SharpGit2Benchmarks.LibGit2.Native
+namespace SharpGit2.Benchmarks.LibGit2.Native
 {
+    using System.Diagnostics.CodeAnalysis;
+
     public unsafe struct GitFilterOptions
     {
         public uint Version;

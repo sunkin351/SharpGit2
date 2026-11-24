@@ -2,10 +2,10 @@ using System.Runtime.InteropServices;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.RefSpec;
+using SharpGit2.ObjectDB;
+using SharpGit2.RefSpec;
 
-namespace SharpGit2.Managed.Remote.Push;
+namespace SharpGit2.Remote.Push;
 
 /// <summary>
 /// One push to a remote: the references to update, the pack to send and the server's report.

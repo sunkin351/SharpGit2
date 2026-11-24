@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.References;
+namespace SharpGit2.Tests.References;
 
 /// <summary>
 /// Shared setup of the reference writing suites: a sandbox of testrepo, where loose and packed checks only apply

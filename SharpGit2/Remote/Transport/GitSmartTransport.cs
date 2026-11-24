@@ -7,13 +7,13 @@ using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.RefSpec;
-using SharpGit2.Managed.Remote.Push;
-using SharpGit2.Managed.Remote.Transport.Smart;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
+using SharpGit2.RefSpec;
+using SharpGit2.Remote.Push;
+using SharpGit2.Remote.Transport.Smart;
 
-namespace SharpGit2.Managed.Remote.Transport;
+namespace SharpGit2.Remote.Transport;
 
 /// <summary>
 /// The transport speaking git's smart protocol, over a subtransport (<see cref="IGitSmartSubTransport"/>) that carries

@@ -5,11 +5,11 @@ using System.Text.RegularExpressions;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.RefSpec;
-using SharpGit2.Managed.Remote;
+using SharpGit2.Config;
+using SharpGit2.RefSpec;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public partial class GitRepository
 {

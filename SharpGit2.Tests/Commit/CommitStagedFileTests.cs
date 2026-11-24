@@ -1,6 +1,6 @@
 using Mono.Unix.Native;
 
-namespace SharpGit2.Managed.Tests.Commit;
+namespace SharpGit2.Tests.Commit;
 
 /// <summary>
 /// Tests that a file staged in a new repository and committed gets the object ids that git gets for the same steps.

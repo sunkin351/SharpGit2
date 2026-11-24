@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /// <summary>
 /// The base85 encoding of git binary patches.

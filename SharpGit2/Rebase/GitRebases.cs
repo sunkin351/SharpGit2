@@ -1,16 +1,16 @@
 using System.Globalization;
 using System.Text;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Merge;
-using SharpGit2.Managed.Notes;
-using SharpGit2.Managed.Submodule;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Checkout;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Merge;
+using SharpGit2.Notes;
+using SharpGit2.Submodule;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Rebase;
+namespace SharpGit2.Rebase;
 
 /// <summary>
 /// The rebase operations: starting, stepping, committing, finishing and aborting rebases, and their state files.

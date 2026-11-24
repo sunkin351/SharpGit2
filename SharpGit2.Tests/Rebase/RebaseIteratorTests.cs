@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Rebase;
+using SharpGit2.Rebase;
 
-namespace SharpGit2.Managed.Tests.Rebase;
+namespace SharpGit2.Tests.Rebase;
 
 /// <summary>
 /// Iterating over the operations of a rebase.

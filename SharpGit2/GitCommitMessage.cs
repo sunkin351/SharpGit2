@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// The message of a commit (see <see cref="GitCommit.Message"/>): a <see cref="string"/> when its bytes could be

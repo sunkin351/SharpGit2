@@ -1,6 +1,6 @@
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Merge.Trees;
+namespace SharpGit2.Tests.Merge.Trees;
 
 /// <summary>
 /// Tests of mode conflicts in tree merges.

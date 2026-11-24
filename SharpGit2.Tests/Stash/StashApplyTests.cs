@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Stash;
-using SharpGit2.Managed.Status;
+using SharpGit2.Checkout;
+using SharpGit2.Index;
+using SharpGit2.Stash;
+using SharpGit2.Status;
 
-namespace SharpGit2.Managed.Tests.Stash;
+namespace SharpGit2.Tests.Stash;
 
 /// <summary>
 /// Stash apply tests.

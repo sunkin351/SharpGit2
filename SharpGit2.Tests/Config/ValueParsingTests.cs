@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Config;
+using SharpGit2.Config;
 
-namespace SharpGit2.Managed.Tests.Config;
+namespace SharpGit2.Tests.Config;
 
 /// <summary>
 /// Tests of the static value parsers (booleans and integers), including the overflow checks for number

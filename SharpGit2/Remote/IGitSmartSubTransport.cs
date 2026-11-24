@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// Carries the data of git's smart protocol for a <see cref="Transport.GitSmartTransport"/>: opens a stream for each

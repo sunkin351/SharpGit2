@@ -1,12 +1,12 @@
 using System.Runtime.InteropServices;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Config;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Merge;
+namespace SharpGit2.Merge;
 
 /// <summary>
 /// The merge engine: conflict resolution, building the merged index, and merging iterators.

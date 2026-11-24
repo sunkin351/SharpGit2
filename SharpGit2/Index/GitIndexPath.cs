@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Unicode;
 
-namespace SharpGit2.Managed.Index;
+namespace SharpGit2.Index;
 
 /// <summary>
 /// Path handling for the index.

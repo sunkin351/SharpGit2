@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests.Index;
+namespace SharpGit2.Tests.Index;
 
 /// <summary>
 /// Tests of racy-git entries: entries whose timestamp is too close to the index's to trust the stat data.

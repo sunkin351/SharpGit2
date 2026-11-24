@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
+using SharpGit2.Diff;
+using SharpGit2.Index;
 
-using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
+using static SharpGit2.Tests.Diff.DiffHelpers;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// Tests of index diffs. The options version checks don't apply.

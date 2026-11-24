@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Config;
+namespace SharpGit2.Tests.Config;
 
 /// <summary>
 /// The home/global/XDG/system search paths are process wide state. Every test class that modifies them has to be part

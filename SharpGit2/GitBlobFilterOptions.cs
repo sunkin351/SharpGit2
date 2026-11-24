@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// Flags for <see cref="GitBlob.Filter(string, System.Buffers.IBufferWriter{byte}, GitBlobFilterOptions?)"/>.

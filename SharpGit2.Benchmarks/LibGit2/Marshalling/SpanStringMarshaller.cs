@@ -1,9 +1,9 @@
+namespace SharpGit2.Benchmarks.LibGit2.Marshalling;
+
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Text;
-
-namespace SharpGit2Benchmarks.LibGit2.Marshalling;
 
 [CustomMarshaller(typeof(ReadOnlySpan<char>), MarshalMode.ManagedToUnmanagedIn, typeof(ManagedToUnmanagedIn))]
 internal static unsafe class SpanStringMarshaller

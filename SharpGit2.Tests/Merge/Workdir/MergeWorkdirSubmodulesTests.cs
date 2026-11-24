@@ -1,6 +1,6 @@
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Merge.Workdir;
+namespace SharpGit2.Tests.Merge.Workdir;
 
 /// <summary>
 /// Merges in a working directory with submodules, against the merge-resolve fixture: automerge, taking the

@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace SharpGit2.Managed.Attributes;
+namespace SharpGit2.Attributes;
 
 /// <summary>
 /// One attribute set by a rule: <c>name</c>, <c>-name</c>, <c>!name</c> or <c>name=value</c>.

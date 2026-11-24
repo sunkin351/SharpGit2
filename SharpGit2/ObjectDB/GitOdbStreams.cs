@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>Whether a <see cref="GitOdbStream"/> reads or writes an object.</summary>
 [Flags]

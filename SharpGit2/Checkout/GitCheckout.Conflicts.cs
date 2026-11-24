@@ -1,11 +1,11 @@
 using System.Globalization;
 
-using SharpGit2.Managed.Filter;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Merge;
+using SharpGit2.Filter;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Merge;
 
-namespace SharpGit2.Managed.Checkout;
+namespace SharpGit2.Checkout;
 
 /// <summary>
 /// Writes the conflicts of a target index to the working directory.

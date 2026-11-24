@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 /// <summary>
 /// The built-in diff drivers.

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /// <summary>
 /// The umask is process wide state, and the only way to read it is to set it and restore it. While it is changed,

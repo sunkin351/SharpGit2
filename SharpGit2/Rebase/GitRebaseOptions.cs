@@ -1,9 +1,9 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Merge;
+using SharpGit2.Checkout;
+using SharpGit2.Merge;
 
-namespace SharpGit2.Managed.Rebase;
+namespace SharpGit2.Rebase;
 
 /// <summary>
 /// How a rebase is done. The options are copied when the rebase is started or

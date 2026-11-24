@@ -10,10 +10,10 @@ using System.Text;
 
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 public abstract class SharpGit2RepositoryTestBase : SharpGit2BasicTests, IDisposable
 {

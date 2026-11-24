@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>
 /// Finds the objects that another object refers to, without parsing all of it, for checking that a pack is connected.

@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 internal struct NetworkRingBuffer
 {

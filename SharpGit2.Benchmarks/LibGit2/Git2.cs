@@ -1,3 +1,7 @@
+[assembly: System.Runtime.CompilerServices.DisableRuntimeMarshalling]
+
+namespace SharpGit2.Benchmarks.LibGit2;
+
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -7,11 +11,7 @@ using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using static SharpGit2Benchmarks.LibGit2.GitNativeApi;
-
-[assembly: DisableRuntimeMarshalling]
-
-namespace SharpGit2Benchmarks.LibGit2;
+using static SharpGit2.Benchmarks.LibGit2.GitNativeApi;
 
 public static unsafe partial class Git2
 {

@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Tests.Worktree;
+using SharpGit2.Tests.Worktree;
 
-namespace SharpGit2.Managed.Tests.Branches;
+namespace SharpGit2.Tests.Branches;
 
 /// <summary>
 /// Tests checking whether a branch is HEAD, and whether it is checked out.

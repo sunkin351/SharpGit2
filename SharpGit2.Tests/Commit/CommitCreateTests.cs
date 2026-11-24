@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace SharpGit2.Managed.Tests.Commit;
+namespace SharpGit2.Tests.Commit;
 
 /// <summary>
 /// Tests creating commits, amending them, and the validation done when a commit is created.

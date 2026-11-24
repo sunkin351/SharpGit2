@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.RevWalk;
+namespace SharpGit2.Tests.RevWalk;
 
 /// <summary>
 /// Merge base tests. The fixtures are opened in place and nothing is written to them.

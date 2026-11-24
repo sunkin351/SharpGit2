@@ -1,6 +1,6 @@
-﻿using SharpGit2.Managed.ObjectDB;
+﻿using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.CommitGraph;
+namespace SharpGit2.CommitGraph;
 
 /// <summary>
 /// A singly linked list of commit nodes, used as a stack or as a list ordered by commit time (newest first).

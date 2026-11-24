@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Network;
+namespace SharpGit2.Tests.Network;
 
 /// <summary>
 /// Fetches from a local repository: the default fetch and fetching a reachable commit.

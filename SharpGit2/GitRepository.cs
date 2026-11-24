@@ -6,13 +6,13 @@ using JetBrains.Annotations;
 
 using Microsoft.IO;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ReferenceDB;
-using SharpGit2.Managed.Worktree;
+using SharpGit2.Config;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
+using SharpGit2.ReferenceDB;
+using SharpGit2.Worktree;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>Options controlling how <see cref="GitRepository.Open(string?, GitRepositoryOpenFlags, string?)"/> finds and opens a repository.</summary>
 [Flags, PublicAPI]

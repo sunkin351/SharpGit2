@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 internal static partial class XDiff
 {

@@ -2,10 +2,10 @@ using System.Text;
 
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Tree;
+using SharpGit2.ObjectDB;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Alternates: object databases that share another repository's objects.

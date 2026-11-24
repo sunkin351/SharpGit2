@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed.ReferenceDB;
+﻿namespace SharpGit2.ReferenceDB;
 
 /// <summary>Options for <see cref="IGitReferenceDatabaseBackend.Initialize"/>.</summary>
 [Flags]

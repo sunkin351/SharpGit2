@@ -3,9 +3,9 @@ using System.Text;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 /// <summary>
 /// The formats of <see cref="GitDiffStats.ToText"/>.

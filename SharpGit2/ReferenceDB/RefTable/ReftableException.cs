@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.ReferenceDB.RefTable;
+namespace SharpGit2.ReferenceDB.RefTable;
 
 /// <summary>
 /// The reftable library's error kinds.

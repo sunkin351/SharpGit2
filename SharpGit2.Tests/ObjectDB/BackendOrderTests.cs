@@ -1,6 +1,6 @@
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// The order backends are consulted in: higher priorities first, and for equal priorities alternates before the

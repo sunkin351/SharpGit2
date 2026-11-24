@@ -3,13 +3,13 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Push;
-using SharpGit2.Managed.Remote.Transport;
-using SharpGit2.Managed.Tests.Network.GitProtocol;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Push;
+using SharpGit2.Remote.Transport;
+using SharpGit2.Tests.Network.GitProtocol;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Http;
+namespace SharpGit2.Tests.Network.Http;
 
 /// <summary>
 /// The activities that <see cref="GitTrace"/> records.

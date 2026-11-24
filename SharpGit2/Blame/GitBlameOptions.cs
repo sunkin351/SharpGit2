@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Blame;
+namespace SharpGit2.Blame;
 
 /// <summary>
 /// How to blame.

@@ -1,8 +1,8 @@
 using System.Text.RegularExpressions;
 
-using SharpGit2.Managed.Config;
+using SharpGit2.Config;
 
-namespace SharpGit2.Managed.Tests.Config;
+namespace SharpGit2.Tests.Config;
 
 /// <summary>
 /// Tests multi-valued configuration keys.

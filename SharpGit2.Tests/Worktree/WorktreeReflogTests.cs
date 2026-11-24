@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Worktree;
+namespace SharpGit2.Tests.Worktree;
 
 /// <summary>
 /// Reflogs of linked worktrees.

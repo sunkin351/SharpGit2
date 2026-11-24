@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Config;
+using SharpGit2.Config;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 public sealed partial class GitRemote
 {

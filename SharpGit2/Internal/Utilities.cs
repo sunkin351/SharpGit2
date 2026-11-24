@@ -21,7 +21,7 @@ using Microsoft.Win32.SafeHandles;
 
 using Mono.Unix.Native;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 internal static partial class Utilities
 {

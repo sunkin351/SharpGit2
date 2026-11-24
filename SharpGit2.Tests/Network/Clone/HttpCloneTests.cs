@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Remote.Transport;
-using SharpGit2.Managed.Tests.Network.Http;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.Remote.Transport;
+using SharpGit2.Tests.Network.Http;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Clone;
+namespace SharpGit2.Tests.Network.Clone;
 
 /// <summary>
 /// The online clone tests over smart HTTP, against an in-process <c>git http-backend</c>.

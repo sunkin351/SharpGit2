@@ -1,7 +1,7 @@
-using System.Runtime.CompilerServices;
-
-namespace SharpGit2Benchmarks.LibGit2.Native
+namespace SharpGit2.Benchmarks.LibGit2.Native
 {
+    using System.Runtime.CompilerServices;
+
     public unsafe struct GitCertificateHostKey
     {
         public GitCertificateBase Parent; // C Equivilent of base class/type

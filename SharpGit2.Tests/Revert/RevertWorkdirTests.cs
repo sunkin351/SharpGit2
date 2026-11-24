@@ -1,11 +1,11 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Merge;
-using SharpGit2.Managed.Revert;
-using SharpGit2.Managed.Tests.Merge;
+using SharpGit2.Checkout;
+using SharpGit2.Merge;
+using SharpGit2.Revert;
+using SharpGit2.Tests.Merge;
 
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Revert;
+namespace SharpGit2.Tests.Revert;
 
 /// <summary>
 /// Reverts in the working directory, plus tests of bare and unborn repositories, a locked index, uncommitted

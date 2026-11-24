@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Merge;
+using SharpGit2.Merge;
 
-namespace SharpGit2.Managed.Tests.Merge.Workdir;
+namespace SharpGit2.Tests.Merge.Workdir;
 
 /// <summary>
 /// Tests of the merge state a merge leaves behind: MERGE_HEAD, MERGE_MODE, MERGE_MSG and ORIG_HEAD.

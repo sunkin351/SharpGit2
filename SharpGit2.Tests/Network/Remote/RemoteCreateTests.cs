@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.Config;
+using SharpGit2.Remote;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.Network.Remote;
+namespace SharpGit2.Tests.Network.Remote;
 
 /// <summary>
 /// Creating remotes through <c>Remotes.Create</c> and its fetchspec overloads, and through

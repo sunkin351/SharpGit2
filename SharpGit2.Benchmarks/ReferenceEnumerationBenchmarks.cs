@@ -1,17 +1,17 @@
+namespace SharpGit2.Benchmarks;
+
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 
-using SharpGit2Benchmarks.LibGit2;
+using SharpGit2.Benchmarks.LibGit2;
 
-using NativeRepository = SharpGit2Benchmarks.LibGit2.Git2.Repository;
-using NativeReferenceIterator = SharpGit2Benchmarks.LibGit2.Git2.ReferenceIterator;
-using ManagedRepository = SharpGit2.Managed.GitRepository;
+using NativeRepository = SharpGit2.Benchmarks.LibGit2.Git2.Repository;
+using NativeReferenceIterator = SharpGit2.Benchmarks.LibGit2.Git2.ReferenceIterator;
+using ManagedRepository = SharpGit2.GitRepository;
 
-using static SharpGit2Benchmarks.LibGit2.GitNativeApi;
+using static SharpGit2.Benchmarks.LibGit2.GitNativeApi;
 
-using GitRepositoryOpenFlags = SharpGit2.Managed.GitRepositoryOpenFlags;
-
-namespace SharpGit2Benchmarks;
+using GitRepositoryOpenFlags = SharpGit2.GitRepositoryOpenFlags;
 
 [SimpleJob]
 [MemoryDiagnoser]

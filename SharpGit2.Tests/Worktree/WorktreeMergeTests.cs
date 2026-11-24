@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Merge;
+using SharpGit2.Merge;
 
-namespace SharpGit2.Managed.Tests.Worktree;
+namespace SharpGit2.Tests.Worktree;
 
 /// <summary>
 /// Merges in linked worktrees.

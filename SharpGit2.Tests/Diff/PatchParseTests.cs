@@ -1,10 +1,10 @@
 using System.Text;
 
-using SharpGit2.Managed.Diff;
+using SharpGit2.Diff;
 
-using static SharpGit2.Managed.Tests.Diff.PatchCommon;
+using static SharpGit2.Tests.Diff.PatchCommon;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// Tests of parsing patches.

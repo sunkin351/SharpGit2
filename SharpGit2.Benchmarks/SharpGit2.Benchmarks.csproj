@@ -24,6 +24,6 @@
         <PackageReference Include="BenchmarkDotNet.Diagnostics.Windows" Version="0.16.0-preview.2" Condition="'$(OS)' == 'Windows_NT'"/>
     </ItemGroup>
     <ItemGroup>
-      <ProjectReference Include="..\SharpGit2.Managed\SharpGit2.Managed.csproj" />
+      <ProjectReference Include="..\SharpGit2\SharpGit2.csproj" />
     </ItemGroup>
 </Project>

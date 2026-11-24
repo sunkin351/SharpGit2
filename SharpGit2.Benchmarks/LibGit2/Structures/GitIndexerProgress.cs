@@ -1,6 +1,6 @@
-using System.Runtime.InteropServices;
+namespace SharpGit2.Benchmarks.LibGit2;
 
-namespace SharpGit2Benchmarks.LibGit2;
+using System.Runtime.InteropServices;
 
 [StructLayout(LayoutKind.Sequential)]
 public struct GitIndexerProgress

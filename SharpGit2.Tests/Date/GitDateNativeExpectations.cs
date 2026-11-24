@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Date;
+namespace SharpGit2.Tests.Date;
 
 // Expected results of the date-offset parser, recorded with TZ set and the clock fixed to the given "now".
 // Columns: time zone, now, return code, timestamp, offset, input.

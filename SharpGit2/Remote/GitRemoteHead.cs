@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// Describes a reference advertised by a remote server, as listed when the remote's references are enumerated.

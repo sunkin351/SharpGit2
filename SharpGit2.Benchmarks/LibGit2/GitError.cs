@@ -1,4 +1,4 @@
-namespace SharpGit2Benchmarks.LibGit2;
+namespace SharpGit2.Benchmarks.LibGit2;
 
 /// <summary>
 /// Error values returned by native functions

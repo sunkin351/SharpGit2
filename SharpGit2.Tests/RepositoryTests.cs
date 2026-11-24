@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 public class RepositoryTests : SharpGit2RepositoryTestBase
 {

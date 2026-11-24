@@ -1,9 +1,9 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Remote;
+using SharpGit2.Checkout;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Submodule;
+namespace SharpGit2.Submodule;
 
 /// <summary>
 /// Options for <see cref="GitSubmodule.CloneAsync"/> and <see cref="GitSubmodule.UpdateAsync"/>.

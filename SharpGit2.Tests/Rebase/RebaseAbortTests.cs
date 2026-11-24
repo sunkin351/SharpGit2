@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Rebase;
+namespace SharpGit2.Tests.Rebase;
 
 /// <summary>
 /// Aborting a rebase, plus tests of opening broken or unsupported rebase states.

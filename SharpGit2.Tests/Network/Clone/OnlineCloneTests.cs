@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Tests.Network.Online;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.Remote;
+using SharpGit2.Tests.Network.Online;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Clone;
+namespace SharpGit2.Tests.Network.Clone;
 
 /// <summary>
 /// The online clone tests against the Forgejo test server (see <see cref="OnlineTestSettings"/>).

@@ -1,7 +1,7 @@
-using System.Runtime.InteropServices;
-
-namespace SharpGit2Benchmarks.LibGit2.Native
+namespace SharpGit2.Benchmarks.LibGit2.Native
 {
+    using System.Runtime.InteropServices;
+
     [StructLayout(LayoutKind.Sequential)]
     public unsafe struct GitDiffLine
     {

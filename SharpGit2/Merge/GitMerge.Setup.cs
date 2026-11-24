@@ -1,13 +1,13 @@
 using System.Text;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Submodule;
+using SharpGit2.Checkout;
+using SharpGit2.Config;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Submodule;
 
-namespace SharpGit2.Managed.Merge;
+namespace SharpGit2.Merge;
 
 // The merge: the merge setup files, checking the result, and merge analysis.
 internal static partial class GitMerge

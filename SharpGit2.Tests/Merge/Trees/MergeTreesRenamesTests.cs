@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Merge;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Merge;
+using SharpGit2.Tree;
 
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Merge.Trees;
+namespace SharpGit2.Tests.Merge.Trees;
 
 /// <summary>
 /// Tests of rename detection in tree merges.

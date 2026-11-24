@@ -2,10 +2,10 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ObjectDB.Backends.Pack;
+using SharpGit2.ObjectDB;
+using SharpGit2.ObjectDB.Backends.Pack;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Looking objects up in a pack and reading them must work from many threads at once, and a pack which is freed

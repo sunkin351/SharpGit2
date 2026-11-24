@@ -2,7 +2,7 @@ using System.Buffers;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-namespace SharpGit2.Managed.Filter;
+namespace SharpGit2.Filter;
 
 /// <summary>
 /// A stream for <see cref="IGitFilter.WriteStream"/> that collects all the content written to it, and filters it at

@@ -1,7 +1,7 @@
-using System.Runtime.InteropServices;
-
-namespace SharpGit2Benchmarks.LibGit2
+namespace SharpGit2.Benchmarks.LibGit2
 {
+    using System.Runtime.InteropServices;
+
     namespace Native
     {
         /// <summary>

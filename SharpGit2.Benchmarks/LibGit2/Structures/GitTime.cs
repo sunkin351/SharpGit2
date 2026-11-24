@@ -1,4 +1,4 @@
-namespace SharpGit2Benchmarks.LibGit2;
+namespace SharpGit2.Benchmarks.LibGit2;
 
 public readonly struct GitTime(ulong time, int offset) : IEquatable<GitTime>
 {

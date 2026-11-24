@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Network.Remote;
+namespace SharpGit2.Tests.Network.Remote;
 
 /// <summary>
 /// Renaming remotes.

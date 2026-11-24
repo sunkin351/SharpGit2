@@ -2,9 +2,9 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
-using SharpGit2.Managed.Attributes;
+using SharpGit2.Attributes;
 
-namespace SharpGit2.Managed.Filter;
+namespace SharpGit2.Filter;
 
 /// <summary>
 /// The filters available to every repository. The <c>crlf</c> (priority 0) and <c>ident</c> (priority 100) filters

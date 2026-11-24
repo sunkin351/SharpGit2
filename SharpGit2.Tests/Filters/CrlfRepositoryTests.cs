@@ -1,8 +1,8 @@
 using System.Buffers;
 
-using SharpGit2.Managed.Filter;
+using SharpGit2.Filter;
 
-namespace SharpGit2.Managed.Tests.Filters;
+namespace SharpGit2.Tests.Filters;
 
 /// <summary>
 /// Tests of CRLF conversion in a repository.

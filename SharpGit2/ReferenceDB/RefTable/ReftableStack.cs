@@ -3,7 +3,7 @@ using System.Text;
 
 using Mono.Unix.Native;
 
-namespace SharpGit2.Managed.ReferenceDB.RefTable;
+namespace SharpGit2.ReferenceDB.RefTable;
 
 /// <summary>Options for opening a stack.</summary>
 internal sealed record ReftableStackOptions

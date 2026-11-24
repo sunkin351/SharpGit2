@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Notes;
+namespace SharpGit2.Tests.Notes;
 
 /// <summary>
 /// Tests of the notes reference.

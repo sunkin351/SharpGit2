@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed;
+﻿namespace SharpGit2;
 
 /// <summary>The mode of a tree entry, which says what kind of object it points to.</summary>
 public enum GitFileMode

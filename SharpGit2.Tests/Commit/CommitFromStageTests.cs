@@ -1,9 +1,9 @@
 using System.Text;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.Config;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.Commit;
+namespace SharpGit2.Tests.Commit;
 
 /// <summary>
 /// Tests creating commits from the staged changes, and amending them, plus the defaults, merge parents and options

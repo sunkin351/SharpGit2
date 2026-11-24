@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Index;
+using SharpGit2.Index;
 
-namespace SharpGit2.Managed.Tests.Reset;
+namespace SharpGit2.Tests.Reset;
 
 /// <summary>
 /// Resetting with the default mode.

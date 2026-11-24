@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Worktree;
+namespace SharpGit2.Tests.Worktree;
 
 /// <summary>
 /// Submodules of linked worktrees: "submodules-worktree-parent" is a worktree of the "submodules" repository,

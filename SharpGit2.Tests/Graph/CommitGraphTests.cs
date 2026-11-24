@@ -1,10 +1,10 @@
 ﻿using System.Buffers.Binary;
 using System.Security.Cryptography;
 
-using SharpGit2.Managed.CommitGraph;
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.CommitGraph;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.Graph;
+namespace SharpGit2.Tests.Graph;
 
 /// <summary>
 /// Tests of the commit-graph reader, including the behavior that follows git. More writer tests are in

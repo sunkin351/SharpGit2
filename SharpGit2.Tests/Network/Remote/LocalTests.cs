@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Push;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Push;
 
-namespace SharpGit2.Managed.Tests.Network.Remote;
+namespace SharpGit2.Tests.Network.Remote;
 
 /// <summary>
 /// Remotes over the local transport: connecting, advertised references, negotiation, fetching and pushing.

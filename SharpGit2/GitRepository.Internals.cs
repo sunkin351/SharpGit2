@@ -6,22 +6,22 @@ using System.Security.Cryptography;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ReferenceDB;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Submodule;
-using SharpGit2.Managed.Tree;
-using SharpGit2.Managed.Worktree;
+using SharpGit2.Config;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
+using SharpGit2.ReferenceDB;
+using SharpGit2.Remote;
+using SharpGit2.Submodule;
+using SharpGit2.Tree;
+using SharpGit2.Worktree;
 
 using TerraFX.Interop.Windows;
 
 using UnixSyscall = Mono.Unix.Native.Syscall;
 using StatMode = Mono.Unix.Native.FilePermissions;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public sealed partial class GitRepository
 {

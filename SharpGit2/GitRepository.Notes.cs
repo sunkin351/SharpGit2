@@ -2,9 +2,9 @@ using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
-using SharpGit2.Managed.Notes;
+using SharpGit2.Notes;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 // Notes.
 public partial class GitRepository

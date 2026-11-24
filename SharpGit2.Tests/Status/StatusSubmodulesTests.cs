@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Status;
-using SharpGit2.Managed.Tests.Submodule;
+using SharpGit2.Diff;
+using SharpGit2.Status;
+using SharpGit2.Tests.Submodule;
 
-namespace SharpGit2.Managed.Tests.Status;
+namespace SharpGit2.Tests.Status;
 
 /// <summary>
 /// The status of a superproject with submodules.

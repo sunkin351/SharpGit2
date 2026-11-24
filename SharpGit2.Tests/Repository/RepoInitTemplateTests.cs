@@ -1,9 +1,9 @@
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.Config;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.Repo;
+namespace SharpGit2.Tests.Repo;
 
 /// <summary>
 /// Repository templates when initializing. In the serialized collection: some tests set the global search path,

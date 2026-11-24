@@ -1,20 +1,20 @@
+namespace SharpGit2.Benchmarks;
+
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 
-using SharpGit2Benchmarks.LibGit2;
-using SharpGit2Benchmarks.LibGit2.Native;
+using SharpGit2.Benchmarks.LibGit2;
+using SharpGit2.Benchmarks.LibGit2.Native;
 
-using static SharpGit2Benchmarks.LibGit2.GitNativeApi;
+using static SharpGit2.Benchmarks.LibGit2.GitNativeApi;
 
-// SharpGit2.Managed has types with the same names as the native bindings
+// SharpGit2 has types with the same names as the native bindings
 // (GitDiffDelta, GitDiffOptionFlags, ...), so only import what is needed.
-using XDiff = SharpGit2.Managed.Diff.XDiff;
-using XDiffFlags = SharpGit2.Managed.Diff.XDiffFlags;
-
-namespace SharpGit2Benchmarks;
+using XDiff = SharpGit2.Diff.XDiff;
+using XDiffFlags = SharpGit2.Diff.XDiffFlags;
 
 /// <summary>
 /// Compares the managed diff algorithms with libgit2's on the same inputs.

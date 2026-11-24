@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Describe;
+using SharpGit2.Describe;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public partial class GitRepository
 {

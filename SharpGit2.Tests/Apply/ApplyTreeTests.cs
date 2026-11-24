@@ -1,7 +1,7 @@
-using static SharpGit2.Managed.Tests.Apply.ApplyHelpers;
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Apply.ApplyHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Apply;
+namespace SharpGit2.Tests.Apply;
 
 /// <summary>
 /// Tests applying a patch to a tree.

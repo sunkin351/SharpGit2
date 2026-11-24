@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// A stream that writes a blob, from <see cref="GitRepository.CreateBlobFromStream(string?)"/>: write the contents,

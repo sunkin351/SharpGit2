@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Config;
+using SharpGit2.Config;
 
-namespace SharpGit2.Managed.Tests.Config;
+namespace SharpGit2.Tests.Config;
 
 /// <summary>
 /// Stress tests for reading and writing config files.

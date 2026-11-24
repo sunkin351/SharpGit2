@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>What a fetch asks the remote for, passed to <see cref="Transport.GitTransport.NegotiateFetchAsync"/>.</summary>
 public struct GitFetchNegotiation

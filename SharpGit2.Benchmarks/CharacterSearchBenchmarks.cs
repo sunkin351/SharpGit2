@@ -1,12 +1,12 @@
+namespace SharpGit2.Benchmarks;
+
 using System;
 using System.Net.Http;
 using System.Threading.Tasks;
 
 using BenchmarkDotNet.Attributes;
 
-using SharpGit2.Managed;
-
-namespace SharpGit2Benchmarks;
+using SharpGit2;
 
 [SimpleJob]
 [DisassemblyDiagnoser]

@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Checkout;
+using SharpGit2.Checkout;
 
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Merge;
+namespace SharpGit2.Tests.Merge;
 
 /// <summary>
 /// Tests of octopus merges. HEAD is <c>t</c>.

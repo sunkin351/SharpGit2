@@ -1,10 +1,10 @@
 using System.Text;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Submodule;
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.Config;
+using SharpGit2.Submodule;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.Submodule;
+namespace SharpGit2.Tests.Submodule;
 
 /// <summary>
 /// The shared parts of the submodule tests. Paths are relative to <see cref="Root"/>.

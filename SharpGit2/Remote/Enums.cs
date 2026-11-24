@@ -1,6 +1,6 @@
 ﻿using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// Which HTTP redirects to follow (the <c>http.followRedirects</c> setting). Unset (0) uses the configuration.

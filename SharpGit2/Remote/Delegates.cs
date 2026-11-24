@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Remote.Push;
+using SharpGit2.Remote.Push;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// Push Network progress notification callback

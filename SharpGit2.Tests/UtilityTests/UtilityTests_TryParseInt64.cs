@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace SharpGit2.Managed.Tests.UtilityTests;
+namespace SharpGit2.Tests.UtilityTests;
 
 /// <summary>
 /// <c>Utilities.TryParseInt64</c> / <c>TryParseInt32</c>. Every case runs against both the UTF-16 and the UTF-8

@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Remote;
+using SharpGit2.Internal;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Clone;
+namespace SharpGit2.Tests.Network.Clone;
 
 /// <summary>
 /// Local clones: file:// and local path URLs, hardlinks and UNC paths. The UNC path tests are Windows only, so

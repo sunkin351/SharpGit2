@@ -1,6 +1,6 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 
-namespace SharpGit2.Managed.Submodule;
+namespace SharpGit2.Submodule;
 
 /// <summary>
 /// The submodules of a repository by name, filled by <see cref="GitSubmodules.Map"/>.

@@ -1,10 +1,10 @@
 using System.Text;
 
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Transport;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Transport;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Http;
+namespace SharpGit2.Tests.Network.Http;
 
 /// <summary>
 /// Base class for the tests that fetch from an in-process smart HTTP server: <c>git http-backend</c> serving a copy

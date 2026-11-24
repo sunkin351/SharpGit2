@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Hashing;
 
-namespace SharpGit2.Managed.ReferenceDB.RefTable;
+namespace SharpGit2.ReferenceDB.RefTable;
 
 /// <summary>Options for writing tables and adding them to a stack.</summary>
 internal sealed record ReftableWriteOptions

@@ -4,11 +4,11 @@ using System.Diagnostics.CodeAnalysis;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Describe;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Describe;
+using SharpGit2.ObjectDB;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>The type of a git object.</summary>
 [PublicAPI]

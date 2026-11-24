@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Remote;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Remote;
+namespace SharpGit2.Tests.Network.Remote;
 
 public class RemoteNameValidationTests
 {

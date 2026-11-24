@@ -2,9 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.ReferenceDB;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 public class ReferenceDatabaseTests
 {

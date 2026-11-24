@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Index;
+using SharpGit2.Checkout;
+using SharpGit2.Index;
 
-namespace SharpGit2.Managed.Tests.Index;
+namespace SharpGit2.Tests.Index;
 
 /// <summary>
 /// Tests of the resolve-undo (REUC) extension of the index.

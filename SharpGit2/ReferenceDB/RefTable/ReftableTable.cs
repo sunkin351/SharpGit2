@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Hashing;
 
-namespace SharpGit2.Managed.ReferenceDB.RefTable;
+namespace SharpGit2.ReferenceDB.RefTable;
 
 /// <summary>Where a block type's section and its index start.</summary>
 internal readonly record struct ReftableSectionOffsets(bool IsPresent, long Offset, long IndexOffset);

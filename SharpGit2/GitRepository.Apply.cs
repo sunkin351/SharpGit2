@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Apply;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Apply;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public partial class GitRepository
 {

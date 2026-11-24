@@ -9,11 +9,11 @@ using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
 using ValueCollections;
 
-namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
+namespace SharpGit2.ObjectDB.Backends.Pack;
 
 internal sealed unsafe class GitMultiPackIndexFile : IDisposable, IReadGated
 {

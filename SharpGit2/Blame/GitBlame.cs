@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Diff;
+using SharpGit2.Diff;
 
-namespace SharpGit2.Managed.Blame;
+namespace SharpGit2.Blame;
 
 /// <summary>
 /// Which commit last changed each line of a file (an "annotated history"), as hunks of consecutive lines. The history

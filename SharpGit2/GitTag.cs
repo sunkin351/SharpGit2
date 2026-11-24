@@ -3,7 +3,7 @@ using System.Text;
 
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>An annotated tag object: a name pointing to an object, with a tagger and a message.</summary>
 [PublicAPI]

@@ -2,7 +2,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
-namespace SharpGit2.Managed.Index;
+namespace SharpGit2.Index;
 
 // How the entries are stored:
 //

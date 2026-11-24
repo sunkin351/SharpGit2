@@ -2,9 +2,9 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 
-using SharpGit2.Managed.Tree;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Index;
+namespace SharpGit2.Index;
 
 /// <summary>
 /// The cached tree ids of the index's directories, stored in the TREE extension.

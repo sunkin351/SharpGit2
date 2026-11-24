@@ -1,8 +1,8 @@
+namespace SharpGit2.Benchmarks.LibGit2;
+
 using System.IO.Enumeration;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
-
-namespace SharpGit2Benchmarks.LibGit2;
 
 public static unsafe partial class GitNativeApi
 {

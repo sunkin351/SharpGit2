@@ -1,12 +1,12 @@
 using System.Text;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Merge;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Checkout;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Merge;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Merge;
+namespace SharpGit2.Tests.Merge;
 
 /// <summary>
 /// An index entry expected by a merge test. The mode is written with octal digits (100644); an empty id isn't compared.

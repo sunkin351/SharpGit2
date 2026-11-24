@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Objects;
+namespace SharpGit2.Tests.Objects;
 
 /// <summary>
 /// Object lookups for SHA-1 (<see cref="ObjectLookupSha1Tests"/>) and SHA-256

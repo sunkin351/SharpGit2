@@ -3,7 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 
-namespace SharpGit2.Managed.Tests.Network.Http;
+namespace SharpGit2.Tests.Network.Http;
 
 /// <summary>
 /// An in-process smart HTTP server: requests are answered by running <c>git http-backend</c> as a CGI program, so the

@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Stash;
-using SharpGit2.Managed.Status;
-using SharpGit2.Managed.Tests.Submodule;
+using SharpGit2.Stash;
+using SharpGit2.Status;
+using SharpGit2.Tests.Submodule;
 
-namespace SharpGit2.Managed.Tests.Stash;
+namespace SharpGit2.Tests.Stash;
 
 /// <summary>
 /// Stash tests with submodules, on the "submodules" fixture.

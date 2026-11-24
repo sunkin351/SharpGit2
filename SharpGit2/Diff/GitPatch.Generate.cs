@@ -4,14 +4,14 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Filter;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Submodule;
+using SharpGit2.Config;
+using SharpGit2.Filter;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
+using SharpGit2.Submodule;
 
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 // Generating patches
 public sealed partial class GitPatch

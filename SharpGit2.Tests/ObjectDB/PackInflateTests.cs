@@ -2,9 +2,9 @@ using System.Buffers;
 using System.IO.Compression;
 using System.Text;
 
-using SharpGit2.Managed.ObjectDB.Backends.Pack;
+using SharpGit2.ObjectDB.Backends.Pack;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Reading an object must inflate exactly the size its header states, from a zlib stream which ends properly.

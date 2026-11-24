@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
-namespace SharpGit2.Managed.Config.Backend;
+namespace SharpGit2.Config.Backend;
 
 internal sealed class GitConfigMemoryBackend : IGitConfigBackend
 {

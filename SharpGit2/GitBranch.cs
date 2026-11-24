@@ -3,9 +3,9 @@ using System.Diagnostics.CodeAnalysis;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.ReferenceDB;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// A branch: a reference under <c>refs/heads/</c> (<see cref="GitLocalBranch"/>) or <c>refs/remotes/</c>

@@ -1,6 +1,6 @@
 ﻿using System.Text.RegularExpressions;
 
-namespace SharpGit2.Managed.Config.Backend;
+namespace SharpGit2.Config.Backend;
 
 /// <summary>
 /// Stores the variables of one level of a <see cref="GitConfig"/>, added with <see cref="GitConfig.AddBackend"/>.

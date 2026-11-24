@@ -1,8 +1,8 @@
 using System.Collections;
 
-using SharpGit2.Managed.Stash;
+using SharpGit2.Stash;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 // Stashes: saving, applying and dropping the local changes kept in refs/stash.
 public partial class GitRepository

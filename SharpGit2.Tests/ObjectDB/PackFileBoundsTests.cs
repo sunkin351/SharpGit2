@@ -1,6 +1,6 @@
-using SharpGit2.Managed.ObjectDB.Backends.Pack;
+using SharpGit2.ObjectDB.Backends.Pack;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Offsets are read from the pack and its index, so they must be validated before they are used to read the mapping.

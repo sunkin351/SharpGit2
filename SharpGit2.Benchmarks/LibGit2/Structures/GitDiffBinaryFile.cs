@@ -1,4 +1,4 @@
-namespace SharpGit2Benchmarks.LibGit2.Native;
+namespace SharpGit2.Benchmarks.LibGit2.Native;
 
 /// <summary>
 /// The contents of one of the files in a binary diff

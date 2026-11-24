@@ -1,8 +1,8 @@
 ﻿using JetBrains.Annotations;
 
-using SharpGit2.Managed.Checkout;
+using SharpGit2.Checkout;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// Options for <see cref="GitRepository.CloneAsync"/>.

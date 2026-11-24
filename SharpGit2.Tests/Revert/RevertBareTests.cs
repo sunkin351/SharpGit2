@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Merge;
+using SharpGit2.Merge;
 
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Revert;
+namespace SharpGit2.Tests.Revert;
 
 /// <summary>
 /// Reverting commits in memory, plus mainline tests of the in-memory revert.

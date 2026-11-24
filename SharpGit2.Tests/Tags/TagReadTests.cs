@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Tree;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Tags;
+namespace SharpGit2.Tests.Tags;
 
 /// <summary>
 /// Reading, listing and peeling tags, and checking tag names.

@@ -2,13 +2,13 @@
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Attributes;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Attributes;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// Options for matching paths against a <see cref="GitPathspec"/>.

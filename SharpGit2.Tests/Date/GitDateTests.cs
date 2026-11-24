@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests.Date;
+namespace SharpGit2.Tests.Date;
 
 /// <summary>
 /// Date parsing tests: git's t0006-date.sh cases and others, in several time zones, at a fixed "now",

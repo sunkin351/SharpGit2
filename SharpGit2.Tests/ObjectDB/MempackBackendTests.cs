@@ -2,11 +2,11 @@ using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Tests.RefTable;
-using SharpGit2.Managed.Tree;
+using SharpGit2.ObjectDB;
+using SharpGit2.Tests.RefTable;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Tests of the mempack backend.

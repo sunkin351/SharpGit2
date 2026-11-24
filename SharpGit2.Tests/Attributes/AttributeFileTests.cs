@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Attributes;
+using SharpGit2.Attributes;
 
-namespace SharpGit2.Managed.Tests.Attributes;
+namespace SharpGit2.Tests.Attributes;
 
 /// <summary>
 /// The expected value of an attribute.

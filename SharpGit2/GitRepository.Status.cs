@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Status;
+using SharpGit2.Index;
+using SharpGit2.Status;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 // Status: the status of the files in the working directory, the index and HEAD.
 public partial class GitRepository

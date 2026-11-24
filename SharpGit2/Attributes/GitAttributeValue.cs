@@ -1,6 +1,6 @@
 ﻿using System.Diagnostics;
 
-namespace SharpGit2.Managed.Attributes;
+namespace SharpGit2.Attributes;
 
 /// <summary>
 /// The value of an attribute for a path: unspecified, set (<c>attr</c>), unset (<c>-attr</c>) or a string

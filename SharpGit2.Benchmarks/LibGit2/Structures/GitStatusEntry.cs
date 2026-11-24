@@ -1,6 +1,6 @@
 
 
-namespace SharpGit2Benchmarks.LibGit2.Native
+namespace SharpGit2.Benchmarks.LibGit2.Native
 {
     /// <summary>
     /// A status entry, providing the differences between the file as it exists in HEAD and the index,

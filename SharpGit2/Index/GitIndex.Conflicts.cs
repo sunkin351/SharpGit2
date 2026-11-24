@@ -1,6 +1,6 @@
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.Index;
+namespace SharpGit2.Index;
 
 /// <summary>
 /// The conflicting sides of a path: the entries at stages 1 (ancestor), 2 (ours) and 3 (theirs). A side that

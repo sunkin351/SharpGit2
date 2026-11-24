@@ -2,9 +2,9 @@ using System.Collections.Immutable;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Tests of the loose object backend.

@@ -1,20 +1,20 @@
+namespace SharpGit2.Benchmarks;
+
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 
-using SharpGit2Benchmarks.LibGit2;
+using SharpGit2.Benchmarks.LibGit2;
 
-using static SharpGit2Benchmarks.LibGit2.GitNativeApi;
+using static SharpGit2.Benchmarks.LibGit2.GitNativeApi;
 
-using ManagedMergeFile = SharpGit2.Managed.Merge.GitMergeFile;
-using ManagedMergeFileFlags = SharpGit2.Managed.Merge.GitMergeFileFlags;
-using ManagedMergeFileInput = SharpGit2.Managed.Merge.GitMergeFileInput;
-using ManagedMergeFileOptions = SharpGit2.Managed.Merge.GitMergeFileOptions;
-using NativeMergeFileFlags = SharpGit2Benchmarks.LibGit2.GitMergeFileFlags;
-using NativeMergeFileInput = SharpGit2Benchmarks.LibGit2.Native.GitMergeFileInput;
-using NativeMergeFileOptions = SharpGit2Benchmarks.LibGit2.Native.GitMergeFileOptions;
-using NativeMergeFileResult = SharpGit2Benchmarks.LibGit2.Native.GitMergeFileResult;
-
-namespace SharpGit2Benchmarks;
+using ManagedMergeFile = SharpGit2.Merge.GitMergeFile;
+using ManagedMergeFileFlags = SharpGit2.Merge.GitMergeFileFlags;
+using ManagedMergeFileInput = SharpGit2.Merge.GitMergeFileInput;
+using ManagedMergeFileOptions = SharpGit2.Merge.GitMergeFileOptions;
+using NativeMergeFileFlags = SharpGit2.Benchmarks.LibGit2.GitMergeFileFlags;
+using NativeMergeFileInput = SharpGit2.Benchmarks.LibGit2.Native.GitMergeFileInput;
+using NativeMergeFileOptions = SharpGit2.Benchmarks.LibGit2.Native.GitMergeFileOptions;
+using NativeMergeFileResult = SharpGit2.Benchmarks.LibGit2.Native.GitMergeFileResult;
 
 /// <summary>
 /// The inputs of a three-way file merge.

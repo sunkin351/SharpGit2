@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Merge;
+namespace SharpGit2.Tests.Merge;
 
 /// <summary>
 /// Conflict data for the merge tests.

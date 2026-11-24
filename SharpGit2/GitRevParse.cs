@@ -3,9 +3,9 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>Resolves revision specifications, like <c>git rev-parse</c>.</summary>
 public static partial class GitRevParse

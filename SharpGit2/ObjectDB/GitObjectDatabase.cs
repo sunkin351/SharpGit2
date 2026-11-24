@@ -12,14 +12,14 @@ using JetBrains.Annotations;
 
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.CommitGraph;
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Filter;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB.Backends.Loose;
-using SharpGit2.Managed.ObjectDB.Backends.Pack;
+using SharpGit2.CommitGraph;
+using SharpGit2.Config;
+using SharpGit2.Filter;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB.Backends.Loose;
+using SharpGit2.ObjectDB.Backends.Pack;
 
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 internal enum GitObjectDatabaseCapabilities
 {

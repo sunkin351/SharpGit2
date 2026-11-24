@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Submodule;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Checkout;
+using SharpGit2.Diff;
+using SharpGit2.Submodule;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Checkout;
+namespace SharpGit2.Tests.Checkout;
 
 /// <summary>
 /// Tests entries that change type between commits.

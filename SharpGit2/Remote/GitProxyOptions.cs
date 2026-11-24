@@ -1,6 +1,6 @@
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// How to connect through a proxy.

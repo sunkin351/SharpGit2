@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace SharpGit2.Managed.Tests.Objects;
+namespace SharpGit2.Tests.Objects;
 
 /// <summary>
 /// Object IDs: parsing, comparison, conversion, sizes and prefixes.

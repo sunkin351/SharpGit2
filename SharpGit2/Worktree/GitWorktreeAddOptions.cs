@@ -1,8 +1,8 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Checkout;
+using SharpGit2.Checkout;
 
-namespace SharpGit2.Managed.Worktree;
+namespace SharpGit2.Worktree;
 
 /// <summary>
 /// Options for <see cref="GitRepository.WorktreeCollection.Add"/>.

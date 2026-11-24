@@ -3,12 +3,12 @@ using System.IO.Enumeration;
 
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.Attributes;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Attributes;
+using SharpGit2.Index;
+using SharpGit2.ObjectDB;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /// <summary>
 /// The filesystem and working directory iterators.

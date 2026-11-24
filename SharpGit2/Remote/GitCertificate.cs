@@ -3,7 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// The decision of a certificate check callback.

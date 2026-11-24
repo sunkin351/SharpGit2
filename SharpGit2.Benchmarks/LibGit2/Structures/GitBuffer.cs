@@ -1,6 +1,6 @@
-using System.Diagnostics.CodeAnalysis;
+namespace SharpGit2.Benchmarks.LibGit2.Native;
 
-namespace SharpGit2Benchmarks.LibGit2.Native;
+using System.Diagnostics.CodeAnalysis;
 
 public unsafe struct GitBuffer
 {

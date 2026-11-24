@@ -1,15 +1,15 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Filter;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Submodule;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Config;
+using SharpGit2.Filter;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
+using SharpGit2.Submodule;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 // Generating diffs from iterators.
 public sealed partial class GitDiff

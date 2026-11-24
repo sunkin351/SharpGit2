@@ -8,11 +8,11 @@ using System.IO.Compression;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
 using ValueCollections;
 
-namespace SharpGit2.Managed.ObjectDB.Backends.Pack;
+namespace SharpGit2.ObjectDB.Backends.Pack;
 
 internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IReadGated
 {

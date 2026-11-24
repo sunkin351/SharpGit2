@@ -2,9 +2,9 @@ using System.Text;
 
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Loose objects. The objects are another implementation's own, byte for byte, in both hash algorithms.

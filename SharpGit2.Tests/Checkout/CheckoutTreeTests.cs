@@ -1,12 +1,12 @@
 using System.Diagnostics.Metrics;
 using System.Text;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Status;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Checkout;
+using SharpGit2.Index;
+using SharpGit2.Status;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Checkout;
+namespace SharpGit2.Tests.Checkout;
 
 /// <summary>
 /// Tests checking out a tree.

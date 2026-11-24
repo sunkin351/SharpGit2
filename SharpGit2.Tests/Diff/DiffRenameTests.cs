@@ -1,12 +1,12 @@
 using System.Text;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Checkout;
+using SharpGit2.Diff;
+using SharpGit2.Tree;
 
-using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
+using static SharpGit2.Tests.Diff.DiffHelpers;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// Tests of rename detection.

@@ -5,9 +5,9 @@ using System.Runtime.CompilerServices;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.ReferenceDB;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public partial class GitRepository
 {

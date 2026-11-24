@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Filter;
+namespace SharpGit2.Filter;
 
 /// <summary>Options for loading filters.</summary>
 public struct GitFilterOptions

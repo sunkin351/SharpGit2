@@ -1,11 +1,11 @@
 ﻿using System.Buffers;
 using System.Text;
 
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Transport;
-using SharpGit2.Managed.Remote.Transport.Smart;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Transport;
+using SharpGit2.Remote.Transport.Smart;
 
-namespace SharpGit2.Managed.Tests.Network;
+namespace SharpGit2.Tests.Network;
 
 /// <summary>
 /// Smart protocol parsing, driven through <see cref="GitSmartTransport"/> with a canned server response.

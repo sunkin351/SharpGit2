@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Tests.Network.Remote;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Checkout;
+using SharpGit2.Remote;
+using SharpGit2.Tests.Network.Remote;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Network.Clone;
+namespace SharpGit2.Tests.Network.Clone;
 
 /// <summary>
 /// Clones that need no network: local paths, bad URLs, existing directories and cleanup.

@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Index;
+using SharpGit2.Index;
 
-namespace SharpGit2.Managed.Tests.Index;
+namespace SharpGit2.Tests.Index;
 
 /// <summary>
 /// Tests of the file modes stored in the index, with and without core.filemode.

@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.Remote.Push;
+namespace SharpGit2.Remote.Push;
 
 /// <summary>
 /// Options for <see cref="GitRemote.PushAsync"/> and <see cref="GitRemote.UploadAsync"/>.

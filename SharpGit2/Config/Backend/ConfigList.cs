@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed.Config.Backend;
+﻿namespace SharpGit2.Config.Backend;
 
 internal sealed class ConfigListEntry : GitConfigEntry
 {

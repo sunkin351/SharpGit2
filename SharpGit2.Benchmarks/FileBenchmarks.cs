@@ -1,3 +1,5 @@
+namespace SharpGit2.Benchmarks;
+
 using System;
 using System.IO;
 
@@ -8,8 +10,6 @@ using Microsoft.Win32.SafeHandles;
 
 using Mono.Unix;
 using Mono.Unix.Native;
-
-namespace SharpGit2Benchmarks;
 
 [SimpleJob]
 [MemoryDiagnoser]

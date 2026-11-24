@@ -1,11 +1,11 @@
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Filter;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Filter;
+using SharpGit2.Index;
+using SharpGit2.ObjectDB;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /// <summary>
 /// The result of <see cref="GitReader.Read"/>.

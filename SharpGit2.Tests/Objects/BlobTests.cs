@@ -1,8 +1,8 @@
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Filter;
+using SharpGit2.Filter;
 
-namespace SharpGit2.Managed.Tests.Objects;
+namespace SharpGit2.Tests.Objects;
 
 /// <summary>
 /// Writing blobs from files in the working directory and elsewhere.

@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Security.Cryptography;
 
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 public sealed partial class GitDiff
 {

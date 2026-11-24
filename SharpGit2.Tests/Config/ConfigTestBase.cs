@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Config;
+using SharpGit2.Config;
 
-namespace SharpGit2.Managed.Tests.Config;
+namespace SharpGit2.Tests.Config;
 
 /// <summary>
 /// Shared helpers for the config tests. They copy fixtures and write files in a per-test temporary directory.

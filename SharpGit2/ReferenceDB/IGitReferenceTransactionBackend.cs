@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.ReferenceDB;
+namespace SharpGit2.ReferenceDB;
 
 /// <summary>
 /// A reference database backend whose transactions apply all their updates at once, instead of locking each

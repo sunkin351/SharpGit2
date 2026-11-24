@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// Tracing of what the library does, through <see cref="System.Diagnostics.Activity"/> instead of a trace callback.

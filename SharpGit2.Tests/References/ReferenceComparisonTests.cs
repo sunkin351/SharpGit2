@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.References;
+namespace SharpGit2.Tests.References;
 
 /// <summary>
 /// Comparing references.

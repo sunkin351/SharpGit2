@@ -1,13 +1,13 @@
+#pragma warning disable IDE1006, CA1401
+
+namespace SharpGit2.Benchmarks.LibGit2;
+
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 
-using SharpGit2Benchmarks.LibGit2.Marshalling;
-using SharpGit2Benchmarks.LibGit2.Native;
-
-#pragma warning disable IDE1006, CA1401
-
-namespace SharpGit2Benchmarks.LibGit2;
+using SharpGit2.Benchmarks.LibGit2.Marshalling;
+using SharpGit2.Benchmarks.LibGit2.Native;
 
 public static unsafe partial class GitNativeApi
 {    /// <summary>

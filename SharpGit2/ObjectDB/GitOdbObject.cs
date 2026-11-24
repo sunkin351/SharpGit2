@@ -2,7 +2,7 @@
 
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>An object read from the object database: its id, type and raw content.</summary>
 [PublicAPI]

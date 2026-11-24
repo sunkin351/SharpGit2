@@ -1,3 +1,5 @@
+namespace SharpGit2.Benchmarks;
+
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -5,12 +7,10 @@ using System.Text;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 
-using SharpGit2.Managed;
-using SharpGit2Benchmarks.LibGit2;
+using SharpGit2;
+using SharpGit2.Benchmarks.LibGit2;
 
-using GitReferenceFormat = SharpGit2.Managed.GitReferenceFormat;
-
-namespace SharpGit2Benchmarks;
+using GitReferenceFormat = SharpGit2.GitReferenceFormat;
 
 /// <summary>
 /// Managed reference/branch/tag/remote name validation and normalization vs native <c>git_reference_name_is_valid</c>,
@@ -199,7 +199,7 @@ public unsafe partial class ReferenceNamePrimitiveBenchmarks
     }
 
     [Benchmark, BenchmarkCategory("RemoteName")]
-    public bool Managed_RemoteName() => SharpGit2.Managed.Remote.GitRemote.IsValidRemoteName(this._remote);
+    public bool Managed_RemoteName() => SharpGit2.Remote.GitRemote.IsValidRemoteName(this._remote);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsValid(byte* name)

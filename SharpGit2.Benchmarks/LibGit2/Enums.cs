@@ -1,4 +1,4 @@
-namespace SharpGit2Benchmarks.LibGit2;
+namespace SharpGit2.Benchmarks.LibGit2;
 
 [Flags]
 public enum GitApplyFlags : uint

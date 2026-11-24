@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Merge;
+using SharpGit2.Checkout;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Merge;
 
-namespace SharpGit2.Managed.CherryPick;
+namespace SharpGit2.CherryPick;
 
 /// <summary>
 /// Cherry-pick support: the state of a cherry-pick in progress, and the merge of a commit onto HEAD.

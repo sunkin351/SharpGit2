@@ -9,7 +9,7 @@ Copyright (C) the libgit2 contributors. Licensed under the GNU General Public Li
 Exception (the terms reproduced in [LICENSE](LICENSE)). The list of contributors is in libgit2's `AUTHORS` file:
 <https://github.com/libgit2/libgit2/blob/main/AUTHORS>
 
-Most of `SharpGit2.Managed` and `SharpGit2.Managed.Tests` are modified versions of libgit2's sources and tests,
+Most of `SharpGit2` and `SharpGit2.Tests` are modified versions of libgit2's sources and tests,
 translated from C to C#. The files were changed by the SharpGit2 authors; the git history of this repository records
 what was changed and when.
 
@@ -18,11 +18,11 @@ what was changed and when.
 Copyright (C) 2003-2016 Davide Libenzi, Johannes E. Schindelin. Licensed under the GNU Lesser General Public License,
 version 2.1 or later ([LICENSES/LGPL-2.1.txt](LICENSES/LGPL-2.1.txt)), as included in libgit2 (`deps/xdiff`).
 
-Used in: `SharpGit2.Managed/Diff/XDiff*.cs`.
+Used in: `SharpGit2/Diff/XDiff*.cs`.
 
 ## xdiff histogram diff
 
-Used in: the histogram algorithm of `SharpGit2.Managed/Diff/XDiff.cs`.
+Used in: the histogram algorithm of `SharpGit2/Diff/XDiff.cs`.
 
 ```
 Copyright (C) 2010, Google Inc.
@@ -69,7 +69,7 @@ ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## reftable
 
-Used in: `SharpGit2.Managed/ReferenceDB/RefTable/`.
+Used in: `SharpGit2/ReferenceDB/RefTable/`.
 
 ```
 BSD License
@@ -109,7 +109,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Written by Rich $alz; modified by Wayne Davison. Released into the public domain.
 
-Used in: `SharpGit2.Managed/WildMatch.cs`.
+Used in: `SharpGit2/WildMatch.cs`.
 
 ## Test resources
 

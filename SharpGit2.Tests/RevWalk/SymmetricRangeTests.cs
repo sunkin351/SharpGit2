@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Tests.RefTable;
+using SharpGit2.Tests.RefTable;
 
-namespace SharpGit2.Managed.Tests.RevWalk;
+namespace SharpGit2.Tests.RevWalk;
 
 /// <summary>
 /// <see cref="GitRevWalk.PushRange"/> with symmetric differences ("a...b"), compared with <c>git rev-list a...b</c>.

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Merge;
+namespace SharpGit2.Merge;
 
 /// <summary>
 /// Which side resolves conflicting regions of a file.

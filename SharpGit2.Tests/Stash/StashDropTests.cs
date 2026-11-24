@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Stash;
+using SharpGit2.Stash;
 
-namespace SharpGit2.Managed.Tests.Stash;
+namespace SharpGit2.Tests.Stash;
 
 /// <summary>
 /// Stash drop tests. A missing stash is a <see cref="GitReferenceNotFoundException"/>.

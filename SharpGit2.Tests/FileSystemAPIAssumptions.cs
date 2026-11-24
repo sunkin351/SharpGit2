@@ -1,8 +1,8 @@
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 public class FileSystemAPIAssumptions
 {

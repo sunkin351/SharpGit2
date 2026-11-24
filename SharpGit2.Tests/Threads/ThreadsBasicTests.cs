@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Threads;
+namespace SharpGit2.Tests.Threads;
 
 /// <summary>
 /// Tests of the cache shared by threads. Setting an error on one thread and exiting a thread have no managed

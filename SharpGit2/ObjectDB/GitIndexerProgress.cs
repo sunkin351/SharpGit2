@@ -1,6 +1,6 @@
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>
 /// The progress of downloading and indexing a pack, updated as it goes.

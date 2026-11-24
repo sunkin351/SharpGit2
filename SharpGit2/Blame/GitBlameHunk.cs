@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Blame;
+namespace SharpGit2.Blame;
 
 /// <summary>
 /// A group of consecutive lines that were last changed by the same commit.

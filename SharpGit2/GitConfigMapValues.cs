@@ -1,6 +1,6 @@
 ﻿using JetBrains.Annotations;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// The integer values that mapped configuration settings are read as, for the settings that take a few keywords

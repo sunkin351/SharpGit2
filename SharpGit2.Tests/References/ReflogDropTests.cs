@@ -1,6 +1,6 @@
-using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.ReferenceDB;
 
-namespace SharpGit2.Managed.Tests.References;
+namespace SharpGit2.Tests.References;
 
 /// <summary>
 /// Dropping reflog entries.

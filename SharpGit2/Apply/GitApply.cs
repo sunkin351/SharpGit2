@@ -3,13 +3,13 @@ using System.IO.Compression;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Checkout;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Apply;
+namespace SharpGit2.Apply;
 
 /// <summary>
 /// Applies patches to file contents.

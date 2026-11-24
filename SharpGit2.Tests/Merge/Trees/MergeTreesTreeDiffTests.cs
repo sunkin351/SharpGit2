@@ -1,10 +1,10 @@
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Merge;
+using SharpGit2.Diff;
+using SharpGit2.Internal;
+using SharpGit2.Merge;
 
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Merge.Trees;
+namespace SharpGit2.Tests.Merge.Trees;
 
 /// <summary>
 /// Tests of the tree diff used by tree merges.

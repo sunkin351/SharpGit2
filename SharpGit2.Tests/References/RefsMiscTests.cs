@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Remote;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Tests.References;
+namespace SharpGit2.Tests.References;
 
 /// <summary>
 /// Reference operations that must fail gracefully rather than crash.

@@ -7,9 +7,9 @@ using CommunityToolkit.HighPerformance;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Filter;
+using SharpGit2.Filter;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// A blob object: the contents of a file (or the target of a symbolic link).

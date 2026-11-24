@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using System.Text;
 
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Tests.Network.Http;
+using SharpGit2.Index;
+using SharpGit2.Tests.Network.Http;
 
-namespace SharpGit2.Managed.Tests.Index;
+namespace SharpGit2.Tests.Index;
 
 /// <summary>
 /// Tests of index versions, plus checks that git itself reads what we write.

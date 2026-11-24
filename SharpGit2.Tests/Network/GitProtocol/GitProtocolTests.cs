@@ -2,13 +2,13 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Transport;
-using SharpGit2.Managed.Tests.Network.Http;
-using SharpGit2.Managed.Tests.RefTable;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Transport;
+using SharpGit2.Tests.Network.Http;
+using SharpGit2.Tests.RefTable;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Network.GitProtocol;
+namespace SharpGit2.Tests.Network.GitProtocol;
 
 /// <summary>
 /// The request that starts a git:// exchange.

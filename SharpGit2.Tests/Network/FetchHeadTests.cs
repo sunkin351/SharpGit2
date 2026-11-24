@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Remote;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Tests.Network;
+namespace SharpGit2.Tests.Network;
 
 /// <summary>
 /// Reading and writing FETCH_HEAD without a network: the entries, their merge flags, and the errors in

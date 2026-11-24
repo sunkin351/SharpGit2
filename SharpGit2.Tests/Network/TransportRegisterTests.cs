@@ -1,9 +1,9 @@
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Push;
-using SharpGit2.Managed.Remote.Transport;
+using SharpGit2.ObjectDB;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Push;
+using SharpGit2.Remote.Transport;
 
-namespace SharpGit2.Managed.Tests.Network;
+namespace SharpGit2.Tests.Network;
 
 /// <summary>
 /// The tests that register built-in schemes ("ssh", "bundle"): registration is process-wide, so they don't run in

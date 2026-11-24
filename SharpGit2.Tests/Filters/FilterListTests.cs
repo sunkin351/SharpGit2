@@ -1,11 +1,11 @@
 using System.Buffers;
 using System.Text;
 
-using SharpGit2.Managed.Attributes;
-using SharpGit2.Managed.Filter;
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.Attributes;
+using SharpGit2.Filter;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.Filters;
+namespace SharpGit2.Tests.Filters;
 
 /// <summary>
 /// A filter list made by hand (the internal constructor and <c>Add</c>) applied to a file of the work tree.

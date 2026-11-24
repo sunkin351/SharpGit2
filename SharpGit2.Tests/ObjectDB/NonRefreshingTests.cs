@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Without refresh support, every lookup asks the backend once.

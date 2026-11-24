@@ -1,9 +1,9 @@
-using SharpGit2.Managed.CommitGraph;
-using SharpGit2.Managed.Internal;
+using SharpGit2.CommitGraph;
+using SharpGit2.Internal;
 
-using static SharpGit2.Managed.CommitGraph.GitCommitListNode;
+using static SharpGit2.CommitGraph.GitCommitListNode;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// Commit graph queries, with the merge-base search they rely on. The public API is on <see cref="GitRepository"/>

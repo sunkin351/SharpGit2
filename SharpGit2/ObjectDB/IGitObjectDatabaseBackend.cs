@@ -3,7 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>Receives the progress of downloading and indexing a pack.</summary>
 /// <param name="stats">The progress so far.</param>

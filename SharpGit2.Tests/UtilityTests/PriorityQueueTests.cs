@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests.UtilityTests;
+namespace SharpGit2.Tests.UtilityTests;
 
 /// <summary>
 /// Tests of <c>GitPriorityQueue</c>. The fixed-size heap mode isn't implemented, so its tests are skipped.

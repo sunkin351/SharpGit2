@@ -1,4 +1,4 @@
-namespace SharpGit2Benchmarks.LibGit2
+namespace SharpGit2.Benchmarks.LibGit2
 {
     /// <summary>
     /// The information about object IDs to query in `git_odb_expand_ids`,

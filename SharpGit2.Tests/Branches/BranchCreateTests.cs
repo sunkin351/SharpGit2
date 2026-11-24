@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests.Branches;
+namespace SharpGit2.Tests.Branches;
 
 /// <summary>
 /// Tests creating branches.

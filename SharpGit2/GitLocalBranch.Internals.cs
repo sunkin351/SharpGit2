@@ -1,9 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Config;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public sealed partial class GitLocalBranch
 {

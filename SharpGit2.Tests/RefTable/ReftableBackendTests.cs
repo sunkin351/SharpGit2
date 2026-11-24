@@ -1,11 +1,11 @@
-using SharpGit2.Managed.ReferenceDB;
-using SharpGit2.Managed.ReferenceDB.RefTable;
-using SharpGit2.Managed.Tests.Config;
-using SharpGit2.Managed.Transaction;
+using SharpGit2.ReferenceDB;
+using SharpGit2.ReferenceDB.RefTable;
+using SharpGit2.Tests.Config;
+using SharpGit2.Transaction;
 
-using static SharpGit2.Managed.Tests.RefTable.ReftableTestHelpers;
+using static SharpGit2.Tests.RefTable.ReftableTestHelpers;
 
-namespace SharpGit2.Managed.Tests.RefTable;
+namespace SharpGit2.Tests.RefTable;
 
 /// <summary>
 /// The reftable reference backend and its git-style transactions, checked against the git CLI.

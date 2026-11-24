@@ -5,9 +5,9 @@ using CommunityToolkit.HighPerformance;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Remote;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.RefSpec;
+namespace SharpGit2.RefSpec;
 
 /// <summary>
 /// A refspec: which references a fetch or push transfers, and where to, like <c>+refs/heads/*:refs/remotes/origin/*</c>.

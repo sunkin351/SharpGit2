@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Submodule;
+namespace SharpGit2.Tests.Submodule;
 
 /// <summary>
 /// Values that look like command-line options are ignored, on the "submodule_simple" fixture.

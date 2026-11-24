@@ -1,11 +1,11 @@
 using System.Collections.Immutable;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ReferenceDB;
-using SharpGit2.Managed.ReferenceDB.RefTable;
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.ObjectDB;
+using SharpGit2.ReferenceDB;
+using SharpGit2.ReferenceDB.RefTable;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /// <summary>
 /// The repository format (<c>core.repositoryformatversion</c> and <c>extensions.*</c>) checked when a repository is

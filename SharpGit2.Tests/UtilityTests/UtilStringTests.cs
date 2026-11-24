@@ -1,10 +1,10 @@
 using System.Text;
 
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests.UtilityTests;
+namespace SharpGit2.Tests.UtilityTests;
 
 /// <summary>
 /// Tests of unquoting, percent decoding, text encodings, UTF-8 and conversions between encodings. Quoting is in

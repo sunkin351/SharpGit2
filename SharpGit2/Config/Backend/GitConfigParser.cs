@@ -5,9 +5,9 @@ using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Config.Backend;
+namespace SharpGit2.Config.Backend;
 
 internal sealed class GitConfigParser : GitParser
 {

@@ -8,10 +8,10 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Tree;
+using SharpGit2.ObjectDB;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public sealed partial class GitRepository
 {

@@ -2,7 +2,7 @@ using System.Collections;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
-namespace SharpGit2.Managed.Config.Backend;
+namespace SharpGit2.Config.Backend;
 
 internal class GitConfigSnapshotBackend
     : IGitConfigBackend

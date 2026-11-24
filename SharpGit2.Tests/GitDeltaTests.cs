@@ -1,6 +1,6 @@
 using CommunityToolkit.HighPerformance.Buffers;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /// <summary>
 /// Tests of <see cref="GitDelta"/>, including applying deltas and a base size header that shifts up to 63 places.

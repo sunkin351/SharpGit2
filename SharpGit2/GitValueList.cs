@@ -2,7 +2,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 internal struct GitValueList<T>
 {

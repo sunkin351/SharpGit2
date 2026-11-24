@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Config.Backend;
+using SharpGit2.Config;
+using SharpGit2.Config.Backend;
 
-namespace SharpGit2.Managed.Tests.Config;
+namespace SharpGit2.Tests.Config;
 
 /// <summary>
 /// Tests the in-memory configuration backend.

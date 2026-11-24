@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed.Attributes;
+﻿namespace SharpGit2.Attributes;
 
 [Flags]
 internal enum GitAttributeFNMatchFlags

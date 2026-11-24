@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Rebase;
+using SharpGit2.Rebase;
 
-namespace SharpGit2.Managed.Tests.Rebase;
+namespace SharpGit2.Tests.Rebase;
 
 /// <summary>
 /// The shared parts of the rebase tests, on a copy of the <c>rebase</c> fixture repository.

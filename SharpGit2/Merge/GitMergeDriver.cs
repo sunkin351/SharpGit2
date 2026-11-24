@@ -2,9 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Index;
+using SharpGit2.Index;
 
-namespace SharpGit2.Managed.Merge;
+namespace SharpGit2.Merge;
 
 /// <summary>
 /// The files a merge driver merges: the sides of a path that changed on both sides of a merge.

@@ -2,9 +2,9 @@ using System.Text;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Tree;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// An extra header of a new commit, written after the <c>committer</c> (and <c>encoding</c>) header as

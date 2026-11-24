@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Attributes;
+using SharpGit2.Attributes;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 // Ignore rules
 public partial class GitRepository

@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Merge;
+using SharpGit2.Merge;
 
-namespace SharpGit2.Managed.Tests.Merge;
+namespace SharpGit2.Tests.Merge;
 
 /// <summary>
 /// Tests of merge drivers. The drivers are registered process-wide, so these tests don't run in parallel with the

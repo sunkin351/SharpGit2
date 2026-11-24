@@ -1,10 +1,10 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.RefSpec;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Submodule;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.Checkout;
+using SharpGit2.RefSpec;
+using SharpGit2.Remote;
+using SharpGit2.Submodule;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Submodule;
+namespace SharpGit2.Tests.Submodule;
 
 /// <summary>
 /// Submodule update, and the pointer to a submodule during its creation.

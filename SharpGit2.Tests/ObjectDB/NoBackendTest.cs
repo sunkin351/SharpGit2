@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.Config;
+using SharpGit2.ObjectDB;
+using SharpGit2.ReferenceDB;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Object lookups when the database has no backends.

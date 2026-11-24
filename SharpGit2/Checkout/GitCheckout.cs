@@ -1,14 +1,14 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
-using SharpGit2.Managed.Attributes;
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Attributes;
+using SharpGit2.Config;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Checkout;
+namespace SharpGit2.Checkout;
 
 /// <summary>
 /// A checkout in progress. The public entry points are in GitRepository.Checkout.cs.

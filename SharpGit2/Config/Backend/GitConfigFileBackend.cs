@@ -9,13 +9,13 @@ using System.Text.RegularExpressions;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ReferenceDB;
-using SharpGit2.Managed.ReferenceDB.RefTable;
+using SharpGit2.Internal;
+using SharpGit2.ReferenceDB;
+using SharpGit2.ReferenceDB.RefTable;
 
 // ReSharper disable InconsistentlySynchronizedField
 
-namespace SharpGit2.Managed.Config.Backend;
+namespace SharpGit2.Config.Backend;
 
 internal sealed class GitConfigFileBackend : IGitConfigBackend
 {

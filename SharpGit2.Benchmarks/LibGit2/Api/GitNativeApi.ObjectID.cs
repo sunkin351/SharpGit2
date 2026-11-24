@@ -1,9 +1,9 @@
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-
 #pragma warning disable IDE1006, CA1401
 
-namespace SharpGit2Benchmarks.LibGit2;
+namespace SharpGit2.Benchmarks.LibGit2;
+
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 public static unsafe partial class GitNativeApi
 {

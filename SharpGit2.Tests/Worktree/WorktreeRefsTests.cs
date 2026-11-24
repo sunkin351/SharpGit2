@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Worktree;
+using SharpGit2.Worktree;
 
-namespace SharpGit2.Managed.Tests.Worktree;
+namespace SharpGit2.Tests.Worktree;
 
 /// <summary>
 /// Refs of linked worktrees.

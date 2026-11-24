@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /// <summary>
 /// Each case of git's t3070-wildmatch.sh (git 2.22.0) is checked as wildmatch

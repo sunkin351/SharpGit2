@@ -1,11 +1,11 @@
+namespace SharpGit2.Benchmarks.LibGit2.Marshalling;
+
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Text;
 
-using SharpGit2Benchmarks.LibGit2.Native;
-
-namespace SharpGit2Benchmarks.LibGit2.Marshalling;
+using SharpGit2.Benchmarks.LibGit2.Native;
 
 [CustomMarshaller(typeof(string[]), MarshalMode.ManagedToUnmanagedIn, typeof(ManagedToUnmanagedIn))]
 [CustomMarshaller(typeof(ReadOnlySpan<string>), MarshalMode.ManagedToUnmanagedIn, typeof(ManagedToUnmanagedIn))]

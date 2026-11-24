@@ -1,10 +1,10 @@
 using System.Text;
 
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Push;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Push;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Network.Remote;
+namespace SharpGit2.Tests.Network.Remote;
 
 /// <summary>
 /// Local pushes from an empty repository into a copy of testrepo.git.

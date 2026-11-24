@@ -1,7 +1,7 @@
+namespace SharpGit2.Benchmarks;
+
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Filters;
-
-namespace SharpGit2Benchmarks;
 
 /// <summary>
 /// Marks a benchmark as only runnable on non-Windows platforms. Requires <see cref="UnixOnlyConfig"/> on the class.

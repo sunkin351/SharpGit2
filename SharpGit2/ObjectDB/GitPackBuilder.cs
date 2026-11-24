@@ -9,10 +9,10 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Config;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>
 /// The stage a <see cref="GitPackBuilder"/> reports progress for.

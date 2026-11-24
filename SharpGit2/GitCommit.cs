@@ -8,11 +8,11 @@ using System.Text.Unicode;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Tree;
+using SharpGit2.Tree;
 
 using ValueCollections;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>A commit object: a snapshot of a tree, with its parents, author, committer and message.</summary>
 [PublicAPI]

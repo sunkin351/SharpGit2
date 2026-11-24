@@ -7,11 +7,11 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 // Creating commits.
 public partial class GitRepository

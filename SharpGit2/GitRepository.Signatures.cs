@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Config;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 // Default signatures, from the configuration and the environment.
 public partial class GitRepository

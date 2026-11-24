@@ -2,12 +2,12 @@ using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Apply;
-using SharpGit2.Managed.Diff;
+using SharpGit2.Apply;
+using SharpGit2.Diff;
 
-using static SharpGit2.Managed.Tests.Diff.PatchCommon;
+using static SharpGit2.Tests.Diff.PatchCommon;
 
-namespace SharpGit2.Managed.Tests.Apply;
+namespace SharpGit2.Tests.Apply;
 
 /// <summary>
 /// Tests patches generated from buffers and applied back to the old buffer.

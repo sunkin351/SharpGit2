@@ -1,7 +1,7 @@
-﻿using SharpGit2.Managed.CommitGraph;
-using SharpGit2.Managed.ObjectDB;
+﻿using SharpGit2.CommitGraph;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.Graph;
+namespace SharpGit2.Tests.Graph;
 
 /// <summary>
 /// More <see cref="GitCommitGraphWriter"/> tests than <see cref="CommitGraphTests.Writer"/>. The expected files were

@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Status;
+using SharpGit2.Index;
+using SharpGit2.ObjectDB;
+using SharpGit2.Status;
 
-namespace SharpGit2.Managed.Tests.Status;
+namespace SharpGit2.Tests.Status;
 
 /// <summary>
 /// Worktree initialization status tests. The repositories are made in the sandbox.

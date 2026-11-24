@@ -1,4 +1,4 @@
-namespace SharpGit2Benchmarks.LibGit2.Native;
+namespace SharpGit2.Benchmarks.LibGit2.Native;
 
 /// <summary>
 /// An array of commits returned from the library

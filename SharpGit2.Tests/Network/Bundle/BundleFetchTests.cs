@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.Remote;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Bundle;
+namespace SharpGit2.Tests.Network.Bundle;
 
 /// <summary>
 /// Fetches from bundle files. A progress callback cancels the fetch by throwing.

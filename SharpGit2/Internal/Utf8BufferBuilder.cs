@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 internal ref struct Utf8BufferBuilder(IBufferWriter<byte> bufferWriter)
 {

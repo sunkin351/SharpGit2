@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /// <summary>
 /// The modification time, size and inode of a file, to notice when it was replaced.

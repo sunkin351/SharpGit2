@@ -1,8 +1,8 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Diff;
+using SharpGit2.Diff;
 
-namespace SharpGit2.Managed.Apply;
+namespace SharpGit2.Apply;
 
 /// <summary>
 /// Where <see cref="GitRepository.Apply"/> applies a diff.

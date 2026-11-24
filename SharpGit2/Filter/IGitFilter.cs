@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Attributes;
+using SharpGit2.Attributes;
 
-namespace SharpGit2.Managed.Filter;
+namespace SharpGit2.Filter;
 
 /// <summary>
 /// A filter transforming file content between the object database and the working directory, registered with

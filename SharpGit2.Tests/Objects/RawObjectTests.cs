@@ -1,10 +1,10 @@
 using System.IO.Compression;
 using System.Text;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Tests.ObjectDB;
+using SharpGit2.ObjectDB;
+using SharpGit2.Tests.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.Objects;
+namespace SharpGit2.Tests.Objects;
 
 /// <summary>
 /// Hashing, writing and type names of raw objects. The raw test objects are the SHA-1 objects of

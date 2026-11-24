@@ -9,7 +9,7 @@ using System.Text;
 
 using Microsoft.IO;
 
-namespace SharpGit2.Managed.Remote.Transport;
+namespace SharpGit2.Remote.Transport;
 
 /// <summary>
 /// Authentication schemes a server offered in its challenge.

@@ -4,14 +4,14 @@ using System.Runtime.CompilerServices;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.RefSpec;
-using SharpGit2.Managed.Remote.Push;
-using SharpGit2.Managed.Remote.Transport;
+using SharpGit2.Config;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
+using SharpGit2.RefSpec;
+using SharpGit2.Remote.Push;
+using SharpGit2.Remote.Transport;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>Which tags a fetch downloads (the <c>remote.&lt;name&gt;.tagOpt</c> setting).</summary>
 public enum GitRemoteAutoTagOption

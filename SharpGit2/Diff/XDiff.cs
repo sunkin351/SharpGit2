@@ -9,7 +9,7 @@ using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Text.RegularExpressions;
 
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 [Flags]
 internal enum XDiffFlags

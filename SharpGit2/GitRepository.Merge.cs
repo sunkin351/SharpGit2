@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Merge;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Checkout;
+using SharpGit2.Index;
+using SharpGit2.Merge;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 // Merge operations (public API).
 public sealed partial class GitRepository

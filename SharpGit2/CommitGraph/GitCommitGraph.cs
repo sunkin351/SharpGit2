@@ -2,9 +2,9 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.CommitGraph;
+namespace SharpGit2.CommitGraph;
 
 /// <summary>
 /// The commit-graph of an object directory: precomputed commit metadata that speeds up revision walks. Like git, this

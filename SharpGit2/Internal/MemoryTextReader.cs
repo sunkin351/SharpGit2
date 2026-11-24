@@ -1,7 +1,7 @@
 ﻿using System.Buffers;
 using System.Diagnostics;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 internal sealed class MemoryTextReader(ReadOnlyMemory<char> buffer) : TextReader
 {

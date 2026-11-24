@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.References;
+namespace SharpGit2.Tests.References;
 
 /// <summary>
 /// Reading references. The fixture is opened in place (so it's always a files repository); nothing is written to it.

@@ -1,6 +1,6 @@
-﻿using SharpGit2.Managed.Config.Backend;
+﻿using SharpGit2.Config.Backend;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 public class ParsingTests
 {

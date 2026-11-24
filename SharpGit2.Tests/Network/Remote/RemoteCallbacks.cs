@@ -1,10 +1,10 @@
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.RefSpec;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Push;
-using SharpGit2.Managed.Remote.Transport;
+using SharpGit2.ObjectDB;
+using SharpGit2.RefSpec;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Push;
+using SharpGit2.Remote.Transport;
 
-namespace SharpGit2.Managed.Tests.Network.Remote;
+namespace SharpGit2.Tests.Network.Remote;
 
 public class RemoteCallbacks : IGitRemoteCallbacks
 {

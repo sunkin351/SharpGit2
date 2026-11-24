@@ -2,12 +2,12 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 
-using SharpGit2.Managed.CommitGraph;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Status;
+using SharpGit2.CommitGraph;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
+using SharpGit2.Status;
 
-namespace SharpGit2.Managed.Describe;
+namespace SharpGit2.Describe;
 
 /// <summary>Which references can describe a commit.</summary>
 public enum GitDescribeStrategy

@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Checkout;
+using SharpGit2.Checkout;
 
-namespace SharpGit2.Managed.Tests.Checkout;
+namespace SharpGit2.Tests.Checkout;
 
 /// <summary>
 /// Tests checking out HEAD. The test for an unborn HEAD is in <see cref="CheckoutOptionsTests"/>.

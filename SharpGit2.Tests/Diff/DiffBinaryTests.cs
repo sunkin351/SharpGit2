@@ -1,10 +1,10 @@
 using System.Text;
 
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Diff;
+using SharpGit2.Internal;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// Tests of binary patches: the patch text, and the binary data it's made from (its type, inflated length

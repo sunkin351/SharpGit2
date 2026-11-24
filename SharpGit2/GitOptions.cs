@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// Library wide options that affect all library usage.
@@ -10,7 +10,7 @@ public static class GitOptions
     #region Test Infrastructure
 
     /// <summary>
-    /// Allows individual tests (in the SharpGit2.Managed.Tests project)
+    /// Allows individual tests (in the SharpGit2.Tests project)
     /// to override options for their specific flow of execution
     /// </summary>
     /// <remarks>

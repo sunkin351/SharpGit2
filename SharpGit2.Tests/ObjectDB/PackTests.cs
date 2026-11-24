@@ -1,12 +1,12 @@
 using System.Text;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ObjectDB.Backends.Pack;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Tests.Config;
-using SharpGit2.Managed.Tree;
+using SharpGit2.ObjectDB;
+using SharpGit2.ObjectDB.Backends.Pack;
+using SharpGit2.Remote;
+using SharpGit2.Tests.Config;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// A walk through history in sixteen packs reads all of them. The memory window file limits aren't supported,

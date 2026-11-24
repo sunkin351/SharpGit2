@@ -1,8 +1,8 @@
 using System.Runtime.ExceptionServices;
 
-using SharpGit2.Managed.Remote.Push;
+using SharpGit2.Remote.Push;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// Pushing: uploading the references and objects, and updating the remote-tracking references.

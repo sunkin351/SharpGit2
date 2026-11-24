@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.Tags;
+namespace SharpGit2.Tests.Tags;
 
 /// <summary>
 /// Tests for writing tags: annotated tags, lightweight tags, and a tag object written from its raw bytes.

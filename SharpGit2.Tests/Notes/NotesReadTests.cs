@@ -1,11 +1,11 @@
 using System.Text;
 
-using SharpGit2.Managed.Notes;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Notes;
+using SharpGit2.Tree;
 
 using Xunit.Sdk;
 
-namespace SharpGit2.Managed.Tests.Notes;
+namespace SharpGit2.Tests.Notes;
 
 /// <summary>
 /// The reading side of the notes tests (the ones that don't create notes first), plus tests of the read API and of

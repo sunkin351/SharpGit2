@@ -1,8 +1,8 @@
-using SharpGit2.Managed.RefSpec;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.RefSpec;
+using SharpGit2.Remote;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network;
+namespace SharpGit2.Tests.Network;
 
 /// <summary>
 /// Fetches from a local repository: refspecs, pruning, tags, mirrors and progress reporting.

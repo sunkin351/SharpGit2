@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Submodule;
+namespace SharpGit2.Tests.Submodule;
 
 /// <summary>
 /// The submodule APIs on a repository without submodules ("status").

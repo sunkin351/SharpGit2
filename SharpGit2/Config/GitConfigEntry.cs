@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed.Config;
+﻿namespace SharpGit2.Config;
 
 /// <summary>A configuration variable read from a backend.</summary>
 public class GitConfigEntry

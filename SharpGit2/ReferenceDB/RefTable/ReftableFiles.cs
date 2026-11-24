@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace SharpGit2.Managed.ReferenceDB.RefTable;
+namespace SharpGit2.ReferenceDB.RefTable;
 
 /// <summary>
 /// A lock on a file, held by exclusively creating "&lt;path&gt;.lock".

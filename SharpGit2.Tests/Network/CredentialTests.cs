@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Remote;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Tests.Network;
+namespace SharpGit2.Tests.Network;
 
 /// <summary>
 /// Tests of the stock user name and password credential: <see cref="GitUserPassCredential.FromRequest"/> and

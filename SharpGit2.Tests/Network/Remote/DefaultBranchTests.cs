@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Remote;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Remote;
+namespace SharpGit2.Tests.Network.Remote;
 
 /// <summary>
 /// Choosing a remote's default branch: HEAD's branch, the initial branch, and detached or unborn HEADs.

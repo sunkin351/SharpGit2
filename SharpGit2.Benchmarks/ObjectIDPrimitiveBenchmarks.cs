@@ -1,3 +1,5 @@
+namespace SharpGit2.Benchmarks;
+
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -5,14 +7,12 @@ using System.Text;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 
-using SharpGit2.Managed;
-using SharpGit2Benchmarks.LibGit2;
+using SharpGit2;
+using SharpGit2.Benchmarks.LibGit2;
 
-using GitObjectIDType = SharpGit2.Managed.GitObjectIDType;
-using NativeObjectID = SharpGit2Benchmarks.LibGit2.GitObjectID;
-using ManagedObjectID = SharpGit2.Managed.GitObjectID;
-
-namespace SharpGit2Benchmarks;
+using GitObjectIDType = SharpGit2.GitObjectIDType;
+using NativeObjectID = SharpGit2.Benchmarks.LibGit2.GitObjectID;
+using ManagedObjectID = SharpGit2.GitObjectID;
 
 /// <summary>
 /// Managed <see cref="ManagedObjectID"/> primitives vs native <c>git_oid_*</c> (SHA-1, as the native binaries are

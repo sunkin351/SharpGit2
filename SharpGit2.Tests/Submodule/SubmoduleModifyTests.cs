@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Submodule;
+using SharpGit2.Submodule;
 
-namespace SharpGit2.Managed.Tests.Submodule;
+namespace SharpGit2.Tests.Submodule;
 
 /// <summary>
 /// Init, sync and the setters, on the "submod2" fixture.

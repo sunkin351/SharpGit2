@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Reflection.Emit;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 public abstract class SharpGit2BasicTests
 {

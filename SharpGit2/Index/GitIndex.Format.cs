@@ -5,11 +5,11 @@ using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
 using StatMode = Mono.Unix.Native.FilePermissions;
 
-namespace SharpGit2.Managed.Index;
+namespace SharpGit2.Index;
 
 // The index file format: https://git-scm.com/docs/index-format
 public sealed partial class GitIndex

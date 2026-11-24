@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Submodule;
+using SharpGit2.Submodule;
 
-namespace SharpGit2.Managed.Tests.Submodule;
+namespace SharpGit2.Tests.Submodule;
 
 /// <summary>
 /// Submodule names and paths that would escape the repository, on the "submodule_simple" fixture.

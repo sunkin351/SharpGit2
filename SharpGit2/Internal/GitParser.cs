@@ -1,6 +1,6 @@
 ﻿using System.Diagnostics;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 internal class GitParser : IDisposable
 {

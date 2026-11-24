@@ -1,11 +1,11 @@
 using System.Buffers;
 using System.Text;
 
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.ObjectDB;
 
-using static SharpGit2.Managed.Tests.Commit.CommitCreateTests;
+using static SharpGit2.Tests.Commit.CommitCreateTests;
 
-namespace SharpGit2.Managed.Tests.Commit;
+namespace SharpGit2.Tests.Commit;
 
 /// <summary>
 /// Tests the signed commit buffers and their signatures: building a buffer, attaching a signature, and extracting the

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.References;
+namespace SharpGit2.Tests.References;
 
 /// <summary>
 /// Creating references. The fsync tests aren't covered, as they count calls to an internal fsync wrapper.

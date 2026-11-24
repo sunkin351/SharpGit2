@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
 using Xunit.Sdk;
 
-namespace SharpGit2.Managed.Tests.Threads;
+namespace SharpGit2.Tests.Threads;
 
 /// <summary>
 /// Walks the working directory and the repository from several threads at once,

@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Index;
+using SharpGit2.Index;
 
-namespace SharpGit2.Managed.Tests.Index;
+namespace SharpGit2.Tests.Index;
 
 /// <summary>
 /// Tests of conflicts in the index.

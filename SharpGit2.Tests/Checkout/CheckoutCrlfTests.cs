@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Checkout;
+using SharpGit2.Checkout;
 
-namespace SharpGit2.Managed.Tests.Checkout;
+namespace SharpGit2.Tests.Checkout;
 
 /// <summary>
 /// Tests checkout with CRLF line ending conversion.

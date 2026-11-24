@@ -2,13 +2,13 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Push;
-using SharpGit2.Managed.Remote.Transport;
-using SharpGit2.Managed.Tests.Network.Http;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Push;
+using SharpGit2.Remote.Transport;
+using SharpGit2.Tests.Network.Http;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Push;
+namespace SharpGit2.Tests.Network.Push;
 
 /// <summary>
 /// The online push tests over smart HTTP, against an in-process <c>git http-backend</c>

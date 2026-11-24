@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace SharpGit2.Managed.Tests.Objects;
+namespace SharpGit2.Tests.Objects;
 
 /// <summary>
 /// Parsing commits. The contents are parsed into an unattached <see cref="GitCommit"/>, a commit that isn't in any

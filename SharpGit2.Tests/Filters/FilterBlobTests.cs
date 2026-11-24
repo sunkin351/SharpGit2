@@ -1,9 +1,9 @@
 using System.Buffers;
 using System.Text;
 
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.Filters;
+namespace SharpGit2.Tests.Filters;
 
 /// <summary>
 /// The content of the files in the crlf fixture.

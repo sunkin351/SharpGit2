@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /// <summary>
 /// A binary min-heap ordered by a comparison, where the smallest item (comparison &lt; 0) comes out first. Without a

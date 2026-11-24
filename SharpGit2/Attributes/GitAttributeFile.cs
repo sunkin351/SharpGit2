@@ -1,11 +1,11 @@
 ﻿using System.Runtime.CompilerServices;
 using System.Text;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Config;
+using SharpGit2.Internal;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Attributes;
+namespace SharpGit2.Attributes;
 
 /// <summary>Where attributes are read from when looking them up.</summary>
 [Flags]

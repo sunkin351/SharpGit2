@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Reset;
+namespace SharpGit2.Tests.Reset;
 
 /// <summary>
 /// Soft resets.

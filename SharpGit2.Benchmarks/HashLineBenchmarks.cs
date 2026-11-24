@@ -1,11 +1,11 @@
+namespace SharpGit2.Benchmarks;
+
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Diagnostics.dotTrace;
 
-using SharpGit2.Managed.Diff;
+using SharpGit2.Diff;
 
-using SharpGit2Benchmarks;
-
-namespace SharpGit2.Managed.Benchmarks;
+using SharpGit2.Benchmarks;
 
 [SimpleJob]
 [DotTraceDiagnoser]

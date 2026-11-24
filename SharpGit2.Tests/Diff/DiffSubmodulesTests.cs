@@ -1,11 +1,11 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Submodule;
-using SharpGit2.Managed.Tests.Submodule;
+using SharpGit2.Config;
+using SharpGit2.Diff;
+using SharpGit2.Submodule;
+using SharpGit2.Tests.Submodule;
 
-using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
+using static SharpGit2.Tests.Diff.DiffHelpers;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// Tests of diffs with submodules, and the <c>submodules</c> test of workdir diffs.

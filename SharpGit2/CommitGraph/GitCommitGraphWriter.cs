@@ -5,10 +5,10 @@ using System.Security.Cryptography;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB.Backends.Pack;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB.Backends.Pack;
 
-namespace SharpGit2.Managed.CommitGraph;
+namespace SharpGit2.CommitGraph;
 
 /// <summary>
 /// How new commits are added to an existing commit-graph chain.

@@ -2,7 +2,7 @@ using System.Net;
 
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// The kinds of credential a server accepts.

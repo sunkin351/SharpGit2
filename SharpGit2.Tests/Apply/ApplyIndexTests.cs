@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Apply;
+using SharpGit2.Apply;
 
-using static SharpGit2.Managed.Tests.Apply.ApplyHelpers;
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Apply.ApplyHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Apply;
+namespace SharpGit2.Tests.Apply;
 
 /// <summary>
 /// Tests applying a patch to the index (<see cref="GitApplyLocation.Index"/>).

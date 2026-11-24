@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Diff;
+using SharpGit2.Diff;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// Tests of creating emails from commits and diffs, through <see cref="GitEmail.CreateFromDiff"/>.

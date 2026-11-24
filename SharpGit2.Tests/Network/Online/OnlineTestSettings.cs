@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Network.Online;
+namespace SharpGit2.Tests.Network.Online;
 
 /// <summary>
 /// Settings for the tests that talk to a real git server (a local Forgejo/Gitea instance). Each value is read from
@@ -131,7 +131,7 @@ internal static class OnlineTestSettings
             return values;
         }
 
-        // Same layout as the fixtures: the tests run in {repository}/SharpGit2.Managed.Tests/bin/{configuration}/{tfm}
+        // Same layout as the fixtures: the tests run in {repository}/SharpGit2.Tests/bin/{configuration}/{tfm}
         string directory = Path.GetFullPath("../../../../.test-settings", Environment.CurrentDirectory);
 
         if (Directory.Exists(directory))

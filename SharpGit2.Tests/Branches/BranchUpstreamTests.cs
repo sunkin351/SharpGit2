@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Remote;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Tests.Branches;
+namespace SharpGit2.Tests.Branches;
 
 /// <summary>
 /// Tests the upstream of branches, the upstream name, and the remote of a branch.

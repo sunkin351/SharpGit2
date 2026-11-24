@@ -3,9 +3,9 @@ using System.Diagnostics;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Attributes;
+using SharpGit2.Attributes;
 
-namespace SharpGit2.Managed.Filter;
+namespace SharpGit2.Filter;
 
 /// <summary>
 /// The built-in <c>ident</c> filter: expands <c>$Id$</c> to <c>$Id: &lt;blob id&gt; $</c> in the working directory,

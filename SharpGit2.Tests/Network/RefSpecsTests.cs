@@ -1,7 +1,7 @@
-using SharpGit2.Managed.RefSpec;
-using SharpGit2.Managed.Remote;
+using SharpGit2.RefSpec;
+using SharpGit2.Remote;
 
-namespace SharpGit2.Managed.Tests.Network;
+namespace SharpGit2.Tests.Network;
 
 /// <summary>
 /// Parsing, transforming and matching refspecs.

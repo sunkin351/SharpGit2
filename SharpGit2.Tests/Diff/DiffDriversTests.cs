@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Diff;
+using SharpGit2.Diff;
 
-using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
+using static SharpGit2.Tests.Diff.DiffHelpers;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// Tests of diff drivers and of the patterns of the built-in drivers.

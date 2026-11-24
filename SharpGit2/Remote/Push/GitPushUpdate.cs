@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Remote.Push;
+namespace SharpGit2.Remote.Push;
 
 /// <summary>
 /// An update that a push is about to make on the remote.

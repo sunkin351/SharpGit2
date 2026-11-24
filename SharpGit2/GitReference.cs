@@ -10,11 +10,11 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.Config;
+using SharpGit2.Internal;
+using SharpGit2.ReferenceDB;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>The kind of a reference.</summary>
 public enum GitReferenceType

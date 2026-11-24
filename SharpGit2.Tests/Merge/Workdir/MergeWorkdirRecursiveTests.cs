@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Merge;
+using SharpGit2.Checkout;
+using SharpGit2.Merge;
 
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Merge.Workdir;
+namespace SharpGit2.Tests.Merge.Workdir;
 
 /// <summary>
 /// Tests of recursive merges in a work directory.

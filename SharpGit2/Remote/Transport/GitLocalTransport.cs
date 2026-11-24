@@ -1,9 +1,9 @@
 using System.Globalization;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Remote.Push;
+using SharpGit2.ObjectDB;
+using SharpGit2.Remote.Push;
 
-namespace SharpGit2.Managed.Remote.Transport;
+namespace SharpGit2.Remote.Transport;
 
 /// <summary>
 /// Talks directly to a repository on the local file system.

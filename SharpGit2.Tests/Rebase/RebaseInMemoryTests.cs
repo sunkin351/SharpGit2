@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Rebase;
+using SharpGit2.Index;
+using SharpGit2.Rebase;
 
-namespace SharpGit2.Managed.Tests.Rebase;
+namespace SharpGit2.Tests.Rebase;
 
 /// <summary>
 /// In-memory rebases, plus tests of further behaviour.

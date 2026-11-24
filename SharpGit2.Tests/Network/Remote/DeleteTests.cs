@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Network.Remote;
+namespace SharpGit2.Tests.Network.Remote;
 
 /// <summary>
 /// Deleting a remote removes its remote-tracking branches, its configuration and the upstreams of its branches.

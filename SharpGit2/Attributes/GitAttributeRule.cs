@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Attributes;
+namespace SharpGit2.Attributes;
 
 /// <summary>
 /// A pattern and the attributes it sets. Ignore rules only use the pattern.

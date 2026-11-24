@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed.Tests;
+﻿namespace SharpGit2.Tests;
 
 /// <summary>
 /// Additional wildmatch cases. Where they disagreed with git (see <see cref="WildMatchNativeTests"/>, git's

@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Diff;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// Expected counts of a diff: its files, and its hunks and lines with patches.

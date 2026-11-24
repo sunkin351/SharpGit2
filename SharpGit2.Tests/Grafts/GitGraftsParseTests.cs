@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests.Grafts;
+namespace SharpGit2.Tests.Grafts;
 
 /// <summary>
 /// Parsing of the grafts file.

@@ -1,3 +1,5 @@
+namespace SharpGit2.Benchmarks;
+
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -5,13 +7,11 @@ using System.Text;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 
-using SharpGit2.Managed.RefSpec;
-using SharpGit2Benchmarks.LibGit2;
-using SharpGit2Benchmarks.LibGit2.Native;
+using SharpGit2.RefSpec;
+using SharpGit2.Benchmarks.LibGit2;
+using SharpGit2.Benchmarks.LibGit2.Native;
 
-using static SharpGit2Benchmarks.ReferenceNamePrimitiveBenchmarks;
-
-namespace SharpGit2Benchmarks;
+using static SharpGit2.Benchmarks.ReferenceNamePrimitiveBenchmarks;
 
 /// <summary>
 /// Managed <see cref="GitRefSpec"/> vs native <c>git_refspec_*</c>: parsing, source/destination matching and

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /// <summary>
 /// Parses absolute dates and approximate dates ("2 days ago", "noon yesterday", ...), as git does.

@@ -1,9 +1,9 @@
 using System.Security.Cryptography;
 
-using SharpGit2.Managed.CommitGraph;
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.CommitGraph;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.Graph;
+namespace SharpGit2.Tests.Graph;
 
 /// <summary>
 /// Commit-graph chains (<c>objects/info/commit-graphs</c>), read the way git reads them. The fixtures in

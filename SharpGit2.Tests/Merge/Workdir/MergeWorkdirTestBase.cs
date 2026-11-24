@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Index;
+using SharpGit2.Index;
 
-namespace SharpGit2.Managed.Tests.Merge.Workdir;
+namespace SharpGit2.Tests.Merge.Workdir;
 
 /// <summary>
 /// The fixture of the merge/workdir tests: a sandbox of <paramref name="fixture"/>, and its index.

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Submodule;
+namespace SharpGit2.Tests.Submodule;
 
 /// <summary>
 /// Repository init of a submodule, on the "submod2" fixture.

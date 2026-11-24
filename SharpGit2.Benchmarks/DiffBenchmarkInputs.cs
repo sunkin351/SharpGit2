@@ -1,6 +1,6 @@
-using System.Text;
+namespace SharpGit2.Benchmarks;
 
-namespace SharpGit2Benchmarks;
+using System.Text;
 
 /// <summary>
 /// Inputs for the diff benchmarks. Each scenario targets different behaviour in the

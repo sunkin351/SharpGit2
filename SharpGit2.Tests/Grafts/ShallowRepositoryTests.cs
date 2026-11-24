@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Grafts;
+namespace SharpGit2.Tests.Grafts;
 
 /// <summary>
 /// Shallow repositories, whose history is cut off by the <c>shallow</c> file.

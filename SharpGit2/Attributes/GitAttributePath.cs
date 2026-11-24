@@ -1,8 +1,8 @@
 ﻿using System.Diagnostics;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Attributes;
+namespace SharpGit2.Attributes;
 
 internal ref struct GitAttributePath
 {

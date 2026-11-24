@@ -8,10 +8,10 @@ using System.Text.RegularExpressions;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Transaction;
+using SharpGit2.Internal;
+using SharpGit2.Transaction;
 
-namespace SharpGit2.Managed.Config;
+namespace SharpGit2.Config;
 
 /// <summary>
 /// A git configuration: a stack of backends (usually files), one per <see cref="GitConfigLevel"/>.

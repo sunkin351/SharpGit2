@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Remote.Push;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
+using SharpGit2.Remote.Push;
 
-namespace SharpGit2.Managed.Remote.Transport;
+namespace SharpGit2.Remote.Transport;
 
 /// <summary>
 /// Fetches from a bundle file (made by <c>git bundle create</c>): a header listing what it requires and offers, and a

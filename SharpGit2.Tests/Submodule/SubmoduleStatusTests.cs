@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Status;
-using SharpGit2.Managed.Submodule;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Status;
+using SharpGit2.Submodule;
 
-namespace SharpGit2.Managed.Tests.Submodule;
+namespace SharpGit2.Tests.Submodule;
 
 /// <summary>
 /// Submodule status, on the "submod2" fixture.

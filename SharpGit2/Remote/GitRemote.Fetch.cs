@@ -1,9 +1,9 @@
 using System.Diagnostics;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.RefSpec;
+using SharpGit2.ObjectDB;
+using SharpGit2.RefSpec;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 /// <summary>
 /// Fetching: downloading, updating the remote-tracking references and FETCH_HEAD, and pruning.

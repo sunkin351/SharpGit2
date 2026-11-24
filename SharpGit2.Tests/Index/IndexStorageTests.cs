@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Tests.Network.Http;
+using SharpGit2.Index;
+using SharpGit2.Tests.Network.Http;
 
-namespace SharpGit2.Managed.Tests.Index;
+namespace SharpGit2.Tests.Index;
 
 /// <summary>
 /// Tests for how the index stores its entries: stable slots, a lazily sorted order, and a map for lookups by path.

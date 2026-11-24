@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Objects;
+namespace SharpGit2.Tests.Objects;
 
 /// <summary>
 /// The repository's object cache is a least recently used cache of parsed objects only (no raw ODB objects), so the

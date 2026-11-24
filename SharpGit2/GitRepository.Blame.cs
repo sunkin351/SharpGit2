@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Blame;
+using SharpGit2.Blame;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public partial class GitRepository
 {

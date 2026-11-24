@@ -1,9 +1,9 @@
 using System.Text;
 
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Index;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests.Objects;
+namespace SharpGit2.Tests.Objects;
 
 /// <summary>
 /// Helpers shared by the tree tests.

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Win32;
+namespace SharpGit2.Tests.Win32;
 
 /// <summary>
 /// Windows only. The tests would point the Git for Windows lookup at a fake installation through test hooks (a

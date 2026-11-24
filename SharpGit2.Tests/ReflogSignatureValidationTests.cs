@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Transaction;
+using SharpGit2.Transaction;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 public class ReflogSignatureValidationTests : SharpGit2RepositoryTestBase
 {

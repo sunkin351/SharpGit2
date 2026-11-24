@@ -2,7 +2,7 @@ using System.Text;
 
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 /// <summary>
 /// One side of the binary data of a patch.

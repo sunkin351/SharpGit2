@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Status;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Status;
 
-namespace SharpGit2.Managed.Tests.Index;
+namespace SharpGit2.Tests.Index;
 
 /// <summary>
 /// Tests of adding all matching paths to the index.

@@ -1,10 +1,10 @@
 using System.Buffers;
 using System.Text;
 
-using SharpGit2.Managed.Remote.Transport;
-using SharpGit2.Managed.Remote.Transport.Smart;
+using SharpGit2.Remote.Transport;
+using SharpGit2.Remote.Transport.Smart;
 
-namespace SharpGit2.Managed.Tests.Network;
+namespace SharpGit2.Tests.Network;
 
 /// <summary>
 /// Parsing smart protocol packets with <see cref="GitSmartTransport.TryParsePacket"/>. The lines here get a trailing NUL,

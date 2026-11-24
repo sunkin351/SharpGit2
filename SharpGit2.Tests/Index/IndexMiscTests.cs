@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Index;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests.Index;
+namespace SharpGit2.Tests.Index;
 
 /// <summary>
 /// Tests of split index files.

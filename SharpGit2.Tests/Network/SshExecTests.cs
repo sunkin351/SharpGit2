@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Network;
+namespace SharpGit2.Tests.Network;
 
 /// <summary>
 /// The ssh-exec transport refuses options injected through the user name, host name or path. SSH isn't supported yet.

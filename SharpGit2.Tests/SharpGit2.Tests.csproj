@@ -6,7 +6,7 @@
         <Nullable>enable</Nullable>
         <IsPackable>false</IsPackable>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <RunSettingsFilePath>$(MSBuildProjectDirectory)/SharpGit2.Managed.Tests.runsettings</RunSettingsFilePath>
+        <RunSettingsFilePath>$(MSBuildProjectDirectory)/SharpGit2.Tests.runsettings</RunSettingsFilePath>
     </PropertyGroup>
 
     <ItemGroup>
@@ -22,6 +22,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\SharpGit2.Managed\SharpGit2.Managed.csproj"/>
+        <ProjectReference Include="..\SharpGit2\SharpGit2.csproj"/>
     </ItemGroup>
 </Project>

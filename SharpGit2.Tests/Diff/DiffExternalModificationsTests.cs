@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Diff;
+using SharpGit2.Diff;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// A patch can't be made from a diff whose work tree file changed size (or went away) after the diff was made.

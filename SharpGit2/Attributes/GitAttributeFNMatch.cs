@@ -1,6 +1,6 @@
 ﻿using System.Text;
 
-namespace SharpGit2.Managed.Attributes;
+namespace SharpGit2.Attributes;
 
 internal struct GitAttributeFNMatch
 {

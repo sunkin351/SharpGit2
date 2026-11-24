@@ -3,11 +3,11 @@ using System.Collections.Concurrent;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ObjectDB.Backends.Pack;
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.ObjectDB;
+using SharpGit2.ObjectDB.Backends.Pack;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Streaming objects out of a pack: plain objects, and deltas which read their base in order or not.

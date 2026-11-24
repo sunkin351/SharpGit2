@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.UtilityTests;
+namespace SharpGit2.Tests.UtilityTests;
 
 public class UtilityTests_GatherTextStats
 {

@@ -1,6 +1,6 @@
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.References;
+namespace SharpGit2.Tests.References;
 
 /// <summary>
 /// Peeling references. The fixtures are opened in place. An invalid spec throws a <see cref="GitException"/>.

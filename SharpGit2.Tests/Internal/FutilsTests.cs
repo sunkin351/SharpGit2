@@ -1,8 +1,8 @@
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests.Internal;
+namespace SharpGit2.Tests.Internal;
 
 /// <summary>
 /// Tests of the file helpers that the managed code implements: the futils helpers and copying.

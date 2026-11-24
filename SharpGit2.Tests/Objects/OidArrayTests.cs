@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Remote.Transport;
+using SharpGit2.Remote.Transport;
 
-namespace SharpGit2.Managed.Tests.Objects;
+namespace SharpGit2.Tests.Objects;
 
 /// <summary>
 /// Shallow roots a server sends, kept with <see cref="GitSmartTransport.AddShallowRoot"/> and

@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Merge;
+using SharpGit2.Merge;
 
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.CherryPick;
+namespace SharpGit2.Tests.CherryPick;
 
 /// <summary>
 /// Tests cherry-picking commits in memory, without a working directory, plus the mainline (merge) parent cases.

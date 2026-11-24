@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Transaction;
+using SharpGit2.Config;
+using SharpGit2.Transaction;
 
-namespace SharpGit2.Managed.Tests.Config;
+namespace SharpGit2.Tests.Config;
 
 /// <summary>
 /// Tests for writing config files: adding, replacing and deleting entries, and creating files.

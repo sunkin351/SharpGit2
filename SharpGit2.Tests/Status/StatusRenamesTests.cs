@@ -1,11 +1,11 @@
 using System.Text;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Status;
+using SharpGit2.Checkout;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.Status;
 
-namespace SharpGit2.Managed.Tests.Status;
+namespace SharpGit2.Tests.Status;
 
 /// <summary>
 /// Rename status tests.

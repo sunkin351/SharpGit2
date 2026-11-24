@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed.Config;
+﻿namespace SharpGit2.Config;
 
 /// <summary>
 /// The priority level of a configuration backend. Higher levels override lower ones when reading.

@@ -10,10 +10,10 @@ using System.Security.Cryptography;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB.Backends.Pack;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB.Backends.Pack;
 
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>
 /// Indexes a pack file as it is received, and finishes it off into a pack file and index file pair.

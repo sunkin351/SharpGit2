@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Tree;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /// <summary>
 /// The <c>^{...}</c> suffixes after a revision (the brace content used to be cut at the wrong place).

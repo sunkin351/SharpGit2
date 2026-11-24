@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
+using SharpGit2.Diff;
+using SharpGit2.Index;
 
-namespace SharpGit2.Managed.Tests.Apply;
+namespace SharpGit2.Tests.Apply;
 
 /// <summary>
 /// The setup of the apply tests on the "merge-recursive" sandbox: optionally a hard reset to commit 539bd011, and the

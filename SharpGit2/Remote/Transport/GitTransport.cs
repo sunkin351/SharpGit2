@@ -2,11 +2,11 @@ using System.Collections.Frozen;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.Remote.Push;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
+using SharpGit2.Remote.Push;
 
-namespace SharpGit2.Managed.Remote.Transport;
+namespace SharpGit2.Remote.Transport;
 
 /// <summary>
 /// Carries the git protocol between the repository and a remote: lists the remote references, negotiates and

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /// <summary>
 /// Tests of the graph queries: descendant-of, reachable-from-any and ahead/behind.

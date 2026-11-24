@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Blame;
+using SharpGit2.Blame;
 
-namespace SharpGit2.Managed.Tests.Blame;
+namespace SharpGit2.Tests.Blame;
 
 /// <summary>Helpers for the blame tests.</summary>
 internal static class BlameHelpers

@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.RefSpec;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.Checkout;
+using SharpGit2.RefSpec;
+using SharpGit2.Remote;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Clone;
+namespace SharpGit2.Tests.Network.Clone;
 
 /// <summary>
 /// Clone tests over HTTP. The subclasses run them against <c>git http-backend</c> and the Forgejo test server.

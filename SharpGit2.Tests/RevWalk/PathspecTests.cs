@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Tests.RefTable;
+using SharpGit2.Tests.RefTable;
 
-namespace SharpGit2.Managed.Tests.RevWalk;
+namespace SharpGit2.Tests.RevWalk;
 
 /// <summary>
 /// Pathspec tests of a walk, plus comparisons with <c>git rev-list -- &lt;paths&gt;</c>:

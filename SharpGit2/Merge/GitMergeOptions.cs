@@ -1,8 +1,8 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Diff;
+using SharpGit2.Diff;
 
-namespace SharpGit2.Managed.Merge;
+namespace SharpGit2.Merge;
 
 /// <summary>
 /// Flags that control how a merge runs.

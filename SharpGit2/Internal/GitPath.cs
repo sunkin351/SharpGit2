@@ -12,14 +12,14 @@ using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
 
-using SharpGit2.Managed.Config;
+using SharpGit2.Config;
 
 using TerraFX.Interop.Windows;
 
 using StatMode = Mono.Unix.Native.FilePermissions;
 using UnixSyscall = Mono.Unix.Native.Syscall;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 internal static class GitPath
 {

@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Checkout;
+using SharpGit2.Checkout;
 
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.Merge.Workdir;
+namespace SharpGit2.Tests.Merge.Workdir;
 
 /// <summary>
 /// Trivial merges in a working directory (the merge-resolve fixture): cases where only one side changed,

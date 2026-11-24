@@ -1,9 +1,9 @@
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Internal;
+using SharpGit2.Tree;
 
-using static SharpGit2.Managed.Tests.Iterator.IteratorAssert;
+using static SharpGit2.Tests.Iterator.IteratorAssert;
 
-namespace SharpGit2.Managed.Tests.Iterator;
+namespace SharpGit2.Tests.Iterator;
 
 /// <summary>
 /// Tests of the tree iterator.

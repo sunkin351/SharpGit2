@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Merge;
-using SharpGit2.Managed.Revert;
+using SharpGit2.Index;
+using SharpGit2.Merge;
+using SharpGit2.Revert;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 // Reverting a commit
 public sealed partial class GitRepository

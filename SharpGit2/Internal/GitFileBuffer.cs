@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /*
  * The implementation of this type is experimental: it is built on .NET BCL primitives, and some behavioral

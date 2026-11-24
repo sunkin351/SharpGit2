@@ -1,6 +1,6 @@
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.ObjectDB;
+namespace SharpGit2.ObjectDB;
 
 /// <summary>
 /// An abbreviated object ID to look up with <see cref="GitObjectDatabase.ExpandIDs"/>.

@@ -1,9 +1,9 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 
-using SharpGit2.Managed.ReferenceDB.RefTable;
+using SharpGit2.ReferenceDB.RefTable;
 
-namespace SharpGit2.Managed.Tests.RefTable;
+namespace SharpGit2.Tests.RefTable;
 
 internal static class ReftableTestHelpers
 {

@@ -1,9 +1,9 @@
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.Tests.Config;
-using SharpGit2.Managed.Tests.ObjectDB;
+using SharpGit2.Tests.Config;
+using SharpGit2.Tests.ObjectDB;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /// <summary>
 /// Reading the result of merged deltas as a stream, from bases which can and can't seek.

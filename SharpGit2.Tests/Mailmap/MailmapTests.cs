@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Blame;
+using SharpGit2.Blame;
 
-namespace SharpGit2.Managed.Tests.Mailmap;
+namespace SharpGit2.Tests.Mailmap;
 
 internal sealed record MailmapEntry(string? RealName, string? RealEmail, string? ReplaceName, string ReplaceEmail);
 

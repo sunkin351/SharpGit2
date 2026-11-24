@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Status;
-using SharpGit2.Managed.Tests.Checkout;
+using SharpGit2.Status;
+using SharpGit2.Tests.Checkout;
 
-namespace SharpGit2.Managed.Tests.Reset;
+namespace SharpGit2.Tests.Reset;
 
 /// <summary>
 /// Mixed resets.

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Worktree;
+namespace SharpGit2.Tests.Worktree;
 
 /// <summary>
 /// A parent repository sandbox (<see cref="SharpGit2RepositoryTestBase.Repository"/>) with a linked worktree sandbox

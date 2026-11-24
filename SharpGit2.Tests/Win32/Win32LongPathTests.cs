@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Status;
+using SharpGit2.Status;
 
-namespace SharpGit2.Managed.Tests.Win32;
+namespace SharpGit2.Tests.Win32;
 
 /// <summary>
 /// Windows only: paths past MAX_PATH are rejected unless <c>core.longpaths</c> is set.

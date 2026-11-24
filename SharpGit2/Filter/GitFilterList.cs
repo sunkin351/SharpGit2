@@ -4,9 +4,9 @@ using CommunityToolkit.HighPerformance;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Filter;
+namespace SharpGit2.Filter;
 
 /// <summary>The direction content is filtered in.</summary>
 public enum GitFilterMode

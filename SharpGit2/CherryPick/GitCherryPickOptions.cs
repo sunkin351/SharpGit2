@@ -1,9 +1,9 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Merge;
+using SharpGit2.Checkout;
+using SharpGit2.Merge;
 
-namespace SharpGit2.Managed.CherryPick;
+namespace SharpGit2.CherryPick;
 
 /// <summary>
 /// How to cherry-pick a commit. The options can be reused: the cherry-pick doesn't change them.

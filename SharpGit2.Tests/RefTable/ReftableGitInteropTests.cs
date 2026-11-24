@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.Text;
 
-using SharpGit2.Managed.ReferenceDB.RefTable;
+using SharpGit2.ReferenceDB.RefTable;
 
-using static SharpGit2.Managed.Tests.RefTable.ReftableTestHelpers;
+using static SharpGit2.Tests.RefTable.ReftableTestHelpers;
 
-namespace SharpGit2.Managed.Tests.RefTable;
+namespace SharpGit2.Tests.RefTable;
 
 /// <summary>
 /// Tables written by the git CLI are read here, and git reads the tables written here.

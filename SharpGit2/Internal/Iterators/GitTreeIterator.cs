@@ -2,10 +2,10 @@ using System.Diagnostics;
 
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Index;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /// <summary>
 /// Iterates the entries of a tree, recursively, in index order.

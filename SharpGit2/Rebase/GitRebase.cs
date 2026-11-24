@@ -2,9 +2,9 @@ using System.Text;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Index;
+using SharpGit2.Index;
 
-namespace SharpGit2.Managed.Rebase;
+namespace SharpGit2.Rebase;
 
 /// <summary>
 /// A rebase in progress: started by <see cref="GitRepository.InitRebase"/> or opened by

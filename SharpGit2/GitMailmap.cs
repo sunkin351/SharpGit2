@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// A mailmap: which real names and emails replace the ones recorded in commits (the <c>.mailmap</c> format of

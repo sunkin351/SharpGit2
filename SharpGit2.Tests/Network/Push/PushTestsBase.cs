@@ -1,9 +1,9 @@
-using SharpGit2.Managed.RefSpec;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Push;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.RefSpec;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Push;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Push;
+namespace SharpGit2.Tests.Network.Push;
 
 /// <summary>
 /// Push tests: pushes the branches and tags of the push_src fixture to a remote, and checks the server's report, the

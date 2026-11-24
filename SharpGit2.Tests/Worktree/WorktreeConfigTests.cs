@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Config;
+using SharpGit2.Config;
 
-namespace SharpGit2.Managed.Tests.Worktree;
+namespace SharpGit2.Tests.Worktree;
 
 /// <summary>
 /// The configuration of worktrees: the common config file and <c>config.worktree</c>.

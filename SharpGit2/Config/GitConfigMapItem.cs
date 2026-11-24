@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed.Config;
+﻿namespace SharpGit2.Config;
 
 internal enum GitConfigMapItem
 {

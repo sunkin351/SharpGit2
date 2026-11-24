@@ -2,9 +2,9 @@
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Remote.Push;
+using SharpGit2.Remote.Push;
 
-namespace SharpGit2.Managed.Remote;
+namespace SharpGit2.Remote;
 
 internal struct GitRemoteConnectOptionsInternal
 {

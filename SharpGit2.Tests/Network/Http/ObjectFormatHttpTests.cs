@@ -1,12 +1,12 @@
 using System.Diagnostics;
 
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Push;
-using SharpGit2.Managed.Remote.Transport;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.Checkout;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Push;
+using SharpGit2.Remote.Transport;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Http;
+namespace SharpGit2.Tests.Network.Http;
 
 /// <summary>
 /// Fetching and pushing over smart HTTP in both object formats, against an in-process <c>git http-backend</c>

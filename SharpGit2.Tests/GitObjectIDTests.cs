@@ -2,7 +2,7 @@
 using System.Runtime.Intrinsics;
 using System.Security.Cryptography;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 // These tests could be expanded further
 public class GitObjectIDTests

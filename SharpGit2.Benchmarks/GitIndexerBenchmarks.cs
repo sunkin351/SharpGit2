@@ -1,3 +1,5 @@
+namespace SharpGit2.Benchmarks;
+
 using System;
 using System.Buffers.Binary;
 using System.IO;
@@ -7,10 +9,8 @@ using System.Text;
 
 using BenchmarkDotNet.Attributes;
 
-using SharpGit2.Managed;
-using SharpGit2.Managed.ObjectDB;
-
-namespace SharpGit2Benchmarks;
+using SharpGit2;
+using SharpGit2.ObjectDB;
 
 /// <summary>
 /// Indexes a pack of many small blobs and deltas, which is dominated by delta resolution.

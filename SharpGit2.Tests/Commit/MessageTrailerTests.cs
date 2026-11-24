@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Commit;
+namespace SharpGit2.Tests.Commit;
 
 /// <summary>
 /// Tests <see cref="GitMessage.GetTrailers(string)"/>.

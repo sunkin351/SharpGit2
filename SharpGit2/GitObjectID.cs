@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// The hash algorithm used to produce a <see cref="GitObjectID"/>.

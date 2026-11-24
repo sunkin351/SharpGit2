@@ -4,9 +4,9 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Worktree;
+namespace SharpGit2.Worktree;
 
 /// <summary>
 /// What <see cref="GitWorktree.Prune"/> and <see cref="GitWorktree.IsPrunable"/> allow.

@@ -1,8 +1,8 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Checkout;
+using SharpGit2.Checkout;
 
-namespace SharpGit2.Managed.Stash;
+namespace SharpGit2.Stash;
 
 /// <summary>
 /// Flags that change what a stash saves.

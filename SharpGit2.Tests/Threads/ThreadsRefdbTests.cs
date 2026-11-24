@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Threads;
+namespace SharpGit2.Tests.Threads;
 
 /// <summary>
 /// Creates, deletes and compresses references from several threads. A thread retries while an operation fails

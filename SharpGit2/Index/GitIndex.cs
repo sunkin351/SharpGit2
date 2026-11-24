@@ -5,11 +5,11 @@ using System.Text;
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Config;
+using SharpGit2.Internal;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Index;
+namespace SharpGit2.Index;
 
 /// <summary>How the index compares its entries with the working directory, from the file system's abilities.</summary>
 [Flags, PublicAPI]

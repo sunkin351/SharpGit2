@@ -1,8 +1,8 @@
 using System.Text;
 
-using SharpGit2.Managed.Tree;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /// <summary>
 /// Tree entry names are arbitrary bytes in git, not necessarily UTF-8. A tree that is read and written back must

@@ -1,7 +1,7 @@
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Index;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Tests.Iterator;
+namespace SharpGit2.Tests.Iterator;
 
 /// <summary>
 /// Helpers for the iterator tests.

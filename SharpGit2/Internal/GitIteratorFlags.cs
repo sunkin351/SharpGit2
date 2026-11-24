@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed.Internal;
+﻿namespace SharpGit2.Internal;
 
 [Flags]
 internal enum GitIteratorFlags

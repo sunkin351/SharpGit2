@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.References;
+namespace SharpGit2.Tests.References;
 
 /// <summary>
 /// Reference name normalization (<see cref="GitReference.NormalizeReferenceName"/>). An invalid name throws

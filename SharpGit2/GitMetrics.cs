@@ -1,7 +1,7 @@
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 internal static class GitMetrics
 {

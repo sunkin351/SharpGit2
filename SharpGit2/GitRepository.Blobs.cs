@@ -4,11 +4,11 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 using Mono.Unix.Native;
 
-using SharpGit2.Managed.Filter;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.Filter;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 public partial class GitRepository
 {

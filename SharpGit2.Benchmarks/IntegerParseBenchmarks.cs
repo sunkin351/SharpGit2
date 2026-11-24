@@ -1,3 +1,5 @@
+namespace SharpGit2.Benchmarks;
+
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -5,9 +7,7 @@ using System.Text;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 
-using SharpGit2.Managed;
-
-namespace SharpGit2Benchmarks;
+using SharpGit2;
 
 /// <summary>
 /// Compares two ways of detecting overflow in <c>Utilities.TryParseInt64</c>: widening to <see cref="Int128"/>

@@ -20,7 +20,7 @@ using ValueCollections;
 using StatMode = Mono.Unix.Native.FilePermissions;
 using UnixSyscall = Mono.Unix.Native.Syscall;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 #pragma warning disable CA1416
 

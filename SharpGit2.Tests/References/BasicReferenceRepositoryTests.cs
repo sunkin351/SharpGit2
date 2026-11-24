@@ -1,11 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
-using SharpGit2.Managed.Internal;
+using SharpGit2.Internal;
 
 using TerraFX.Interop.Windows;
 
-namespace SharpGit2.Managed.Tests.References;
+namespace SharpGit2.Tests.References;
 
 /// <summary>
 /// Basic reference operations on a repository.

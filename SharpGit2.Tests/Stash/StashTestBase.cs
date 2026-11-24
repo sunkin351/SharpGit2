@@ -1,8 +1,8 @@
-using SharpGit2.Managed.ReferenceDB;
-using SharpGit2.Managed.Status;
-using SharpGit2.Managed.Tests.Config;
+using SharpGit2.ReferenceDB;
+using SharpGit2.Status;
+using SharpGit2.Tests.Config;
 
-namespace SharpGit2.Managed.Tests.Stash;
+namespace SharpGit2.Tests.Stash;
 
 /// <summary>
 /// The shared parts of the stash tests: the setup the stash suites share. The repositories are made in the sandbox.

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Objects;
+namespace SharpGit2.Tests.Objects;
 
 /// <summary>
 /// Peeling objects to a type. A tag whose chain doesn't reach the type, and an object that can't be peeled to it at all,

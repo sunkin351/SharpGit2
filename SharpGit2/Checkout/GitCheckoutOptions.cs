@@ -1,10 +1,10 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Diff;
+using SharpGit2.Index;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Checkout;
+namespace SharpGit2.Checkout;
 
 /// <summary>
 /// A tree or an index; the baseline of a checkout (see <see cref="GitCheckoutOptions.Baseline"/>).

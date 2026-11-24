@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Index;
+using SharpGit2.Index;
 
-namespace SharpGit2.Managed.Internal;
+namespace SharpGit2.Internal;
 
 /// <summary>
 /// A snapshot of the entries, in the iterator's case order.

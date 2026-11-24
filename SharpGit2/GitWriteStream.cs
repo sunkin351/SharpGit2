@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 /// <summary>
 /// Write only stream: reading from it is not supported.

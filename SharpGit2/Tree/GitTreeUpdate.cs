@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tree;
+namespace SharpGit2.Tree;
 
 /// <summary>What a <see cref="GitTreeUpdate"/> does.</summary>
 public enum GitTreeUpdateAction

@@ -1,4 +1,4 @@
-﻿namespace SharpGit2.Managed;
+﻿namespace SharpGit2;
 
 /// <summary>
 /// The base exception for all git exceptions

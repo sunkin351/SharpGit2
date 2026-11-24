@@ -1,11 +1,11 @@
-using SharpGit2.Managed.Checkout;
-using SharpGit2.Managed.CherryPick;
-using SharpGit2.Managed.Merge;
-using SharpGit2.Managed.Tests.Merge;
+using SharpGit2.Checkout;
+using SharpGit2.CherryPick;
+using SharpGit2.Merge;
+using SharpGit2.Tests.Merge;
 
-using static SharpGit2.Managed.Tests.Merge.MergeHelpers;
+using static SharpGit2.Tests.Merge.MergeHelpers;
 
-namespace SharpGit2.Managed.Tests.CherryPick;
+namespace SharpGit2.Tests.CherryPick;
 
 /// <summary>
 /// Tests cherry-picking into the working directory, including bare and unborn repositories, a locked index, uncommitted

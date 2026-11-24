@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /// <summary>
 /// Commit parsing only validates syntax. Whether the tree and parents exist is checked when a commit is

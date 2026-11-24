@@ -1,10 +1,10 @@
 ﻿using Mono.Unix.Native;
 
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.Submodule;
+using SharpGit2.Diff;
+using SharpGit2.Internal;
+using SharpGit2.Submodule;
 
-namespace SharpGit2.Managed.Index;
+namespace SharpGit2.Index;
 
 // Adding and removing entries.
 public sealed partial class GitIndex

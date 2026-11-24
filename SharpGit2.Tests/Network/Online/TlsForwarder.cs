@@ -5,7 +5,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
-namespace SharpGit2.Managed.Tests.Network.Online;
+namespace SharpGit2.Tests.Network.Online;
 
 /// <summary>
 /// A minimal HTTPS front end for the online tests: accepts TLS connections on a local port with a throwaway

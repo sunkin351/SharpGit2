@@ -1,9 +1,9 @@
 using CommunityToolkit.HighPerformance.Buffers;
 
-using SharpGit2.Managed.ObjectDB;
-using SharpGit2.Managed.ObjectDB.Backends.Loose;
+using SharpGit2.ObjectDB;
+using SharpGit2.ObjectDB.Backends.Loose;
 
-namespace SharpGit2.Managed.Tests.ObjectDB;
+namespace SharpGit2.Tests.ObjectDB;
 
 /// <summary>
 /// Exercises the loose backend on its own, without going through a <see cref="GitObjectDatabase"/>.

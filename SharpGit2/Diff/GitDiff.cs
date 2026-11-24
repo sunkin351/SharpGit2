@@ -2,10 +2,10 @@
 
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
+using SharpGit2.Index;
+using SharpGit2.Internal;
 
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 internal enum GitDiffOrigin
 {

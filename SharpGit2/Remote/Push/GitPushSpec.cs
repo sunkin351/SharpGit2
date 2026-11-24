@@ -1,6 +1,6 @@
-using SharpGit2.Managed.RefSpec;
+using SharpGit2.RefSpec;
 
-namespace SharpGit2.Managed.Remote.Push;
+namespace SharpGit2.Remote.Push;
 
 /// <summary>
 /// One reference to push: the refspec, plus the local and remote object IDs once they are known.

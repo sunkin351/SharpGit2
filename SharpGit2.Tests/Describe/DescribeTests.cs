@@ -1,6 +1,6 @@
-using SharpGit2.Managed.Describe;
+using SharpGit2.Describe;
 
-namespace SharpGit2.Managed.Tests.Describe;
+namespace SharpGit2.Tests.Describe;
 
 /// <summary>Helpers for the describe tests.</summary>
 internal static class DescribeHelpers

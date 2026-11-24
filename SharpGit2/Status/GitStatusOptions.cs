@@ -1,8 +1,8 @@
 using JetBrains.Annotations;
 
-using SharpGit2.Managed.Tree;
+using SharpGit2.Tree;
 
-namespace SharpGit2.Managed.Status;
+namespace SharpGit2.Status;
 
 /// <summary>
 /// The status of a file. The <c>Index*</c> flags compare the index with HEAD (or the baseline tree), the

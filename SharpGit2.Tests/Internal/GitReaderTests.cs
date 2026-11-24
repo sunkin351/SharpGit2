@@ -1,10 +1,10 @@
 using System.Text;
 
-using SharpGit2.Managed.Index;
-using SharpGit2.Managed.Internal;
-using SharpGit2.Managed.ObjectDB;
+using SharpGit2.Index;
+using SharpGit2.Internal;
+using SharpGit2.ObjectDB;
 
-namespace SharpGit2.Managed.Tests.Internal;
+namespace SharpGit2.Tests.Internal;
 
 /// <summary>
 /// Tests of <see cref="GitReader"/>, which apply also uses.

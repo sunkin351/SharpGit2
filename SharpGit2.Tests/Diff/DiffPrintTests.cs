@@ -1,11 +1,11 @@
 using System.Text;
 
-using SharpGit2.Managed.Diff;
-using SharpGit2.Managed.Tree;
+using SharpGit2.Diff;
+using SharpGit2.Tree;
 
-using static SharpGit2.Managed.Tests.Diff.DiffHelpers;
+using static SharpGit2.Tests.Diff.DiffHelpers;
 
-namespace SharpGit2.Managed.Tests.Diff;
+namespace SharpGit2.Tests.Diff;
 
 /// <summary>
 /// The printing of diffs: the headers, the quoting of paths, and checks of the other formats and of patch

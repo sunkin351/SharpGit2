@@ -4,7 +4,7 @@ using System.Text;
 
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.Diff;
+namespace SharpGit2.Diff;
 
 /// <summary>
 /// Flags for <see cref="GitEmailCreateOptions"/>.

@@ -1,6 +1,6 @@
 using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.Stash;
+namespace SharpGit2.Stash;
 
 /// <summary>
 /// A stashed state, as given when listing the stashes.

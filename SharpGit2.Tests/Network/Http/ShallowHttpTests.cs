@@ -1,8 +1,8 @@
-using SharpGit2.Managed.Remote;
-using SharpGit2.Managed.Remote.Transport;
-using SharpGit2.Managed.Tests.Network.Remote;
+using SharpGit2.Remote;
+using SharpGit2.Remote.Transport;
+using SharpGit2.Tests.Network.Remote;
 
-namespace SharpGit2.Managed.Tests.Network.Http;
+namespace SharpGit2.Tests.Network.Http;
 
 /// <summary>
 /// Shallow clones and fetches, offline: an in-process <c>git http-backend</c> serves testrepo.git, whose master

@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Network.Online;
+namespace SharpGit2.Tests.Network.Online;
 
 /// <summary>
 /// Online tests that need features SharpGit2 doesn't have yet: the SSH transport, the server timeout options, and

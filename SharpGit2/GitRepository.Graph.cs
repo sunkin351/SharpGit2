@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed;
+namespace SharpGit2;
 
 // Graph queries (public API)
 public sealed partial class GitRepository

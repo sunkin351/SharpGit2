@@ -1,4 +1,4 @@
-namespace SharpGit2.Managed.Tests.Config;
+namespace SharpGit2.Tests.Config;
 
 /// <summary>
 /// Tests conditional includes in the configuration.

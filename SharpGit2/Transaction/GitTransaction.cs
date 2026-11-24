@@ -1,10 +1,10 @@
 ﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
-using SharpGit2.Managed.Config;
-using SharpGit2.Managed.ReferenceDB;
+using SharpGit2.Config;
+using SharpGit2.ReferenceDB;
 
-namespace SharpGit2.Managed.Transaction;
+namespace SharpGit2.Transaction;
 
 internal enum GitTransationType
 {

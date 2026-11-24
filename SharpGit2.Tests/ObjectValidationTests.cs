@@ -2,7 +2,7 @@ using System.Text;
 
 using CommunityToolkit.HighPerformance.Buffers;
 
-namespace SharpGit2.Managed.Tests;
+namespace SharpGit2.Tests;
 
 /// <summary>
 /// <see cref="GitObject.IsRawContentValid"/>. Includes validation tests.

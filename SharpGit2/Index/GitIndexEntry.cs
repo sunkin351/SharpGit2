@@ -1,6 +1,6 @@
 ﻿using JetBrains.Annotations;
 
-namespace SharpGit2.Managed.Index;
+namespace SharpGit2.Index;
 
 /// <summary>
 /// A timestamp of an index entry, kept exactly as git stores it.
