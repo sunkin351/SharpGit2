@@ -9,12 +9,20 @@
         <Platforms>AnyCPU</Platforms>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <Version>1.0.0-alpha.1</Version>
+        <Description>A managed implementation of Git, based on libgit2.</Description>
+        <Authors>Sunkin351</Authors>
+        <Copyright>Copyright (C) 2024-2026 Sunkin351 and the libgit2 contributors</Copyright>
+        <PackageProjectUrl>https://gitlab.com/Sunkin351/SharpGit2</PackageProjectUrl>
+        <RepositoryUrl>https://gitlab.com/Sunkin351/SharpGit2</RepositoryUrl>
+        <RepositoryType>git</RepositoryType>
+        <PackageReleaseNotes>Early preview. See the README for what's implemented and known gaps.</PackageReleaseNotes>
+        <PackageTags>dotnet;csharp;git;libgit2;</PackageTags>
     </PropertyGroup>
 
     <ItemGroup>
         <PackageReference Include="BitFaster.Caching" Version="2.5.4"/>
         <PackageReference Include="CommunityToolkit.HighPerformance" Version="8.4.0"/>
-        <PackageReference Include="JetBrains.Annotations" Version="2025.2.4"/>
+        <PackageReference Include="JetBrains.Annotations" Version="2025.2.4" PrivateAssets="all"/>
         <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" Version="3.0.1" />
         <PackageReference Include="Mono.Posix.NETStandard" Version="1.0.0"/>
         <PackageReference Include="System.IO.Hashing" Version="10.0.9" />
@@ -24,10 +32,12 @@
 
     <PropertyGroup>
         <PackageLicenseFile>LICENSE</PackageLicenseFile>
+        <PackageReadmeFile>ReadMe.md</PackageReadmeFile>
     </PropertyGroup>
 
     <ItemGroup>
         <None Include="..\LICENSE" Pack="true" PackagePath="\"/>
+        <None Include="..\ReadMe.md" Pack="true" PackagePath="\"/>
         <None Include="..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\"/>
         <None Include="..\LICENSES\LGPL-2.1.txt" Pack="true" PackagePath="LICENSES\"/>
     </ItemGroup>
