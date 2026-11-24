@@ -97,6 +97,7 @@ public partial class GitRepository
     /// The path that picks the filters; <see langword="null"/> for <paramref name="path"/> itself when it's in the working
     /// directory, and the empty string for no filters.
     /// </param>
+    /// <param name="type">The type of object to hash the contents as.</param>
     public GitObjectID HashFile(string path, GitObjectType type = GitObjectType.Blob, string? asPath = null)
     {
         ArgumentNullException.ThrowIfNull(path);
@@ -146,6 +147,7 @@ public partial class GitRepository
     /// in the working directory.</param>
     /// <param name="hintPath">The path in the repository, which picks the filters.</param>
     /// <param name="hintMode">The mode to treat the file as (a symlink or not), or 0 for the mode on disk.</param>
+    /// <param name="tryLoadFilters">Whether to apply the filters of <paramref name="hintPath"/>.</param>
     internal GitObjectID CreateBlobFromPaths(
         out Stat stat,
         string? contentPath,

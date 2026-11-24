@@ -16,6 +16,7 @@ namespace SharpGit2.Managed;
 [Flags, PublicAPI]
 public enum GitPathspecFlags : uint
 {
+    /// <summary>Match with globs, with the case sensitivity of the repository.</summary>
     Default = 0,
 
     /// <summary>Match case-insensitively (ASCII only, like git).</summary>
@@ -92,6 +93,9 @@ public sealed class GitPathspec
     /// </summary>
     /// <param name="matchedPattern">The pattern that decided, or <see langword="null"/>.</param>
     /// <param name="matchedAt">The position of that pattern, or -1.</param>
+    /// <param name="path">The path to match.</param>
+    /// <param name="disableFnmatch">Whether the patterns are literal paths rather than globs.</param>
+    /// <param name="caseFold">Whether to match without case.</param>
     internal bool Match(string path, bool disableFnmatch, bool caseFold, out string? matchedPattern, out int matchedAt)
     {
         matchedPattern = null;
@@ -114,8 +118,7 @@ public sealed class GitPathspec
     }
 
     /// <summary>
-    /// The first pattern that decides about <paramref name="path"/> (or, for
-    /// each pattern, <paramref name="otherPath"/>).
+    /// The first pattern that decides about <paramref name="path"/>.
     /// </summary>
     /// <returns>1 for a match, 0 for a match of a negative pattern, -1 when no pattern decides.</returns>
     private int MatchAt(string? path, bool disableFnmatch, bool caseFold, out int position) =>

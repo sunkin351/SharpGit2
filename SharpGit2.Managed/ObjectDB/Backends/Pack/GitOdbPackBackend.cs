@@ -851,6 +851,7 @@ internal sealed class GitOdbPackBackend : IGitObjectDatabaseBackend
     /// <param name="packs">The packs outside of the index. Packs move in and out of this list as the index changes.</param>
     /// <param name="added">References which were taken since the last set. The ones which this takes are added.</param>
     /// <returns>The index and its packs, and the index of <paramref name="old"/> if it is no longer used.</returns>
+    /// <param name="old">The current set of packs.</param>
     private (GitMultiPackIndexFile? midx, GitPackFile[] midxPacks, GitMultiPackIndexFile? retired) ResolveMultiPackIndex(
         PackSet old,
         List<GitPackFile> packs,

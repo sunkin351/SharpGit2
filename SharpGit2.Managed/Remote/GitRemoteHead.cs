@@ -30,5 +30,6 @@ public sealed class GitRemoteHead
     /// </summary>
     public string? SymRefTarget { get; internal set; }
 
+    /// <summary>Returns the id and name of the reference, as in a reference advertisement.</summary>
     public override string ToString() => $"{this.Oid} {this.Name}";
 }

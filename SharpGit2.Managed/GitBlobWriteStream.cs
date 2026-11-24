@@ -22,6 +22,7 @@ public sealed class GitBlobWriteStream : GitWriteStream
         this.file = FileSystemHelpers.CreateTemporary(path, Constants.FileModeReadWritePermissions, out this.tempPath);
     }
 
+    /// <inheritdoc/>
     public override void Write(byte[] buffer, int offset, int count)
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
@@ -29,6 +30,7 @@ public sealed class GitBlobWriteStream : GitWriteStream
         this.file.Write(buffer, offset, count);
     }
 
+    /// <inheritdoc/>
     public override void Write(ReadOnlySpan<byte> buffer)
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
@@ -36,6 +38,7 @@ public sealed class GitBlobWriteStream : GitWriteStream
         this.file.Write(buffer);
     }
 
+    /// <inheritdoc/>
     public override void Flush()
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
@@ -65,6 +68,7 @@ public sealed class GitBlobWriteStream : GitWriteStream
         }
     }
 
+    /// <inheritdoc/>
     protected override void Dispose(bool disposing)
     {
         if (!this._disposed)

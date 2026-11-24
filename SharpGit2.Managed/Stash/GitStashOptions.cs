@@ -67,6 +67,7 @@ public enum GitStashApplyFlags : uint
 [PublicAPI]
 public enum GitStashApplyProgress
 {
+    /// <summary>Nothing is happening yet.</summary>
     None = 0,
 
     /// <summary>The stashed data is being read from the object database.</summary>

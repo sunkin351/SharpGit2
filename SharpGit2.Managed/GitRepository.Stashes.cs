@@ -12,6 +12,7 @@ public partial class GitRepository
     /// </summary>
     public StashCollection Stashes => new(this);
 
+    /// <summary>The stashed states of a repository, returned by <see cref="Stashes"/>.</summary>
     public readonly struct StashCollection(GitRepository parentRepository) : IEnumerable<GitStashEntry>
     {
         /// <summary>
@@ -89,6 +90,8 @@ public partial class GitRepository
             parentRepository.StashDrop(index);
         }
 
+        /// <summary>Enumerates the stashes, the most recent first.</summary>
+        /// <returns>An enumerator over the stashes.</returns>
         public IEnumerator<GitStashEntry> GetEnumerator()
         {
             return parentRepository.StashEnumerate().GetEnumerator();

@@ -18,6 +18,14 @@ using StatMode = Mono.Unix.Native.FilePermissions;
 
 namespace SharpGit2.Managed.Tree;
 
+/// <summary>
+/// A tree object: a directory listing, whose entries name blobs (files and symbolic links), trees (subdirectories)
+/// and commits (submodules).
+/// </summary>
+/// <remarks>
+/// Entries are in git's order: by the bytes of their names, a tree sorting as if its name ended with <c>/</c>. Use
+/// <see cref="Builder"/> to create a tree.
+/// </remarks>
 [PublicAPI]
 public sealed class GitTree : GitObject
 {
@@ -31,6 +39,11 @@ public sealed class GitTree : GitObject
     {
     }
 
+    /// <summary>Finds an entry by its path, looking through the subtrees.</summary>
+    /// <param name="path">The path of the entry relative to this tree, with <c>/</c> separators, such as <c>src/main.c</c>.</param>
+    /// <returns>The entry.</returns>
+    /// <exception cref="ArgumentException"><paramref name="path"/> is empty or starts with <c>/</c>.</exception>
+    /// <exception cref="GitTreeException">The path doesn't exist, or goes through an entry that isn't a tree.</exception>
     public GitTreeEntry GetEntryByPath(string path)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
@@ -64,6 +77,7 @@ public sealed class GitTree : GitObject
     }
 
     /// <param name="notTreeName">On failure, the name that exists but isn't a tree, if that's why.</param>
+    /// <param name="path">The path of the entry relative to this tree.</param>
     private GitTreeEntry? FindEntryByPath(ReadOnlySpan<char> path, out string? notTreeName)
     {
         notTreeName = null;
@@ -163,10 +177,16 @@ public sealed class GitTree : GitObject
         }
     }
 
+    /// <summary>The number of entries of the tree.</summary>
     public int EntryCount => this._entryList.Count;
 
+    /// <summary>Gets an entry by its position, in git's order.</summary>
+    /// <param name="index">The position of the entry, from 0 to <see cref="EntryCount"/> - 1.</param>
     public GitTreeEntry this[int index] => this._entryList[index];
 
+    /// <summary>Gets an entry of this tree by its name.</summary>
+    /// <param name="name">The name of the entry; not a path.</param>
+    /// <exception cref="KeyNotFoundException">There is no entry named <paramref name="name"/>.</exception>
     public GitTreeEntry this[string name]
     {
         get
@@ -177,6 +197,9 @@ public sealed class GitTree : GitObject
         }
     }
 
+    /// <summary>Finds the first entry of this tree pointing to an object.</summary>
+    /// <param name="id">The id of the object.</param>
+    /// <returns>The entry, or <see langword="null"/> if no entry points to <paramref name="id"/>.</returns>
     public GitTreeEntry? GetById(in GitObjectID id)
     {
         for (int i = 0; i < this._entryList.Count; ++i)
@@ -192,6 +215,9 @@ public sealed class GitTree : GitObject
         return null;
     }
 
+    /// <summary>Finds an entry of this tree by its name.</summary>
+    /// <param name="name">The name of the entry; not a path.</param>
+    /// <returns>The entry, or <see langword="null"/> if there is no entry named <paramref name="name"/>.</returns>
     public GitTreeEntry? GetByName(string name)
     {
         if (string.IsNullOrEmpty(name))
@@ -219,20 +245,32 @@ public sealed class GitTree : GitObject
         return GitTreeEntryNames.TryGet(this._nameLookup, name, out var entry) ? entry : null;
     }
 
+    /// <inheritdoc/>
     protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
     {
         peeledObject = null;
         return false;
     }
 
+    /// <summary>
+    /// Builds a tree from a set of entries, to write it to the object database.
+    /// </summary>
+    /// <remarks>
+    /// Entries are kept by name; inserting a name again replaces its entry.
+    /// </remarks>
     [PublicAPI]
     public sealed class Builder
     {
+        /// <summary>The repository the tree is written to.</summary>
         public GitRepository Repository { get; }
+        /// <summary>The number of entries.</summary>
         public int Count => this.Map.Count;
 
         private Dictionary<ImmutableArray<byte>, GitTreeEntry> Map;
 
+        /// <summary>Creates a builder, empty or with the entries of an existing tree.</summary>
+        /// <param name="repo">The repository the tree is written to.</param>
+        /// <param name="source">A tree whose entries the builder starts with, or <see langword="null"/> to start empty.</param>
         public Builder(GitRepository repo, GitTree? source = null)
         {
             ArgumentNullException.ThrowIfNull(repo);
@@ -251,6 +289,17 @@ public sealed class GitTree : GitObject
             }
         }
 
+        /// <summary>Adds an entry, or replaces the entry with the same name.</summary>
+        /// <param name="filename">The name of the entry; it can't be empty, contain <c>/</c> or NUL, or be <c>.</c>, <c>..</c> or <c>.git</c>.</param>
+        /// <param name="id">The id of the object the entry points to.</param>
+        /// <param name="mode">
+        /// The mode of the entry, which must match the type of the object: a blob for files and links, a tree, or a commit
+        /// for a submodule (which doesn't have to exist).
+        /// </param>
+        /// <returns>The entry.</returns>
+        /// <exception cref="GitObjectDatabaseException">
+        /// The name or mode is invalid, the id is zero, or the object doesn't exist or doesn't match the mode.
+        /// </exception>
         public GitTreeEntry Insert(string filename, in GitObjectID id, GitFileMode mode)
         {
             return this.Append(filename, in id, mode, true);
@@ -297,6 +346,8 @@ public sealed class GitTree : GitObject
             return GitTreeEntryNames.Remove(this.Map, filename);
         }
 
+        /// <summary>Writes the tree to the object database.</summary>
+        /// <returns>The id of the tree.</returns>
         public GitObjectID Write()
         {
             using var buffer = new ArrayPoolBufferWriter<byte>();
@@ -318,6 +369,8 @@ public sealed class GitTree : GitObject
             }
         }
 
+        /// <summary>Removes the entries matching a predicate.</summary>
+        /// <param name="shouldRemovePredicate">Returns <see langword="true"/> for the entries to remove.</param>
         public void RemoveAll(Func<GitTreeEntry, bool> shouldRemovePredicate)
         {
             // Dictionary enumeration will throw if the collection is modified during enumeration.
@@ -338,6 +391,7 @@ public sealed class GitTree : GitObject
             }
         }
 
+        /// <summary>Removes all the entries.</summary>
         public void Clear()
         {
             this.Map.Clear();
@@ -569,6 +623,9 @@ public sealed class GitTree : GitObject
     /// <param name="target">
     /// The tree to fill in, or <see langword="null"/> to only check the syntax. Nothing is allocated in that case.
     /// </param>
+    /// <param name="data">The content of the tree object.</param>
+    /// <param name="oidType">The object ID type of the entries.</param>
+    /// <param name="error">Why the data isn't a valid tree.</param>
     private static bool TryParse(
         ReadOnlySpan<byte> data,
         GitObjectIDType oidType,
@@ -903,9 +960,12 @@ public sealed class GitTree : GitObject
     }
 }
 
+/// <summary>The order in which <see cref="GitTree.Walk"/> visits a tree and its contents.</summary>
 public enum GitTreeWalkMode
 {
+    /// <summary>A tree is visited before its contents, which can be skipped.</summary>
     Pre = 0,
+    /// <summary>A tree is visited after its contents.</summary>
     Post
 }
 
@@ -963,6 +1023,7 @@ public sealed class GitTreeEntry : IComparable<GitTreeEntry>
     /// </summary>
     public bool IsFileNameValidUtf8 { get; }
 
+    /// <summary>The mode exactly as stored in the tree, which may be a legacy mode such as <c>100664</c>; see <see cref="FileMode"/>.</summary>
     public StatMode FileModeRaw { get; }
 
     internal readonly GitObjectID Oid;
@@ -994,12 +1055,16 @@ public sealed class GitTreeEntry : IComparable<GitTreeEntry>
         this.FileModeRaw = fileMode;
     }
 
+    /// <summary>Whether the entry is a submodule (a gitlink pointing to a commit).</summary>
     public bool IsSubmodule => (this.FileModeRaw & (StatMode)0xF000) == GitTree.S_IFGITLINK;
 
+    /// <summary>Whether the entry is a tree (a subdirectory).</summary>
     public bool IsTree => this.FileModeRaw.IsDirectory;
 
+    /// <summary>The id of the object the entry points to.</summary>
     public ref readonly GitObjectID ObjectId => ref this.Oid;
 
+    /// <summary>The type of the object the entry points to, from its mode: commit, tree or blob.</summary>
     public GitObjectType Type
     {
         get
@@ -1013,8 +1078,12 @@ public sealed class GitTreeEntry : IComparable<GitTreeEntry>
         }
     }
 
+    /// <summary>The mode of the entry, normalized to one of the <see cref="GitFileMode"/> values.</summary>
     public GitFileMode FileMode => NormalizeFileMode((ushort)this.FileModeRaw);
 
+    /// <summary>Compares entries in git's tree order: by the bytes of their names, with trees sorting as if their name ended with <c>/</c>.</summary>
+    /// <param name="other">The entry to compare with.</param>
+    /// <returns>A negative number, zero or a positive number as this entry sorts before, with or after <paramref name="other"/>.</returns>
     public int CompareTo(GitTreeEntry? other)
     {
         if (other is null)
@@ -1025,6 +1094,10 @@ public sealed class GitTreeEntry : IComparable<GitTreeEntry>
         return GitTreeEntryNames.Compare(this.FileNameBytes.AsSpan(), this.IsTree, other.FileNameBytes.AsSpan(), other.IsTree);
     }
 
+    /// <summary>Looks up the object the entry points to.</summary>
+    /// <param name="repo">The repository holding the object.</param>
+    /// <returns>The object.</returns>
+    /// <exception cref="GitObjectNotFoundException">The object doesn't exist (as for a submodule commit).</exception>
     public GitObject ToObject(GitRepository repo)
     {
         return repo.Objects.Lookup(in this.Oid, GitObjectType.Any);

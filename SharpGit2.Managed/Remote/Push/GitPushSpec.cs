@@ -7,6 +7,7 @@ namespace SharpGit2.Managed.Remote.Push;
 /// </summary>
 public struct GitPushSpec : IComparable<GitPushSpec>
 {
+    /// <summary>The refspec: the local reference (source) and the remote reference (destination).</summary>
     public GitRefSpec RefSpec;
 
     /// <summary>

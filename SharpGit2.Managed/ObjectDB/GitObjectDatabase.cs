@@ -26,33 +26,6 @@ internal enum GitObjectDatabaseCapabilities
     FromOwner = -1
 }
 
-public struct GitRawObject
-{
-    public GitObjectType Type;
-    public ImmutableArray<byte> Data; // TODO: Figure out a better buffering scheme
-
-    public GitRawObject()
-    {
-        this.Type = GitObjectType.Invalid;
-        this.Data = [];
-    }
-
-    public GitObjectID HashObject(GitObjectIDType type)
-    {
-        Span<byte> buffer = stackalloc byte[32];
-        int length = GitObjectDatabase.FormatObjectHeader(buffer, this.Data.Length, this.Type);
-
-        using var hash = IncrementalHash.CreateHash(type.GetHashAlgorithmName());
-
-        hash.AppendData(buffer.Slice(0, length));
-        hash.AppendData(this.Data.AsSpan());
-
-        int written = hash.GetHashAndReset(buffer);
-
-        return new GitObjectID(type, buffer.Slice(0, written));
-    }
-}
-
 /// <summary>
 /// An object database stores the objects (commits, trees, blobs, tags, etc.) for a repository.
 /// </summary>
@@ -108,16 +81,26 @@ public sealed class GitObjectDatabase : IDisposable
 
     private bool disposed;
 
+    /// <summary>Creates an object database without any backend; add some with <see cref="AddBackend"/>.</summary>
+    /// <param name="type">The object ID type of the objects it holds.</param>
     public GitObjectDatabase(GitObjectIDType type = GitObjectIDType.Default)
     {
         this.Options_OID_Type = type;
     }
 
+    /// <summary>
+    /// Opens the object database in an "objects" directory, with its loose objects, pack files and alternates
+    /// (<c>info/alternates</c>).
+    /// </summary>
+    /// <param name="objectsDir">The "objects" directory.</param>
+    /// <param name="type">The object ID type of the objects it holds.</param>
+    /// <exception cref="GitObjectDatabaseException">The directory can't be accessed.</exception>
     public GitObjectDatabase(string objectsDir, GitObjectIDType type = GitObjectIDType.Default) : this(type)
     {
         this.AddDefaultBackends(objectsDir, false, 0);
     }
 
+    /// <summary>Disposes the backends and the commit-graph the database owns.</summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref this.disposed, true))
@@ -149,11 +132,23 @@ public sealed class GitObjectDatabase : IDisposable
         }
     }
 
+    /// <summary>
+    /// Adds the loose objects and pack files of another "objects" directory as alternates, which are read but never written.
+    /// </summary>
+    /// <param name="alt">The "objects" directory; one that can't be accessed is skipped.</param>
     public void AddDiskAlternate(string alt)
     {
         this.AddDefaultBackends(alt, true, 0);
     }
 
+    /// <summary>
+    /// Opens the object database in an "objects" directory, with its loose objects, pack files and alternates
+    /// (<c>info/alternates</c>).
+    /// </summary>
+    /// <param name="objectsDirectory">The "objects" directory.</param>
+    /// <param name="oidType">The object ID type of the objects it holds.</param>
+    /// <returns>The object database.</returns>
+    /// <exception cref="GitObjectDatabaseException">The directory can't be accessed.</exception>
     public static GitObjectDatabase Open(string objectsDirectory, GitObjectIDType oidType = GitObjectIDType.Default)
     {
         return new GitObjectDatabase(objectsDirectory, oidType);
@@ -214,7 +209,9 @@ public sealed class GitObjectDatabase : IDisposable
 
         var looseBackend = LooseBackend(
             objectsDir,
-            new GitObjectDatabaseLooseBackendOptions { Flags = looseFlags, ObjectIdType = this.Options_OID_Type });
+            // -1 is the default level: the fastest, like git's core.looseCompression default. 0 would store the
+            // objects uncompressed
+            new GitObjectDatabaseLooseBackendOptions { Flags = looseFlags, CompressionLevel = -1, ObjectIdType = this.Options_OID_Type });
         this.AddBackendInternal(looseBackend, GitOptions.LooseDatabasePriority, asAlternates, inode);
 
         var packBackend = PackBackend(
@@ -296,6 +293,12 @@ public sealed class GitObjectDatabase : IDisposable
             bi);
     }
 
+    /// <summary>Reads the content of an object into a buffer.</summary>
+    /// <param name="id">The id of the object.</param>
+    /// <param name="destination">The buffer the content is written to.</param>
+    /// <param name="type">The type of the object.</param>
+    /// <returns><see langword="false"/> if the object doesn't exist.</returns>
+    /// <exception cref="ArgumentException"><paramref name="id"/> is not of the database's object ID type.</exception>
     public bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type)
     {
         if (id.IsZero)
@@ -319,6 +322,10 @@ public sealed class GitObjectDatabase : IDisposable
         return true;
     }
 
+    /// <summary>Reads an object.</summary>
+    /// <param name="id">The id of the object.</param>
+    /// <returns>The object, or <see langword="null"/> if it doesn't exist.</returns>
+    /// <exception cref="ArgumentException"><paramref name="id"/> is not of the database's object ID type.</exception>
     public GitOdbObject? Read(in GitObjectID id)
     {
         if (id.IsZero)
@@ -343,9 +350,8 @@ public sealed class GitObjectDatabase : IDisposable
 
     private bool TryReadOne(in GitObjectID id, bool onlyRefreshed, out GitOdbObject? obj)
     {
-        GitRawObject rawObject = default;
-
-        bool found = !onlyRefreshed && ReadHardcoded(ref rawObject, in id);
+        GitObjectType objectType = default;
+        bool found = !onlyRefreshed && TryReadHardcoded(in id, out objectType);
 
         using var buffer = new ArrayPoolBufferWriter<byte>();
 
@@ -357,9 +363,8 @@ public sealed class GitObjectDatabase : IDisposable
             {
                 var backend = list[i].Backend;
 
-                if (backend.TryRead(in id, buffer, out var objectType))
+                if (backend.TryRead(in id, buffer, out objectType))
                 {
-                    rawObject.Type = objectType;
                     found = true;
                     break;
                 }
@@ -374,7 +379,7 @@ public sealed class GitObjectDatabase : IDisposable
 
         if (StrictHashVerification)
         {
-            var hashedId = Hash(buffer.WrittenSpan, rawObject.Type, this.Options_OID_Type);
+            var hashedId = Hash(buffer.WrittenSpan, objectType, this.Options_OID_Type);
 
             if (!GitObjectID.Equals(in id, in hashedId))
             {
@@ -382,9 +387,7 @@ public sealed class GitObjectDatabase : IDisposable
             }
         }
 
-        rawObject.Data = [..buffer.WrittenSpan];
-
-        obj = new GitOdbObject(in id, in rawObject);
+        obj = new GitOdbObject(in id, objectType, [.. buffer.WrittenSpan]);
         return true;
     }
 
@@ -392,16 +395,13 @@ public sealed class GitObjectDatabase : IDisposable
     {
         type = default;
 
-        GitRawObject rawObject = default;
-
-        bool found = !onlyRefreshed && ReadHardcoded(ref rawObject, in id);
-
-        if (found)
+        // Hardcoded objects have no data to write out
+        if (!onlyRefreshed && TryReadHardcoded(in id, out type))
         {
-            // Hardcoded objects have no data to write out
-            type = rawObject.Type;
             return true;
         }
+
+        bool found = false;
 
         if (StrictHashVerification)
         {
@@ -467,6 +467,11 @@ public sealed class GitObjectDatabase : IDisposable
         return true;
     }
 
+    /// <summary>Reads the object whose id starts with the first <paramref name="prefixLength"/> hex digits of <paramref name="id"/>.</summary>
+    /// <param name="id">The id to match; the digits after the prefix are ignored.</param>
+    /// <param name="prefixLength">The number of hex digits to match.</param>
+    /// <param name="odbObject">The object, when exactly one matches.</param>
+    /// <returns>Whether no object, one object or several objects match; a prefix shorter than 4 digits is ambiguous.</returns>
     public GitOdbPrefixResult ReadPrefix(in GitObjectID id, ushort prefixLength, out GitOdbObject? odbObject)
     {
         ThrowIfWrongIdType(in id, this.Options_OID_Type);
@@ -572,6 +577,11 @@ public sealed class GitObjectDatabase : IDisposable
         return GitOdbPrefixResult.Found;
     }
 
+    /// <summary>Reads the size and type of an object, without reading its content when the backend can avoid it.</summary>
+    /// <param name="id">The id of the object.</param>
+    /// <param name="length">The size of the object's content in bytes.</param>
+    /// <param name="type">The type of the object.</param>
+    /// <returns><see langword="false"/> if the object doesn't exist.</returns>
     public bool TryReadHeader(in GitObjectID id, out long length, out GitObjectType type)
     {
         if (id.IsZero)
@@ -593,11 +603,21 @@ public sealed class GitObjectDatabase : IDisposable
         return this.ReadHeaderOne(in id, true, out length, out type);
     }
 
+    /// <summary>Checks whether an object exists, refreshing the backends if it isn't found at first.</summary>
+    /// <param name="id">The id of the object.</param>
+    /// <returns><see langword="true"/> if the object exists.</returns>
     public bool Exists(in GitObjectID id)
     {
         return this.Exists(in id, default);
     }
 
+    /// <summary>Checks whether an object exists.</summary>
+    /// <param name="id">The id of the object.</param>
+    /// <param name="flags">
+    /// Lookup options; <see cref="GitObjectDatabaseLookupFlags.NoRefresh"/> skips refreshing the backends when the object
+    /// isn't found at first.
+    /// </param>
+    /// <returns><see langword="true"/> if the object exists.</returns>
     public bool Exists(in GitObjectID id, GitObjectDatabaseLookupFlags flags)
     {
         if (id.IsZero)
@@ -622,11 +642,22 @@ public sealed class GitObjectDatabase : IDisposable
         return false;
     }
 
+    /// <summary>Checks whether an object id starts with the first <paramref name="prefixLength"/> hex digits of <paramref name="id"/>.</summary>
+    /// <param name="id">The id to match; the digits after the prefix are ignored.</param>
+    /// <param name="prefixLength">The number of hex digits to match, at least 4.</param>
+    /// <returns>Whether no object, one object or several objects match.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="prefixLength"/> is less than 4.</exception>
     public GitOdbPrefixResult ExistsPrefix(in GitObjectID id, ushort prefixLength)
     {
         return this.ExistsPrefix(in id, prefixLength, out _);
     }
 
+    /// <summary>Finds the object id that starts with the first <paramref name="prefixLength"/> hex digits of <paramref name="id"/>.</summary>
+    /// <param name="id">The id to match; the digits after the prefix are ignored.</param>
+    /// <param name="prefixLength">The number of hex digits to match, at least 4.</param>
+    /// <param name="foundId">The full id, when exactly one object matches.</param>
+    /// <returns>Whether no object, one object or several objects match.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="prefixLength"/> is less than 4.</exception>
     public GitOdbPrefixResult ExistsPrefix(in GitObjectID id, ushort prefixLength, out GitObjectID foundId)
     {
         ThrowIfWrongIdType(in id, this.Options_OID_Type);
@@ -814,6 +845,7 @@ public sealed class GitObjectDatabase : IDisposable
         }
     }
 
+    /// <summary>Makes the backends look for objects added since they were last read, such as new pack files.</summary>
     public void Refresh()
     {
         foreach (ref readonly var backend in this.backends.AsSpan())
@@ -830,6 +862,8 @@ public sealed class GitObjectDatabase : IDisposable
         }
     }
 
+    /// <summary>Enumerates the ids of all the objects, backend by backend.</summary>
+    /// <returns>The ids; an object stored by several backends is returned once for each.</returns>
     public IEnumerable<GitObjectID> Enumerate()
     {
         var backends = this.backends.Select(x => x.Backend).ToArray();
@@ -839,6 +873,14 @@ public sealed class GitObjectDatabase : IDisposable
         return backends.SelectMany(backend => backend);
     }
 
+    /// <summary>
+    /// Writes an object to the first backend that accepts it (alternates are never written). An object that already
+    /// exists is not written again.
+    /// </summary>
+    /// <param name="objectData">The content of the object, without the object header.</param>
+    /// <param name="objectType">The type of the object.</param>
+    /// <returns>The id of the object.</returns>
+    /// <exception cref="GitObjectDatabaseException">No backend can write the object.</exception>
     public GitObjectID Write(ReadOnlySpan<byte> objectData, GitObjectType objectType)
     {
         var newObjectId = Hash(objectData, objectType, this.Options_OID_Type);
@@ -891,6 +933,13 @@ public sealed class GitObjectDatabase : IDisposable
         return writtenId;
     }
 
+    /// <summary>
+    /// Opens a stream to write an object of a known size, for objects too large to hold in memory.
+    /// </summary>
+    /// <param name="size">The size of the object's content in bytes; exactly that many bytes must be written.</param>
+    /// <param name="objectType">The type of the object.</param>
+    /// <returns>The stream; call <see cref="GitOdbStream.FinalizeWrite"/> to store the object and get its id.</returns>
+    /// <exception cref="GitObjectDatabaseException">No backend can write the object.</exception>
     public GitOdbStream OpenWriteStream(long size, GitObjectType objectType)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(size);
@@ -949,11 +998,22 @@ public sealed class GitObjectDatabase : IDisposable
         return stream;
     }
 
+    /// <summary>Opens a stream to read the content of an object, for objects too large to hold in memory.</summary>
+    /// <param name="id">The id of the object.</param>
+    /// <param name="objectType">The type of the object.</param>
+    /// <returns>The stream.</returns>
+    /// <exception cref="GitObjectDatabaseException">The object doesn't exist in a backend that supports reading streams.</exception>
     public Stream OpenReadStream(in GitObjectID id, out GitObjectType objectType)
     {
         return this.OpenReadStream(in id, out objectType, out _);
     }
 
+    /// <summary>Opens a stream to read the content of an object, for objects too large to hold in memory.</summary>
+    /// <param name="id">The id of the object.</param>
+    /// <param name="objectType">The type of the object.</param>
+    /// <param name="size">The size of the object's content in bytes.</param>
+    /// <returns>The stream.</returns>
+    /// <exception cref="GitObjectDatabaseException">The object doesn't exist in a backend that supports reading streams.</exception>
     public Stream OpenReadStream(in GitObjectID id, out GitObjectType objectType, out long size)
     {
         ThrowIfWrongIdType(in id, this.Options_OID_Type);
@@ -972,6 +1032,11 @@ public sealed class GitObjectDatabase : IDisposable
         throw new GitObjectDatabaseException($"The object id {id} was not found in the object database!");
     }
 
+    /// <summary>
+    /// Starts writing a pack into the first backend that can, verifying that every object its objects refer to is available.
+    /// </summary>
+    /// <param name="progressCallback">Receives the indexing progress, or <see langword="null"/>.</param>
+    /// <returns>The writer to send the pack data to.</returns>
     public IGitObjectDatabaseWritePack WritePack(GitIndexerProgressCallback? progressCallback)
         => this.WritePack(progressCallback, true);
 
@@ -982,6 +1047,7 @@ public sealed class GitObjectDatabase : IDisposable
     /// <param name="verifyConnectivity">Whether the pack must hold, or the object database already have, every
     /// object its objects refer to. Pass false for a shallow fetch, whose pack lacks the parents of its shallow
     /// commits.</param>
+    /// <returns>The writer to send the pack data to.</returns>
     public IGitObjectDatabaseWritePack WritePack(GitIndexerProgressCallback? progressCallback, bool verifyConnectivity)
     {
         List<Exception>? exceptions = null;
@@ -1010,6 +1076,7 @@ public sealed class GitObjectDatabase : IDisposable
         throw ExceptionForUnsupportedOperation(exceptions, nameof(this.WritePack));
     }
 
+    /// <summary>Writes a multi-pack-index for the pack files of the first backend that supports it.</summary>
     public void WriteMultiPackIndex()
     {
         List<Exception>? exceptions = null;
@@ -1039,8 +1106,11 @@ public sealed class GitObjectDatabase : IDisposable
         throw ExceptionForUnsupportedOperation(exceptions, nameof(this.WriteMultiPackIndex));
     }
 
+    /// <summary>The number of backends, alternates included.</summary>
     public int BackendCount => this.backends.Length;
 
+    /// <summary>Gets a backend, in the order they are consulted.</summary>
+    /// <param name="index">The index of the backend, from 0 to <see cref="BackendCount"/> - 1.</param>
     public IGitObjectDatabaseBackend this[int index]
     {
         get
@@ -1262,6 +1332,11 @@ public sealed class GitObjectDatabase : IDisposable
         return this.FreshenOne(in id, true);
     }
 
+    /// <summary>Computes the id an object would have, without writing it.</summary>
+    /// <param name="data">The content of the object, without the object header.</param>
+    /// <param name="type">The type of the object.</param>
+    /// <param name="oidType">The object ID type.</param>
+    /// <returns>The id.</returns>
     public static GitObjectID Hash(
         ReadOnlySpan<byte> data,
         GitObjectType type,
@@ -1290,6 +1365,11 @@ public sealed class GitObjectDatabase : IDisposable
         return new GitObjectID(oidType, buffer.Slice(0, written));
     }
 
+    /// <summary>Computes the id a file's content would have as an object, without writing it and without filters.</summary>
+    /// <param name="filePath">The path of the file.</param>
+    /// <param name="type">The type of the object.</param>
+    /// <param name="oidType">The object ID type.</param>
+    /// <returns>The id.</returns>
     public static GitObjectID Hash(string filePath, GitObjectType type, GitObjectIDType oidType = GitObjectIDType.SHA1)
     {
         using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -1393,6 +1473,10 @@ public sealed class GitObjectDatabase : IDisposable
         }
     }
 
+    /// <summary>Creates a backend for the loose objects of an "objects" directory.</summary>
+    /// <param name="objectsDir">The "objects" directory.</param>
+    /// <param name="options">Options for the backend.</param>
+    /// <returns>The backend, to add with <see cref="AddBackend"/>.</returns>
     public static IGitObjectDatabaseBackend LooseBackend(
         string objectsDir,
         in GitObjectDatabaseLooseBackendOptions options)
@@ -1403,6 +1487,10 @@ public sealed class GitObjectDatabase : IDisposable
     /// <summary>An empty in-memory backend.</summary>
     public static GitMempackBackend MempackBackend() => new();
 
+    /// <summary>Creates a backend for the pack files of an "objects" directory (in its "pack" directory).</summary>
+    /// <param name="objectsDir">The "objects" directory.</param>
+    /// <param name="options">Options for the backend.</param>
+    /// <returns>The backend, to add with <see cref="AddBackend"/>.</returns>
     public static IGitObjectDatabaseBackend PackBackend(
         string objectsDir,
         in GitObjectDatabasePackBackendOptions options)
@@ -1410,6 +1498,10 @@ public sealed class GitObjectDatabase : IDisposable
         return new GitOdbPackBackend(objectsDir, in options);
     }
 
+    /// <summary>Creates a backend for a single pack file.</summary>
+    /// <param name="indexFile">The path of the pack's ".idx" file.</param>
+    /// <param name="options">Options for the backend.</param>
+    /// <returns>The backend, to add with <see cref="AddBackend"/>.</returns>
     public static IGitObjectDatabaseBackend OnePackBackend(
         string indexFile,
         in GitObjectDatabasePackBackendOptions options)
@@ -1425,17 +1517,13 @@ public sealed class GitObjectDatabase : IDisposable
             : GitObjectType.Invalid;
     }
 
-    private static bool ReadHardcoded(ref GitRawObject raw, in GitObjectID id)
+    /// <summary>
+    /// Finds an object that exists without being stored (the empty tree), whose contents are empty.
+    /// </summary>
+    private static bool TryReadHardcoded(in GitObjectID id, out GitObjectType type)
     {
-        var type = HardcodedType(in id);
-        if (type == GitObjectType.Invalid)
-        {
-            return false;
-        }
-
-        raw.Type = type;
-        raw.Data = [];
-        return true;
+        type = HardcodedType(in id);
+        return type != GitObjectType.Invalid;
     }
 
     private void LoadAlternates(string objectsDir, int alternateDepth)

@@ -33,6 +33,7 @@ internal abstract class GitReader
     /// <param name="contents">The contents (as they would be in the object database).</param>
     /// <param name="id">The id of the contents as a blob.</param>
     /// <param name="mode">The mode of the file.</param>
+    /// <param name="path">The path of the file, relative to the working directory.</param>
     public abstract GitReaderResult Read(string path, out ReadOnlyMemory<byte> contents, out GitObjectID id, out GitFileMode mode);
 
     /// <summary>Creates a reader for the files of a tree.</summary>

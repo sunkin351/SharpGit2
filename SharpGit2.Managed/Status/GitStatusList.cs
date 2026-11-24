@@ -46,8 +46,11 @@ public sealed class GitStatusList : IReadOnlyList<GitStatusEntry>
 
     internal GitDiff? IndexToWorkDirDiff { get; }
 
+    /// <summary>The number of entries.</summary>
     public int Count => this.entries.Length;
 
+    /// <summary>Gets an entry by its position.</summary>
+    /// <param name="index">The position of the entry, from 0 to <see cref="Count"/> - 1.</param>
     public GitStatusEntry this[int index] => this.entries[index];
 
     /// <summary>The stat calls and hashed files of both diffs.</summary>
@@ -62,6 +65,8 @@ public sealed class GitStatusList : IReadOnlyList<GitStatusEntry>
         }
     }
 
+    /// <summary>Enumerates the entries, in order.</summary>
+    /// <returns>An enumerator over the entries.</returns>
     public IEnumerator<GitStatusEntry> GetEnumerator() => ((IEnumerable<GitStatusEntry>)this.entries).GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();

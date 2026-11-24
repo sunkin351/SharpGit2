@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -11,10 +11,17 @@ namespace SharpGit2.Managed;
 
 public partial class GitRepository
 {
+    /// <summary>The references of the repository.</summary>
     public ReferenceCollection References => new(this);
 
     // This isn't decorated with anything like `IReadOnlyCollection<T>` because this is backed by the filesystem
     // instead of managed memory.
+    /// <summary>
+    /// The references of a repository, returned by <see cref="References"/>.
+    /// </summary>
+    /// <remarks>
+    /// Enumerating gives every reference, read from the reference database at that time.
+    /// </remarks>
     [PublicAPI]
     public readonly struct ReferenceCollection(GitRepository parentRepository) : IEnumerable<GitReference>
     {
@@ -27,6 +34,15 @@ public partial class GitRepository
             return parentRepository.ReferencesEnumerateNames(null).Any();
         }
 
+        /// <summary>Creates or updates a direct reference.</summary>
+        /// <param name="referenceName">The full name of the reference.</param>
+        /// <param name="id">The id the reference points to; the object must exist.</param>
+        /// <param name="force">Whether to overwrite an existing reference.</param>
+        /// <param name="logMessage">The reflog message, or <see langword="null"/> for none.</param>
+        /// <returns>The reference.</returns>
+        /// <exception cref="GitInvalidReferenceNameException"><paramref name="referenceName"/> is not a valid name.</exception>
+        /// <exception cref="ArgumentException">The object <paramref name="id"/> doesn't exist.</exception>
+        /// <exception cref="GitExistsException">The reference exists and <paramref name="force"/> is <see langword="false"/>.</exception>
         public GitReference Create(
             string referenceName,
             in GitObjectID id,
@@ -36,6 +52,14 @@ public partial class GitRepository
             return parentRepository.ReferenceCreate(referenceName, in id, force, logMessage);
         }
 
+        /// <summary>Creates or updates a symbolic reference.</summary>
+        /// <param name="referenceName">The full name of the reference.</param>
+        /// <param name="symbolicTarget">The full name of the reference it points to, which doesn't have to exist.</param>
+        /// <param name="force">Whether to overwrite an existing reference.</param>
+        /// <param name="logMessage">The reflog message, or <see langword="null"/> for none.</param>
+        /// <returns>The reference.</returns>
+        /// <exception cref="GitInvalidReferenceNameException">A name is not valid.</exception>
+        /// <exception cref="GitExistsException">The reference exists and <paramref name="force"/> is <see langword="false"/>.</exception>
         public GitReference Create(
             string referenceName,
             string symbolicTarget,
@@ -45,6 +69,17 @@ public partial class GitRepository
             return parentRepository.ReferenceCreate(referenceName, symbolicTarget, force, logMessage);
         }
 
+        /// <summary>
+        /// Creates or updates a direct reference, provided it currently points to <paramref name="oldId"/> (a compare-and-swap).
+        /// </summary>
+        /// <param name="referenceName">The full name of the reference.</param>
+        /// <param name="id">The id the reference points to; the object must exist.</param>
+        /// <param name="force">Whether to overwrite an existing reference.</param>
+        /// <param name="oldId">The id the reference must currently point to.</param>
+        /// <param name="logMessage">The reflog message, or <see langword="null"/> for none.</param>
+        /// <returns>The reference.</returns>
+        /// <exception cref="GitReferenceModifiedException">The reference doesn't point to <paramref name="oldId"/>.</exception>
+        /// <exception cref="GitExistsException">The reference exists and <paramref name="force"/> is <see langword="false"/>.</exception>
         public GitReference CreateMatching(
             string referenceName,
             in GitObjectID id,
@@ -55,6 +90,17 @@ public partial class GitRepository
             return parentRepository.ReferenceCreateMatching(referenceName, in id, force, in oldId, logMessage);
         }
 
+        /// <summary>
+        /// Creates or updates a symbolic reference, provided it currently points to <paramref name="oldTarget"/> (a compare-and-swap).
+        /// </summary>
+        /// <param name="referenceName">The full name of the reference.</param>
+        /// <param name="symbolicTarget">The full name of the reference it points to.</param>
+        /// <param name="force">Whether to overwrite an existing reference.</param>
+        /// <param name="oldTarget">The name of the reference it must currently point to.</param>
+        /// <param name="logMessage">The reflog message, or <see langword="null"/> for none.</param>
+        /// <returns>The reference.</returns>
+        /// <exception cref="GitReferenceModifiedException">The reference doesn't point to <paramref name="oldTarget"/>.</exception>
+        /// <exception cref="GitExistsException">The reference exists and <paramref name="force"/> is <see langword="false"/>.</exception>
         public GitReference CreateMatching(
             string referenceName,
             string symbolicTarget,
@@ -71,15 +117,21 @@ public partial class GitRepository
         }
 
         /// <summary>
-        /// Looks up a reference by its name.
+        /// Looks up a reference by its full name, without resolving it.
         /// </summary>
-        /// <param name="referenceName"></param>
-        /// <returns></returns>
+        /// <param name="referenceName">The full name of the reference, such as <c>refs/heads/main</c> or <c>HEAD</c>.</param>
+        /// <returns>The reference.</returns>
+        /// <exception cref="GitReferenceNotFoundException">The reference does not exist.</exception>
+        /// <exception cref="GitInvalidReferenceNameException"><paramref name="referenceName"/> is not a valid name.</exception>
         public GitReference Lookup(string referenceName)
         {
             return parentRepository.ReferenceLookup(referenceName);
         }
 
+        /// <summary>Looks up a reference by its full name, without resolving it.</summary>
+        /// <param name="referenceName">The full name of the reference, such as <c>refs/heads/main</c> or <c>HEAD</c>.</param>
+        /// <param name="reference">The reference.</param>
+        /// <returns><see langword="false"/> if the reference doesn't exist, or the name is not valid.</returns>
         public bool TryLookup(string? referenceName, [NotNullWhen(true)] out GitReference? reference)
         {
             if (referenceName == null)
@@ -102,22 +154,35 @@ public partial class GitRepository
             return parentRepository.ReferenceLookupResolved(referenceName, maxDereference);
         }
 
+        /// <summary>
+        /// Looks up a reference by a short name, the way git does (see <see cref="TryLookupByDwim"/>).
+        /// </summary>
+        /// <param name="shorthand">The short name, such as <c>main</c>, <c>v1.0</c> or <c>origin/main</c>.</param>
+        /// <returns>The resolved reference.</returns>
+        /// <exception cref="GitReferenceNotFoundException">No reference matches.</exception>
+        /// <exception cref="ArgumentException"><paramref name="shorthand"/> can't form a valid reference name.</exception>
         public GitReference? LookupByDWIM(string shorthand)
         {
             return parentRepository.ReferenceLookupByDWIM(shorthand);
         }
 
         /// <summary>
-        /// Attempt lookup by "Do what I mean"
+        /// Looks up a reference by a short name, the way git does: <paramref name="shorthand"/> is tried as is, then
+        /// under <c>refs/</c>, <c>refs/tags/</c>, <c>refs/heads/</c>, <c>refs/remotes/</c>, and as
+        /// <c>refs/remotes/&lt;name&gt;/HEAD</c>. The reference found is resolved.
         /// </summary>
-        /// <param name="shorthand"></param>
-        /// <param name="reference"></param>
-        /// <returns></returns>
+        /// <param name="shorthand">The short name, such as <c>main</c>, <c>v1.0</c> or <c>origin/main</c>.</param>
+        /// <param name="reference">The resolved reference.</param>
+        /// <returns><see langword="false"/> if no reference matches.</returns>
+        /// <exception cref="ArgumentException"><paramref name="shorthand"/> can't form a valid reference name.</exception>
         public bool TryLookupByDwim(string shorthand, [NotNullWhen(true)] out GitReference? reference)
         {
             return parentRepository.TryReferenceLookupByDWIM(shorthand, out reference);
         }
 
+        /// <summary>Checks whether a reference exists.</summary>
+        /// <param name="referenceName">The full name of the reference.</param>
+        /// <returns><see langword="true"/> if the reference exists.</returns>
         public bool Exists(string referenceName)
         {
             return parentRepository.ReferenceExists(referenceName);
@@ -141,21 +206,35 @@ public partial class GitRepository
             parentRepository.ReferenceUpdateForCommit(reference, referenceName, in id, operation);
         }
 
+        /// <summary>Deletes a reference, and its reflog.</summary>
+        /// <param name="referenceName">The full name of the reference.</param>
         public void Remove(string referenceName)
         {
             parentRepository.ReferenceDelete(referenceName);
         }
 
+        /// <summary>Resolves a reference by its full name to the id it ends up pointing to.</summary>
+        /// <param name="referenceName">The full name of the reference.</param>
+        /// <param name="id">The id.</param>
+        /// <returns><see langword="false"/> if the reference doesn't exist or doesn't resolve to an id (an unborn branch).</returns>
         public bool TryNameToId(string referenceName, out GitObjectID id)
         {
             return parentRepository.ReferenceTryNameToID(referenceName, out id);
         }
 
+        /// <summary>Resolves a reference by its full name to the id it ends up pointing to.</summary>
+        /// <param name="referenceName">The full name of the reference.</param>
+        /// <returns>The id.</returns>
+        /// <exception cref="GitReferenceNotFoundException">
+        /// The reference doesn't exist or doesn't resolve to an id (an unborn branch).
+        /// </exception>
         public GitObjectID NameToId(string referenceName)
         {
             return parentRepository.ReferenceNameToID(referenceName, true);
         }
 
+        /// <summary>Enumerates all the references.</summary>
+        /// <returns>An enumerator over the references.</returns>
         public IEnumerator<GitReference> GetEnumerator()
         {
             return parentRepository.ReferencesEnumerate(null).GetEnumerator();
@@ -166,39 +245,56 @@ public partial class GitRepository
             return this.GetEnumerator();
         }
 
+        /// <summary>Enumerates all the references.</summary>
+        /// <returns>The references.</returns>
         public IEnumerable<GitReference> EnumerateReferences()
         {
             return parentRepository.ReferencesEnumerate(null);
         }
 
+        /// <summary>Enumerates the references whose name matches a glob.</summary>
+        /// <param name="glob">A glob pattern such as <c>refs/tags/v1.*</c>, or <see langword="null"/> for all references.</param>
+        /// <returns>The references.</returns>
         public IEnumerable<GitReference> EnumerateReferences(string? glob)
         {
             return parentRepository.ReferencesEnumerate(glob);
         }
 
+        /// <summary>Enumerates the names of all the references.</summary>
+        /// <returns>The full names of the references.</returns>
         public IEnumerable<string> EnumerateReferenceNames()
         {
             return parentRepository.ReferencesEnumerateNames(null);
         }
 
+        /// <summary>Enumerates the names of the references that match a glob.</summary>
+        /// <param name="glob">A glob pattern such as <c>refs/tags/v1.*</c>, or <see langword="null"/> for all references.</param>
+        /// <returns>The full names of the references.</returns>
         public IEnumerable<string> EnumerateReferenceNames(string? glob)
         {
             return parentRepository.ReferencesEnumerateNames(glob);
         }
 
+        /// <summary>Checks whether a reference has a reflog.</summary>
+        /// <param name="referenceName">The full name of the reference.</param>
+        /// <returns><see langword="true"/> if the reference has a reflog.</returns>
         public bool HasLog(string referenceName)
         {
             return parentRepository.ReferenceHasLog(referenceName);
         }
 
+        /// <summary>Makes sure a reference has a reflog, creating an empty one, so that its updates are logged.</summary>
+        /// <param name="referenceName">The full name of the reference.</param>
         public void EnsureLog(string referenceName)
         {
             parentRepository.ReferenceEnsureLog(referenceName);
         }
     }
 
+    /// <summary>The reflogs of the repository.</summary>
     public ReferenceLogCollection ReferenceLogs => new(this);
 
+    /// <summary>The reflogs of a repository, returned by <see cref="ReferenceLogs"/>.</summary>
     public readonly struct ReferenceLogCollection(GitRepository parentRepository)
     {
         /// <summary>

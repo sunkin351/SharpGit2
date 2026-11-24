@@ -31,6 +31,7 @@ public delegate void GitDiffProgressCallback(GitDiff diffSoFar, string? oldPath,
 [PublicAPI]
 public sealed class GitDiffOptions
 {
+    /// <summary>What the diff includes and how it compares files.</summary>
     public GitDiffOptionFlags Flags { get; set; }
 
     /// <summary>

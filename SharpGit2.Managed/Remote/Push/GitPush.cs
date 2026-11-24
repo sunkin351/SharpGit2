@@ -38,8 +38,10 @@ public sealed class GitPush
         this.RemotePushOptions = options?.RemotePushOptions.IsDefault == false ? [.. options.RemotePushOptions] : [];
     }
 
+    /// <summary>The repository being pushed from.</summary>
     public GitRepository Repository { get; }
 
+    /// <summary>The remote being pushed to.</summary>
     public GitRemote Remote { get; }
 
     /// <summary>

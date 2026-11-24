@@ -4,28 +4,27 @@ using JetBrains.Annotations;
 
 namespace SharpGit2.Managed.ObjectDB;
 
+/// <summary>An object read from the object database: its id, type and raw content.</summary>
 [PublicAPI]
 public sealed class GitOdbObject
 {
     internal readonly GitObjectID Oid;
-    internal readonly GitRawObject RawObject;
-
-    internal GitOdbObject(in GitObjectID id, in GitRawObject rawObject)
-    {
-        this.Oid = id;
-        this.RawObject = rawObject;
-    }
+    private readonly GitObjectType type;
+    private readonly ImmutableArray<byte> data;
 
     internal GitOdbObject(in GitObjectID id, GitObjectType type, ImmutableArray<byte> data)
     {
         this.Oid = id;
-        this.RawObject.Type = type;
-        this.RawObject.Data = data;
+        this.type = type;
+        this.data = data;
     }
 
+    /// <summary>The id of the object.</summary>
     public ref readonly GitObjectID ObjectID => ref this.Oid;
 
-    public ReadOnlySpan<byte> ObjectData => this.RawObject.Data.AsSpan();
+    /// <summary>The content of the object, without the object header.</summary>
+    public ReadOnlySpan<byte> ObjectData => this.data.AsSpan();
 
-    public GitObjectType ObjectType => this.RawObject.Type;
+    /// <summary>The type of the object.</summary>
+    public GitObjectType ObjectType => this.type;
 }

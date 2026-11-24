@@ -11,6 +11,12 @@ using SharpGit2.Managed.Filter;
 
 namespace SharpGit2.Managed;
 
+/// <summary>
+/// A blob object: the contents of a file (or the target of a symbolic link).
+/// </summary>
+/// <remarks>
+/// Small blobs are held in memory; large ones (see <see cref="RequiresStreaming"/>) are read with <see cref="GetContentStream"/>.
+/// </remarks>
 [PublicAPI]
 public sealed class GitBlob : GitObject
 {
@@ -20,10 +26,15 @@ public sealed class GitBlob : GitObject
     {
     }
 
+    /// <summary>The size of the contents in bytes, as stored (before any filter).</summary>
     public long RawSize { get; private set; }
 
+    /// <summary>Whether the contents are too large to be held in memory, and are only available through <see cref="GetContentStream"/>.</summary>
     public bool RequiresStreaming { get; private set; }
 
+    /// <summary>Gets the contents held in memory.</summary>
+    /// <param name="span">The contents, as stored.</param>
+    /// <returns><see langword="false"/> if the blob <see cref="RequiresStreaming"/>.</returns>
     public bool TryGetSpan(out ReadOnlySpan<byte> span)
     {
         if (this.RequiresStreaming || this.data.IsDefault)
@@ -36,6 +47,8 @@ public sealed class GitBlob : GitObject
         return true;
     }
 
+    /// <summary>Opens a stream over the contents, as stored (before any filter).</summary>
+    /// <returns>A read-only stream, to be disposed by the caller.</returns>
     public Stream GetContentStream()
     {
         if (!this.data.IsDefault)
@@ -206,6 +219,7 @@ public sealed class GitBlob : GitObject
         this.data = [.. data];
     }
 
+    /// <inheritdoc/>
     protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
     {
         peeledObject = null;

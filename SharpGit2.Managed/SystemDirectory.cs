@@ -7,6 +7,8 @@ using System.Runtime.Versioning;
 
 using Microsoft.Win32;
 
+using Mono.Unix.Native;
+
 using SharpGit2.Managed.Internal;
 
 using UnixSyscall = Mono.Unix.Native.Syscall;
@@ -20,6 +22,7 @@ internal static class SystemDirectory
     /// </summary>
     /// <param name="filename">Name of file to find in the directory</param>
     /// <returns>The full path of the file, or null if not found.</returns>
+    /// <param name="throwIfNotFound">Whether to throw rather than return <see langword="null"/> when the file isn't found.</param>
     public static string? FindSystemFile(string? filename, bool throwIfNotFound)
     {
         Debug.Assert(SystemDirectories != null);
@@ -31,6 +34,7 @@ internal static class SystemDirectory
     /// </summary>
     /// <param name="filename">Name of file to find in the directory</param>
     /// <returns>The full path of the file, or null if not found.</returns>
+    /// <param name="throwIfNotFound">Whether to throw rather than return <see langword="null"/> when the file isn't found.</param>
     public static string? FindGlobalFile(string? filename, bool throwIfNotFound)
     {
         Debug.Assert(GlobalDirectories != null);
@@ -42,6 +46,7 @@ internal static class SystemDirectory
     /// </summary>
     /// <param name="filename">Name of file to find in the directory</param>
     /// <returns>The full path of the file, or null if not found.</returns>
+    /// <param name="throwIfNotFound">Whether to throw rather than return <see langword="null"/> when the file isn't found.</param>
     public static string? FindXDGFile(string? filename, bool throwIfNotFound)
     {
         Debug.Assert(XDGDirectories != null);
@@ -53,6 +58,7 @@ internal static class SystemDirectory
     /// </summary>
     /// <param name="filename">Name of file to find in the directory</param>
     /// <returns>The full path of the file, or null if not found.</returns>
+    /// <param name="throwIfNotFound">Whether to throw rather than return <see langword="null"/> when the file isn't found.</param>
     public static string? FindProgramDataFile(string? filename, bool throwIfNotFound)
     {
         Debug.Assert(ProgramDataDirectories != null);
@@ -641,7 +647,7 @@ internal static class SystemDirectory
     private static unsafe string GetPasswdHome(uint uid)
     {
         // Look up the user's entry in the password database
-        var x = new Mono.Unix.Native.Passwd();
+        var x = new Passwd();
 
         if (UnixSyscall.getpwuid_r(uid, x, out var result) != 0)
         {

@@ -23,6 +23,7 @@ public sealed class GitRevWalk
     /// </summary>
     private const int Slop = 5;
 
+    /// <summary>The repository the commits are walked in.</summary>
     public GitRepository Repository { get; }
 
     private readonly Dictionary<GitObjectID, GitCommitListNode> commits = [];
@@ -57,6 +58,8 @@ public sealed class GitRevWalk
     /// </summary>
     private bool pathspecExact;
 
+    /// <summary>Creates a revision walker, with nothing pushed and no sorting.</summary>
+    /// <param name="repository">The repository the commits are walked in.</param>
     public GitRevWalk(GitRepository repository)
     {
         ArgumentNullException.ThrowIfNull(repository);
@@ -809,6 +812,8 @@ public sealed class GitRevWalk
     /// pathspec-limited tree diff. Unchanged subtrees, and subtrees outside the pathspec's prefix, are skipped.
     /// </summary>
     /// <param name="basePath">The path of the trees, empty or ending in '/'.</param>
+    /// <param name="oldTree">The old tree, or <see langword="null"/> for an empty one.</param>
+    /// <param name="newTree">The new tree, or <see langword="null"/> for an empty one.</param>
     private bool SubtreesDiffer(GitTree? oldTree, GitTree? newTree, string basePath)
     {
         if (newTree != null)

@@ -65,6 +65,10 @@ internal static partial class FileSystemHelpers
     /// A path component exists but isn't a directory, or the path isn't a directory after all.
     /// </exception>
     /// <exception cref="GitOSException">A file system call failed.</exception>
+    /// <param name="relativePath">The directories to create, relative to <paramref name="basePath"/>.</param>
+    /// <param name="basePath">The existing directory to create them in, or <see langword="null"/> for the current one.</param>
+    /// <param name="mode">The permissions of the created directories.</param>
+    /// <param name="flags">How to create them.</param>
     internal static void CreateDirectoryRelative(
         string relativePath,
         string? basePath,

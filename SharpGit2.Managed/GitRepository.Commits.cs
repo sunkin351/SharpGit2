@@ -16,8 +16,10 @@ namespace SharpGit2.Managed;
 // Creating commits.
 public partial class GitRepository
 {
+    /// <summary>Creates commits in the repository.</summary>
     public CommitCollection Commits => new(this);
 
+    /// <summary>Creates commits in a repository, returned by <see cref="Commits"/>.</summary>
     [PublicAPI]
     public readonly struct CommitCollection(GitRepository parentRepository)
     {
@@ -256,6 +258,12 @@ public partial class GitRepository
         /// </summary>
         /// <param name="destination">Where to write the raw contents of the commit.</param>
         /// <inheritdoc cref="CreateBuffer(GitSignature, GitSignature, string, GitTree, Encoding?, ReadOnlySpan{GitCommit})"/>
+        /// <param name="author">Who wrote the change, and when.</param>
+        /// <param name="committer">Who made the commit, and when.</param>
+        /// <param name="message">The full message.</param>
+        /// <param name="tree">The tree of the commit.</param>
+        /// <param name="messageEncoding">The message encoding (see <see cref="GitCommitCreateOptions.MessageEncoding"/>).</param>
+        /// <param name="parents">The parents of the commit, in order; none for a root commit.</param>
         public void CreateBuffer(
             IBufferWriter<byte> destination,
             GitSignature author,
@@ -304,6 +312,15 @@ public partial class GitRepository
         /// <param name="destination">Where to write the raw contents of the commit.</param>
         /// <inheritdoc cref="CreateBuffer(GitSignature, GitSignature, ReadOnlySpan{byte}, string?, GitTree,
         /// ReadOnlySpan{GitCommit})"/>
+        /// <param name="author">Who wrote the change, and when.</param>
+        /// <param name="committer">Who made the commit, and when.</param>
+        /// <param name="message">The full message, encoded.</param>
+        /// <param name="messageEncoding">
+        /// The name of the message's encoding, written as the <c>encoding</c> header verbatim; <see langword="null"/>
+        /// for UTF-8 (no header).
+        /// </param>
+        /// <param name="tree">The tree of the commit.</param>
+        /// <param name="parents">The parents of the commit, in order; none for a root commit.</param>
         public void CreateBuffer(
             IBufferWriter<byte> destination,
             GitSignature author,
@@ -402,6 +419,8 @@ public partial class GitRepository
         /// <paramref name="tree"/> is the tree of HEAD, and <see cref="GitCommitOptions.AllowEmptyCommit"/> is not set.
         /// </exception>
         /// <inheritdoc cref="CreateFromStage"/>
+        /// <param name="message">The full message.</param>
+        /// <param name="options">Options for the commit, or <see langword="null"/> for the defaults.</param>
         public GitObjectID CreateFromTree(GitTree tree, string message, GitCommitOptions? options = null)
         {
             return parentRepository.CommitCreateFromTree(tree, message, options);
@@ -440,6 +459,8 @@ public partial class GitRepository
         /// </remarks>
         /// <param name="tree">The tree of the new commit.</param>
         /// <inheritdoc cref="AmendFromStage"/>
+        /// <param name="message">The new message, or <see langword="null"/> to keep the message of the HEAD commit.</param>
+        /// <param name="options">Options for the commit, or <see langword="null"/> for the defaults.</param>
         public GitObjectID AmendFromTree(GitTree tree, string? message = null, GitCommitOptions? options = null)
         {
             return parentRepository.CommitAmendFromTree(tree, message, options);

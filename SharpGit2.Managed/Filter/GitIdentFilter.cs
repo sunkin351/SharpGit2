@@ -7,18 +7,26 @@ using SharpGit2.Managed.Attributes;
 
 namespace SharpGit2.Managed.Filter;
 
+/// <summary>
+/// The built-in <c>ident</c> filter: expands <c>$Id$</c> to <c>$Id: &lt;blob id&gt; $</c> in the working directory,
+/// and collapses it back in the object database, for files with the <c>ident</c> attribute. Binary files are left alone.
+/// </summary>
 public sealed class GitIdentFilter : IGitFilter
 {
+    /// <inheritdoc/>
     public string? Attributes => "+ident";
 
+    /// <inheritdoc/>
     public void Initialize()
     {
     }
 
+    /// <inheritdoc/>
     public void Dispose()
     {
     }
 
+    /// <inheritdoc/>
     public bool ShouldFilter(
         GitFilterSource source,
         IReadOnlyDictionary<string, GitAttributeValue> attributes,
@@ -27,6 +35,7 @@ public sealed class GitIdentFilter : IGitFilter
         return true;
     }
 
+    /// <inheritdoc/>
     public Stream WriteStream(GitFilterSource source, Stream next, ref object? context)
     {
         Debug.Assert(next.CanWrite);

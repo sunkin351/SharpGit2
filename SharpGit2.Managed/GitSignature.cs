@@ -7,10 +7,18 @@ using System.Text.Unicode;
 
 namespace SharpGit2.Managed;
 
+/// <summary>
+/// An identity and time, as recorded for the author and committer of a commit, the tagger of a tag and reflog entries.
+/// </summary>
+/// <remarks>
+/// Formatting with the <c>"tc"</c> format adds the time as git stores it (<c>&lt;seconds&gt; ±hhmm</c>).
+/// </remarks>
 public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFormattable, IUtf8SpanFormattable
 {
+    /// <summary>The name.</summary>
     public string Name { get; }
 
+    /// <summary>The email address, without the angle brackets.</summary>
     public string Email { get; }
 
     /// <summary>
@@ -35,6 +43,13 @@ public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFor
     // The largest offset DateTimeOffset can represent, which is also the largest real-world UTC offset.
     private const int MaxOffsetMinutes = 14 * 60;
 
+    /// <summary>Creates a signature with the Unix epoch as its time, for uses where the time doesn't matter.</summary>
+    /// <param name="name">The name.</param>
+    /// <param name="email">The email address.</param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="name"/> or <paramref name="email"/> contains <c>&lt;</c>, <c>&gt;</c>, a newline or a NUL,
+    /// or is empty once trimmed.
+    /// </exception>
     public GitSignature(string name, string email) : this(name, email, DateTimeOffset.UnixEpoch)
     {
     }
@@ -368,7 +383,7 @@ public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFor
     }
 
     /// <summary>
-    /// A signature from stored parts without the checks for new signatures, like <see cref="TryParseStored"/>: an
+    /// A signature from stored parts without the checks for new signatures, like <see cref="TryParseStored(ReadOnlySpan{char}, out GitSignature)"/>: an
     /// offset beyond what <see cref="DateTimeOffset"/> holds is treated as <c>+0000</c>.
     /// </summary>
     internal static GitSignature FromStored(string name, string email, long seconds, int offsetMinutes)
@@ -569,11 +584,17 @@ public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFor
         return now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond));
     }
 
+    /// <summary>Formats the signature as git stores it: <c>Name &lt;email&gt; &lt;seconds&gt; ±hhmm</c>.</summary>
+    /// <returns>The formatted signature, or <c>Invalid Signature</c> if the name or email is empty.</returns>
     public override string ToString()
     {
         return this.ToString(true);
     }
 
+    /// <summary>Formats the signature as <c>Name &lt;email&gt;</c>, followed by the time with the <c>"tc"</c> format.</summary>
+    /// <param name="format"><c>"tc"</c> to include the time, anything else to leave it out.</param>
+    /// <param name="formatProvider">Ignored; the invariant culture is used.</param>
+    /// <returns>The formatted signature, or <c>Invalid Signature</c> if the name or email is empty.</returns>
     public string ToString(string? format, IFormatProvider? formatProvider)
     {
         return this.ToString(format == "tc");
@@ -656,6 +677,9 @@ public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFor
         return success;
     }
 
+    /// <summary>Formats the signature as <c>Name &lt;email&gt;</c>, optionally followed by the time.</summary>
+    /// <param name="includeTimecode">Whether to add the time as git stores it (<c>&lt;seconds&gt; ±hhmm</c>).</param>
+    /// <returns>The formatted signature, or <c>Invalid Signature</c> if the name or email is empty.</returns>
     public string ToString(bool includeTimecode)
     {
         if (!this.IsValid)
@@ -686,18 +710,24 @@ public readonly partial struct GitSignature : IEquatable<GitSignature>, ISpanFor
         return (this.When.ToUnixTimeSeconds(), offset < 0 ? '-' : '+', hours, minutes);
     }
 
+    /// <summary>Whether the name and the email are not empty or whitespace.</summary>
     public bool IsValid => !string.IsNullOrWhiteSpace(this.Name) && !string.IsNullOrWhiteSpace(this.Email);
 
+    /// <summary>Checks whether two signatures have the same name, email and time (and offset).</summary>
+    /// <param name="other">The signature to compare with.</param>
+    /// <returns><see langword="true"/> if the signatures are equal.</returns>
     public bool Equals(GitSignature other)
     {
         return this.Name == other.Name && this.Email == other.Email && this.When.Equals(other.When);
     }
 
+    /// <inheritdoc/>
     public override bool Equals(object? obj)
     {
         return obj is GitSignature other && this.Equals(other);
     }
 
+    /// <inheritdoc/>
     public override int GetHashCode()
     {
         return HashCode.Combine(this.Name, this.Email, this.When);

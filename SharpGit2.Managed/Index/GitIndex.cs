@@ -11,15 +11,20 @@ using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed.Index;
 
+/// <summary>How the index compares its entries with the working directory, from the file system's abilities.</summary>
 [Flags, PublicAPI]
 public enum GitIndexCapabilities
 {
     /// <summary>Read the capabilities from the configuration of the repository that owns the index.</summary>
     FromOwner = -1,
 
+    /// <summary>Paths are case-sensitive, and the file system supports the executable bit and symbolic links.</summary>
     None = 0,
+    /// <summary>Paths are compared without case (<c>core.ignorecase</c>).</summary>
     IgnoreCase = 1,
+    /// <summary>The executable bit of files can't be trusted (<c>core.filemode</c> is false).</summary>
     NoFileMode = 2,
+    /// <summary>The file system doesn't support symbolic links (<c>core.symlinks</c> is false).</summary>
     NoSymlinks = 4
 }
 
@@ -106,6 +111,7 @@ public sealed partial class GitIndex : IEnumerable<GitIndexEntry>
         return new GitIndex(path, objectIdType, null);
     }
 
+    /// <summary>The object ID type of the entries.</summary>
     public GitObjectIDType ObjectIdType { get; }
 
     /// <summary>The path of the index file, or <see langword="null"/> for an in-memory index.</summary>
@@ -140,6 +146,10 @@ public sealed partial class GitIndex : IEnumerable<GitIndexEntry>
         }
     }
 
+    /// <summary>
+    /// How the index compares its entries with the working directory; set <see cref="GitIndexCapabilities.FromOwner"/> to
+    /// read them from the configuration of the repository.
+    /// </summary>
     public GitIndexCapabilities Capabilities
     {
         get => (this.IgnoreCase ? GitIndexCapabilities.IgnoreCase : 0)
@@ -363,6 +373,8 @@ public sealed partial class GitIndex : IEnumerable<GitIndexEntry>
     /// </summary>
     /// <param name="prefix">The path of the tree, with a trailing <c>/</c> (empty for the root).</param>
     /// <param name="path">A scratch buffer for the paths of the files.</param>
+    /// <param name="tree">The tree to read.</param>
+    /// <param name="entries">Receives the entries.</param>
     private void ReadTreeEntries(GitTree tree, byte[] prefix, ArrayBufferWriter<byte> path, List<GitIndexEntry> entries)
     {
         for (int i = 0; i < tree.EntryCount; i++)
@@ -419,6 +431,7 @@ public sealed partial class GitIndex : IEnumerable<GitIndexEntry>
 
     #region Conflict names (NAME extension)
 
+    /// <summary>The number of rename-conflict name entries (the NAME extension).</summary>
     public int NameEntryCount => this.names.Count;
 
     /// <summary>
@@ -501,6 +514,7 @@ public sealed partial class GitIndex : IEnumerable<GitIndexEntry>
 
     #region Resolve undo (REUC extension)
 
+    /// <summary>The number of resolve-undo entries (the REUC extension).</summary>
     public int ReucEntryCount => this.reuc.Count;
 
     /// <summary>

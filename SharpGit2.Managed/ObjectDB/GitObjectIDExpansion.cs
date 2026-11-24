@@ -77,6 +77,7 @@ public enum GitObjectIDExpandStatus : byte
 [PublicAPI]
 public struct GitObjectIDExpandResult
 {
+    /// <summary>Whether the object was found, and if not, why.</summary>
     public GitObjectIDExpandStatus Status;
 
     /// <summary>The full ID of the object. Only meaningful if <see cref="Status"/> is <see cref="GitObjectIDExpandStatus.Found"/>.</summary>

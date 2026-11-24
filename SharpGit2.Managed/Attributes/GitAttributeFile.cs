@@ -7,6 +7,7 @@ using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed.Attributes;
 
+/// <summary>Where attributes are read from when looking them up.</summary>
 [Flags]
 public enum GitAttributeCheckFlags : uint
 {

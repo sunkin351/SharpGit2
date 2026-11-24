@@ -40,9 +40,14 @@ public partial class GitRepository
     /// </summary>
     /// <param name="cleanupOnFailure">
     /// Whether a failed clone removes what's in <paramref name="localPath"/> (all of it, or its contents when it existed
-    /// before). <see cref="GitSubmodule.CloneAsync"/> turns it off: its repository and working directory
+    /// before). <see cref="Submodule.GitSubmodule.CloneAsync"/> turns it off: its repository and working directory
     /// existed before the clone.
     /// </param>
+    /// <param name="url">The URL or local path of the repository to clone.</param>
+    /// <param name="localPath">The directory to clone into.</param>
+    /// <param name="options">The clone options, or null for the defaults.</param>
+    /// <param name="useExisting">Whether to clone into the existing repository at <paramref name="localPath"/>.</param>
+    /// <param name="cancellationToken">Cancels the clone.</param>
     internal static async Task<GitRepository> CloneRepositoryAsync(
         string url,
         string localPath,

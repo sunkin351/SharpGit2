@@ -9,8 +9,10 @@ namespace SharpGit2.Managed;
 
 public partial class GitRepository
 {
+    /// <summary>Creates and deletes the branches of the repository.</summary>
     public BranchCollection Branches => new(this);
 
+    /// <summary>Creates and deletes the branches of a repository, returned by <see cref="Branches"/>.</summary>
     [PublicAPI]
     public readonly struct BranchCollection(GitRepository parentRepository)
     {

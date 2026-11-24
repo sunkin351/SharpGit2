@@ -90,9 +90,13 @@ public sealed class GitCertificateX509 : GitCertificate
 [Flags]
 public enum GitCertificateHostKeyHashes
 {
+    /// <summary><see cref="GitCertificateHostKey.MD5"/> is filled in.</summary>
     MD5 = 1 << 0,
+    /// <summary><see cref="GitCertificateHostKey.SHA1"/> is filled in.</summary>
     SHA1 = 1 << 1,
+    /// <summary><see cref="GitCertificateHostKey.SHA256"/> is filled in.</summary>
     SHA256 = 1 << 2,
+    /// <summary><see cref="GitCertificateHostKey.RawKey"/> and <see cref="GitCertificateHostKey.RawType"/> are filled in.</summary>
     Raw = 1 << 3
 }
 
@@ -101,12 +105,19 @@ public enum GitCertificateHostKeyHashes
 /// </summary>
 public enum GitCertificateHostKeyType
 {
+    /// <summary>The type is not known.</summary>
     Unknown = 0,
+    /// <summary>An RSA key.</summary>
     RSA = 1,
+    /// <summary>A DSS (DSA) key.</summary>
     DSS = 2,
+    /// <summary>An ECDSA key on the NIST P-256 curve.</summary>
     ECDSA256 = 3,
+    /// <summary>An ECDSA key on the NIST P-384 curve.</summary>
     ECDSA384 = 4,
+    /// <summary>An ECDSA key on the NIST P-521 curve.</summary>
     ECDSA521 = 5,
+    /// <summary>An Ed25519 key.</summary>
     ED25519 = 6
 }
 
@@ -136,13 +147,18 @@ public sealed class GitCertificateHostKey : GitCertificate
     /// <summary>Which of the hashes and the raw key are filled in.</summary>
     public GitCertificateHostKeyHashes Available { get; }
 
+    /// <summary>The MD5 hash of the host key.</summary>
     public ReadOnlyMemory<byte> MD5 { get; }
 
+    /// <summary>The SHA-1 hash of the host key.</summary>
     public ReadOnlyMemory<byte> SHA1 { get; }
 
+    /// <summary>The SHA-256 hash of the host key.</summary>
     public ReadOnlyMemory<byte> SHA256 { get; }
 
+    /// <summary>The type of the raw host key.</summary>
     public GitCertificateHostKeyType RawType { get; }
 
+    /// <summary>The raw host key.</summary>
     public ReadOnlyMemory<byte> RawKey { get; }
 }

@@ -71,6 +71,16 @@ public sealed class GitIndexer : IDisposable
     private IncrementalHash trailer;
     private bool disposed = false;
 
+    /// <summary>Creates an indexer, writing the pack into a temporary file until it is committed.</summary>
+    /// <param name="prefix">The directory the pack and index files are written to.</param>
+    /// <param name="mode">The permissions of the pack and index files, or 0 for the default (read-only).</param>
+    /// <param name="odb">
+    /// The object database to take the base objects of a thin pack from, and to check connectivity against, or
+    /// <see langword="null"/>.
+    /// </param>
+    /// <param name="progress">Receives the indexing progress, or <see langword="null"/>.</param>
+    /// <param name="doVerify">Whether to check that every object the pack's objects refer to is available.</param>
+    /// <param name="oidType">The object ID type of the pack.</param>
     public GitIndexer(string prefix, UnixFileMode mode, GitObjectDatabase? odb, GitIndexerProgressCallback? progress, bool doVerify = true, GitObjectIDType oidType = GitObjectIDType.SHA1)
     {
         const string suffix = "pack";
@@ -122,6 +132,7 @@ public sealed class GitIndexer : IDisposable
         }
     }
 
+    /// <summary>Releases the indexer; an uncommitted pack is deleted.</summary>
     public void Dispose()
     {
         if (this.disposed)

@@ -96,6 +96,7 @@ public sealed class GitDescribeResult
     /// </exception>
     public string Format(GitDescribeFormatOptions? options = null) => GitDescribe.Format(this, options ?? new GitDescribeFormatOptions());
 
+    /// <summary>Formats the description with the default options (see <see cref="Format"/>).</summary>
     public override string ToString() => this.Format();
 }
 

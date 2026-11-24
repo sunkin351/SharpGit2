@@ -31,6 +31,7 @@ public sealed partial class GitIndex
 
     private Dictionary<GitIndexEntryKey, int> map = new(GitIndexEntryKeyComparer.CaseSensitive);
 
+    /// <summary>The number of entries, conflict stages included.</summary>
     public int EntryCount => this.count;
 
     /// <summary>
@@ -105,6 +106,8 @@ public sealed partial class GitIndex
     /// <see cref="GitIndexStage.Any"/>).
     /// </summary>
     /// <param name="position">The position of the entry, or the position it would be inserted at.</param>
+    /// <param name="path">The path of the entry.</param>
+    /// <param name="stage">The stage of the entry, or <see cref="GitIndexStage.Any"/>.</param>
     internal bool TryFindPosition(ReadOnlySpan<char> path, int stage, out int position)
     {
         this.EnsureSorted();
@@ -195,6 +198,7 @@ public sealed partial class GitIndex
         return true;
     }
 
+    /// <inheritdoc cref="TryGetByPath(string, int, out GitIndexEntry)"/>
     public bool TryGetByPath(string path, GitIndexStage stage, out GitIndexEntry entry)
     {
         return this.TryGetByPath(path, (int)stage, out entry);
@@ -275,6 +279,7 @@ public sealed partial class GitIndex
 
     IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
 
+    /// <summary>Enumerates a snapshot of the entries of an index, by reference.</summary>
     public struct Enumerator : IEnumerator<GitIndexEntry>
     {
         private readonly GitIndexSnapshot snapshot;
@@ -286,12 +291,14 @@ public sealed partial class GitIndex
             this.position = -1;
         }
 
+        /// <summary>The current entry.</summary>
         public readonly ref readonly GitIndexEntry Current => ref this.snapshot[this.position];
 
         readonly GitIndexEntry IEnumerator<GitIndexEntry>.Current => this.Current;
 
         readonly object IEnumerator.Current => this.Current;
 
+        /// <inheritdoc/>
         public bool MoveNext()
         {
             if (this.position + 1 < this.snapshot.Count)
@@ -304,8 +311,10 @@ public sealed partial class GitIndex
             return false;
         }
 
+        /// <inheritdoc/>
         public void Reset() => this.position = -1;
 
+        /// <inheritdoc/>
         public readonly void Dispose()
         {
         }
@@ -545,7 +554,7 @@ public sealed partial class GitIndex
     /// The entries in case-sensitive order (the order of trees and of the index file), without changing the index.
     /// </summary>
     /// <remarks>
-    /// Unlike <see cref="GetSnapshot"/>, the arrays aren't marked shared: the view must be used before the index
+    /// Unlike <see cref="GetSnapshot()"/>, the arrays aren't marked shared: the view must be used before the index
     /// changes. Switching the index to case-sensitive and back instead would sort it twice and rebuild the map.
     /// </remarks>
     internal GitIndexSnapshot GetCaseSensitiveView()

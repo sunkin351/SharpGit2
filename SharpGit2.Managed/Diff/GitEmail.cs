@@ -31,6 +31,7 @@ public enum GitEmailCreateFlags
 [PublicAPI]
 public sealed class GitEmailCreateOptions
 {
+    /// <summary>Options for the emails.</summary>
     public GitEmailCreateFlags Flags { get; set; }
 
     /// <summary>

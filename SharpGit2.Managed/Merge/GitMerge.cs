@@ -701,6 +701,11 @@ internal static partial class GitMerge
     /// <param name="base">The merge base that was used, or <see langword="null"/> for none.</param>
     /// <exception cref="GitMergeConflictException">There are conflicts, with
     /// <see cref="GitMergeFlags.FailOnConflict"/>.</exception>
+    /// <param name="repository">The repository.</param>
+    /// <param name="ours">Our side.</param>
+    /// <param name="theirs">Their side.</param>
+    /// <param name="recursionLevel">How deep in the recursive merge of merge bases this merge is; 0 for the outer merge.</param>
+    /// <param name="options">The merge options, or <see langword="null"/> for the defaults.</param>
     internal static GitIndex MergeAnnotatedCommits(
         GitRepository repository,
         GitAnnotatedCommit ours,

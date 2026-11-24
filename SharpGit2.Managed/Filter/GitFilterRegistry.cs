@@ -6,6 +6,10 @@ using SharpGit2.Managed.Attributes;
 
 namespace SharpGit2.Managed.Filter;
 
+/// <summary>
+/// The filters available to every repository. The <c>crlf</c> (priority 0) and <c>ident</c> (priority 100) filters
+/// are built in.
+/// </summary>
 public static class GitFilterRegistry
 {
     private static readonly ReaderWriterLockSlim RegistryLock = new();
@@ -127,6 +131,14 @@ public static class GitFilterRegistry
         NameLookup.Add(name, filterDefinition);
     }
 
+    /// <summary>Registers a filter.</summary>
+    /// <param name="name">The name of the filter.</param>
+    /// <param name="filter">The filter.</param>
+    /// <param name="priority">
+    /// Where the filter runs among the others: towards the working directory in ascending order, towards the object database
+    /// in descending order. Filters with the same priority run in the order they were registered.
+    /// </param>
+    /// <exception cref="GitFilterExistsException">A filter named <paramref name="name"/> is already registered.</exception>
     public static void Register(string name, IGitFilter filter, int priority)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
@@ -153,6 +165,10 @@ public static class GitFilterRegistry
         }
     }
 
+    /// <summary>Unregisters a filter.</summary>
+    /// <param name="name">The name of the filter.</param>
+    /// <exception cref="InvalidOperationException"><paramref name="name"/> is a built-in filter.</exception>
+    /// <exception cref="GitFilterNotFoundException">No filter named <paramref name="name"/> is registered.</exception>
     public static void Unregister(string name)
     {
         if (_shutdown)
@@ -308,6 +324,10 @@ public static class GitFilterRegistry
         }
     }
 
+    /// <summary>Looks up a registered filter.</summary>
+    /// <param name="name">The name of the filter.</param>
+    /// <param name="filter">The filter.</param>
+    /// <returns><see langword="false"/> if no filter named <paramref name="name"/> is registered.</returns>
     public static bool TryLookup(string name, [NotNullWhen(true)] out IGitFilter? filter)
     {
         if (NameLookup.TryGetValue(name, out var definition))

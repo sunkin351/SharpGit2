@@ -1,4 +1,4 @@
-using System.Buffers;
+﻿using System.Buffers;
 using System.Text;
 
 using SharpGit2.Managed.Remote;
@@ -158,12 +158,15 @@ public class SmartProtocolTests
     }
 
     [Theory]
-    [InlineData("", GitAckStatus.None)]
-    [InlineData(" continue", GitAckStatus.Continue)]
-    [InlineData(" common", GitAckStatus.Common)]
-    [InlineData(" ready", GitAckStatus.Ready)]
-    public void ParseAck(string suffix, GitAckStatus status)
+    // The status is passed by name, as the enum is internal and a public test method can't take it
+    [InlineData("", nameof(GitAckStatus.None))]
+    [InlineData(" continue", nameof(GitAckStatus.Continue))]
+    [InlineData(" common", nameof(GitAckStatus.Common))]
+    [InlineData(" ready", nameof(GitAckStatus.Ready))]
+    public void ParseAck(string suffix, string statusName)
     {
+        var status = Enum.Parse<GitAckStatus>(statusName);
+
         var packet = Assert.IsType<GitPacketAck>(ParseSingle($"ACK {MasterId}{suffix}\n"));
 
         Assert.Equal(GitObjectID.Parse(MasterId), packet.Oid);

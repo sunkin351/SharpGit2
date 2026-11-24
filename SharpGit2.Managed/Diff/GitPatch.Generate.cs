@@ -743,6 +743,9 @@ public sealed partial class GitPatch
     /// <remarks>
     /// When the blobs are the same, the patch has no hunks and its delta is <see cref="GitDeltaType.Unmodified"/>.
     /// </remarks>
+    /// <param name="oldBlob">The old blob, or <see langword="null"/> for an empty old side.</param>
+    /// <param name="newBlob">The new blob, or <see langword="null"/> for an empty new side.</param>
+    /// <param name="options">Options for the diff, or <see langword="null"/> for the defaults.</param>
     public static GitPatch FromBlobs(
         GitBlob? oldBlob,
         string? oldPath,

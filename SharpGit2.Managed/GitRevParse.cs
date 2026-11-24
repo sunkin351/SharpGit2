@@ -7,13 +7,29 @@ using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed;
 
+/// <summary>Resolves revision specifications, like <c>git rev-parse</c>.</summary>
 public static partial class GitRevParse
 {
+    /// <summary>Finds the object a revision specification names.</summary>
+    /// <param name="repository">The repository.</param>
+    /// <param name="spec">The revision specification, such as <c>HEAD~2</c>, <c>main:path</c> or an abbreviated id.</param>
+    /// <returns>The object.</returns>
+    /// <exception cref="GitInvalidRevSpecException"><paramref name="spec"/> is not valid.</exception>
+    /// <exception cref="GitObjectNotFoundException">No object matches <paramref name="spec"/>.</exception>
     public static GitObject RevParseSingle(GitRepository repository, string spec)
     {
         return RevParse(repository, spec).Item1;
     }
 
+    /// <summary>Finds the object a revision specification names, and the reference it went through, if any.</summary>
+    /// <param name="repository">The repository.</param>
+    /// <param name="spec">The revision specification, such as <c>HEAD~2</c>, <c>main:path</c> or an abbreviated id.</param>
+    /// <returns>
+    /// The object, and the reference <paramref name="spec"/> named when it is just a reference (like <c>main</c> or
+    /// <c>@{-1}</c>), or <see langword="null"/>.
+    /// </returns>
+    /// <exception cref="GitInvalidRevSpecException"><paramref name="spec"/> is not valid.</exception>
+    /// <exception cref="GitObjectNotFoundException">No object matches <paramref name="spec"/>.</exception>
     public static (GitObject obj, GitReference? reference) RevParse(GitRepository repository, string spec)
     {
         ArgumentNullException.ThrowIfNull(repository);

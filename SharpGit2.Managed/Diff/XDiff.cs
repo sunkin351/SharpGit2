@@ -1041,6 +1041,10 @@ internal static partial class XDiff
         /// Split decides this for each half it creates (min_lo / min_hi): a half whose
         /// cost is already known to be small is solved exactly.
         /// </param>
+        /// <param name="off1">The first record of the box in the first file.</param>
+        /// <param name="lim1">The end (exclusive) of the box in the first file.</param>
+        /// <param name="off2">The first record of the box in the second file.</param>
+        /// <param name="lim2">The end (exclusive) of the box in the second file.</param>
         public void RecordsCompare(int off1, int lim1, int off2, int lim2, bool need_min)
         {
             uint[] ha1 = this._dd1_Ha, ha2 = this._dd2_Ha;
@@ -1678,7 +1682,7 @@ internal static partial class XDiff
 
         /// <summary>
         /// Like <see cref="Initialize(ReadOnlySpan{TChar}, ReadOnlySpan{TChar})"/>, with the lines of
-        /// <paramref name="file1"/> already hashed (by <see cref="XDL.HashLines"/> with the same flags), so a file
+        /// <paramref name="file1"/> already hashed (by <see cref="XDL.HashLines{TChar}(ReadOnlySpan{TChar}, ref PooledList{XRecord}, XDiffFlags)"/> with the same flags), so a file
         /// diffed against several others is only hashed once.
         /// </summary>
         public void Initialize(ReadOnlySpan<TChar> file1, ReadOnlySpan<XRecord> hashedRecords1, ReadOnlySpan<TChar> file2)

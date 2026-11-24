@@ -10,6 +10,7 @@ namespace SharpGit2.Managed.Merge;
 [Flags, PublicAPI]
 public enum GitMergeFlags : uint
 {
+    /// <summary>No options.</summary>
     None = 0,
 
     /// <summary>

@@ -15,6 +15,10 @@ public sealed class GitPushOptions
     /// </summary>
     public IGitRemoteCallbacks? Callbacks { get; set; }
 
+    /// <summary>
+    /// How to connect through a proxy, or <see langword="null"/> for no proxy (see <see cref="GitProxyType.Auto"/> to use
+    /// the configured one).
+    /// </summary>
     public GitProxyOptions? ProxyOptions { get; set; }
 
     /// <summary>

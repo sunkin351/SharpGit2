@@ -100,6 +100,9 @@ public abstract class GitCredential
 [PublicAPI]
 public sealed class GitUserPassCredential : GitCredential
 {
+    /// <summary>Creates a user name and password credential.</summary>
+    /// <param name="username">The user name.</param>
+    /// <param name="password">The password, or a personal access token.</param>
     public GitUserPassCredential(string username, string password)
     {
         ArgumentNullException.ThrowIfNull(username);
@@ -109,12 +112,16 @@ public sealed class GitUserPassCredential : GitCredential
         this.Password = password;
     }
 
+    /// <inheritdoc/>
     public override GitCredentialType Type => GitCredentialType.UserPassPlaintext;
 
+    /// <inheritdoc/>
     public override string Username { get; }
 
+    /// <summary>The password, or personal access token.</summary>
     public string Password { get; }
 
+    /// <summary>Returns the type and user name of the credential, without the password.</summary>
     public override string ToString() => $"{nameof(GitUserPassCredential)} {{ Username = {this.Username} }}";
 
     /// <summary>
@@ -180,6 +187,7 @@ public sealed class GitUserPassCredential : GitCredential
 [PublicAPI]
 public sealed class GitDefaultCredential : GitCredential
 {
+    /// <inheritdoc/>
     public override GitCredentialType Type => GitCredentialType.Default;
 }
 
@@ -189,6 +197,8 @@ public sealed class GitDefaultCredential : GitCredential
 [PublicAPI]
 public sealed class GitUsernameCredential : GitCredential
 {
+    /// <summary>Creates a user name credential.</summary>
+    /// <param name="username">The user name.</param>
     public GitUsernameCredential(string username)
     {
         ArgumentNullException.ThrowIfNull(username);
@@ -196,8 +206,10 @@ public sealed class GitUsernameCredential : GitCredential
         this.Username = username;
     }
 
+    /// <inheritdoc/>
     public override GitCredentialType Type => GitCredentialType.Username;
 
+    /// <inheritdoc/>
     public override string Username { get; }
 }
 
@@ -213,6 +225,8 @@ public sealed class GitUsernameCredential : GitCredential
 [PublicAPI]
 public sealed class GitNetworkCredential : GitCredential
 {
+    /// <summary>Creates a credential that hands authentication to .NET.</summary>
+    /// <param name="credentials">The credentials the HTTP stack asks for each authentication scheme.</param>
     public GitNetworkCredential(ICredentials credentials)
     {
         ArgumentNullException.ThrowIfNull(credentials);
@@ -220,8 +234,10 @@ public sealed class GitNetworkCredential : GitCredential
         this.Credentials = credentials;
     }
 
+    /// <summary>The credentials the HTTP stack asks for each authentication scheme.</summary>
     public ICredentials Credentials { get; }
 
+    /// <inheritdoc/>
     public override GitCredentialType Type => GitCredentialType.UserPassPlaintext | GitCredentialType.Default;
 }
 
@@ -232,6 +248,11 @@ public sealed class GitNetworkCredential : GitCredential
 [PublicAPI]
 public sealed class GitSshKeyCredential : GitCredential
 {
+    /// <summary>Creates an SSH key credential from key files.</summary>
+    /// <param name="username">The user name.</param>
+    /// <param name="publicKeyPath">The path of the public key file, or <see langword="null"/> to derive it from the private key.</param>
+    /// <param name="privateKeyPath">The path of the private key file.</param>
+    /// <param name="passphrase">The passphrase of the private key, or <see langword="null"/> if it has none.</param>
     public GitSshKeyCredential(string username, string? publicKeyPath, string privateKeyPath, string? passphrase)
     {
         ArgumentNullException.ThrowIfNull(username);
@@ -243,14 +264,19 @@ public sealed class GitSshKeyCredential : GitCredential
         this.Passphrase = passphrase;
     }
 
+    /// <inheritdoc/>
     public override GitCredentialType Type => GitCredentialType.SSHKey;
 
+    /// <inheritdoc/>
     public override string Username { get; }
 
+    /// <summary>The path of the public key file, or <see langword="null"/> to derive it from the private key.</summary>
     public string? PublicKeyPath { get; }
 
+    /// <summary>The path of the private key file.</summary>
     public string PrivateKeyPath { get; }
 
+    /// <summary>The passphrase of the private key, or <see langword="null"/> if it has none.</summary>
     public string? Passphrase { get; }
 }
 
@@ -261,6 +287,11 @@ public sealed class GitSshKeyCredential : GitCredential
 [PublicAPI]
 public sealed class GitSshKeyMemoryCredential : GitCredential
 {
+    /// <summary>Creates an SSH key credential from keys held in memory.</summary>
+    /// <param name="username">The user name.</param>
+    /// <param name="publicKey">The public key, or <see langword="null"/> to derive it from the private key.</param>
+    /// <param name="privateKey">The private key.</param>
+    /// <param name="passphrase">The passphrase of the private key, or <see langword="null"/> if it has none.</param>
     public GitSshKeyMemoryCredential(string username, string? publicKey, string privateKey, string? passphrase)
     {
         ArgumentNullException.ThrowIfNull(username);
@@ -272,14 +303,19 @@ public sealed class GitSshKeyMemoryCredential : GitCredential
         this.Passphrase = passphrase;
     }
 
+    /// <inheritdoc/>
     public override GitCredentialType Type => GitCredentialType.SSHMemory;
 
+    /// <inheritdoc/>
     public override string Username { get; }
 
+    /// <summary>The public key, or <see langword="null"/> to derive it from the private key.</summary>
     public string? PublicKey { get; }
 
+    /// <summary>The private key.</summary>
     public string PrivateKey { get; }
 
+    /// <summary>The passphrase of the private key, or <see langword="null"/> if it has none.</summary>
     public string? Passphrase { get; }
 }
 
@@ -300,6 +336,9 @@ public delegate string[] GitSshInteractiveCallback(string name, string instructi
 [PublicAPI]
 public sealed class GitSshInteractiveCredential : GitCredential
 {
+    /// <summary>Creates an SSH keyboard-interactive credential.</summary>
+    /// <param name="username">The user name.</param>
+    /// <param name="prompt">Answers the prompts of the server.</param>
     public GitSshInteractiveCredential(string username, GitSshInteractiveCallback prompt)
     {
         ArgumentNullException.ThrowIfNull(username);
@@ -309,10 +348,13 @@ public sealed class GitSshInteractiveCredential : GitCredential
         this.Prompt = prompt;
     }
 
+    /// <inheritdoc/>
     public override GitCredentialType Type => GitCredentialType.SSHInteractive;
 
+    /// <inheritdoc/>
     public override string Username { get; }
 
+    /// <summary>Answers the prompts of the server.</summary>
     public GitSshInteractiveCallback Prompt { get; }
 }
 
@@ -328,6 +370,10 @@ public delegate byte[] GitSshSignCallback(ReadOnlySpan<byte> data);
 [PublicAPI]
 public sealed class GitSshCustomCredential : GitCredential
 {
+    /// <summary>Creates an SSH credential that signs with a callback.</summary>
+    /// <param name="username">The user name.</param>
+    /// <param name="publicKey">The public key, in the SSH wire format.</param>
+    /// <param name="sign">Signs the data the server sends.</param>
     public GitSshCustomCredential(string username, byte[] publicKey, GitSshSignCallback sign)
     {
         ArgumentNullException.ThrowIfNull(username);
@@ -339,12 +385,16 @@ public sealed class GitSshCustomCredential : GitCredential
         this.Sign = sign;
     }
 
+    /// <inheritdoc/>
     public override GitCredentialType Type => GitCredentialType.SSHCustom;
 
+    /// <inheritdoc/>
     public override string Username { get; }
 
+    /// <summary>The public key, in the SSH wire format.</summary>
     public byte[] PublicKey { get; }
 
+    /// <summary>Signs the data the server sends.</summary>
     public GitSshSignCallback Sign { get; }
 }
 

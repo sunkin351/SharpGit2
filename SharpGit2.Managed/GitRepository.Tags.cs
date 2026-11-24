@@ -15,6 +15,7 @@ namespace SharpGit2.Managed;
 
 public sealed partial class GitRepository
 {
+    /// <summary>Creates, lists and deletes the tags of the repository.</summary>
     public TagCollection Tags => new(this);
 
     /// <summary>

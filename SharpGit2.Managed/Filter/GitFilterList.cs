@@ -8,24 +8,36 @@ using SharpGit2.Managed.Internal;
 
 namespace SharpGit2.Managed.Filter;
 
+/// <summary>The direction content is filtered in.</summary>
 public enum GitFilterMode
 {
+    /// <summary>From the object database to the working directory.</summary>
     ToWorktree = 0,
+    /// <summary>Same as <see cref="ToWorktree"/>, git's name for it.</summary>
     Smudge = ToWorktree,
+    /// <summary>From the working directory to the object database.</summary>
     ToODB = 1,
+    /// <summary>Same as <see cref="ToODB"/>, git's name for it.</summary>
     Clean = ToODB
 }
 
+/// <summary>Options for loading filters.</summary>
 [Flags]
 public enum GitFilterFlags
 {
+    /// <summary>No options.</summary>
     Default = 0,
+    /// <summary>Don't fail when line ending conversion is irreversible (<c>core.safecrlf</c>).</summary>
     AllowUnsafe = 1,
+    /// <summary>Ignore the system attributes file.</summary>
     NoSystemAttributes = 1 << 1,
+    /// <summary>Also read the ".gitattributes" files of the HEAD commit.</summary>
     AttributesFromHead = 1 << 2,
+    /// <summary>Also read the ".gitattributes" files of the commit <see cref="GitFilterOptions.AttributeCommitId"/>.</summary>
     AttributesFromCommit = 1 << 3
 }
 
+/// <summary>The file being filtered, passed to an <see cref="IGitFilter"/>.</summary>
 public sealed class GitFilterSource
 {
     internal GitRepository Repository;
@@ -45,9 +57,24 @@ public sealed class GitFilterSource
     internal GitFilterOptions Options;
 }
 
+/// <summary>
+/// The filters that apply to a file, in the order they run, loaded with <see cref="Load(GitRepository, GitBlob?, string, GitFilterMode, GitFilterFlags)"/>.
+/// </summary>
+/// <remarks>
+/// The filters are chosen by the file's attributes, such as <c>text</c>, <c>eol</c> and <c>ident</c>. Towards the
+/// working directory they run in ascending priority order (see <see cref="GitFilterRegistry.Register"/>), and in
+/// descending order towards the object database.
+/// </remarks>
 [PublicAPI]
 public sealed class GitFilterList
 {
+    /// <summary>Loads the filters that apply to a file.</summary>
+    /// <param name="repo">The repository, whose attributes and configuration choose the filters.</param>
+    /// <param name="blob">The blob being filtered, if known, or <see langword="null"/>.</param>
+    /// <param name="path">The path of the file, relative to the working directory.</param>
+    /// <param name="mode">The direction of the filtering.</param>
+    /// <param name="options">Options for loading the filters.</param>
+    /// <returns>The filters, or <see langword="null"/> if none apply.</returns>
     public static GitFilterList? Load(
         GitRepository repo,
         GitBlob? blob,
@@ -63,6 +90,13 @@ public sealed class GitFilterList
         return GitFilterRegistry.LoadFilterList(repo, blob, path, mode, session);
     }
 
+    /// <summary>Loads the filters that apply to a file.</summary>
+    /// <param name="repo">The repository, whose attributes and configuration choose the filters.</param>
+    /// <param name="blob">The blob being filtered, if known, or <see langword="null"/>.</param>
+    /// <param name="path">The path of the file, relative to the working directory.</param>
+    /// <param name="mode">The direction of the filtering.</param>
+    /// <param name="flags">Options for loading the filters.</param>
+    /// <returns>The filters, or <see langword="null"/> if none apply.</returns>
     public static GitFilterList? Load(
         GitRepository repo,
         GitBlob? blob,
@@ -111,6 +145,9 @@ public sealed class GitFilterList
         this.Path = source.Path;
     }
 
+    /// <summary>Checks whether a filter is in the list.</summary>
+    /// <param name="name">The name the filter is registered with, such as <c>crlf</c> or <c>ident</c>.</param>
+    /// <returns><see langword="true"/> if the list contains the filter.</returns>
     public bool Contains(string name)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
@@ -126,6 +163,9 @@ public sealed class GitFilterList
         return false;
     }
 
+    /// <summary>Filters data in memory.</summary>
+    /// <param name="input">The data to filter.</param>
+    /// <param name="output">Receives the filtered data.</param>
     public void ApplyToBuffer(ReadOnlySpan<byte> input, IBufferWriter<byte> output)
     {
         using var destination = this.InitStream(output.AsStream());
@@ -133,6 +173,10 @@ public sealed class GitFilterList
         destination.Write(input);
     }
 
+    /// <summary>Filters the content of a file.</summary>
+    /// <param name="repo">The repository whose working directory relative paths are resolved against, or <see langword="null"/>.</param>
+    /// <param name="path">The path of the file.</param>
+    /// <param name="output">Receives the filtered data.</param>
     public void ApplyToFile(GitRepository? repo, string path, IBufferWriter<byte> output)
     {
         using var destination = this.InitStream(output.AsStream());
@@ -146,6 +190,9 @@ public sealed class GitFilterList
         source.CopyTo(destination);
     }
 
+    /// <summary>Filters the content of a blob.</summary>
+    /// <param name="blob">The blob to filter.</param>
+    /// <param name="output">Receives the filtered data.</param>
     public void ApplyToBlob(GitBlob blob, IBufferWriter<byte> output)
     {
         // The filters see the blob's id, which the ident filter needs to expand $Id$.
@@ -158,6 +205,10 @@ public sealed class GitFilterList
         sourceStream.CopyTo(destination);
     }
 
+    /// <summary>Filters data in memory into a stream.</summary>
+    /// <param name="input">The data to filter.</param>
+    /// <param name="target">The writable stream receiving the filtered data.</param>
+    /// <exception cref="ArgumentException"><paramref name="target"/> is not writable.</exception>
     public void StreamFromBuffer(ReadOnlySpan<byte> input, Stream target)
     {
         using var destination = this.InitStream(target);
@@ -165,6 +216,11 @@ public sealed class GitFilterList
         destination.Write(input);
     }
 
+    /// <summary>Filters the content of a file into a stream.</summary>
+    /// <param name="repo">The repository whose working directory relative paths are resolved against, or <see langword="null"/>.</param>
+    /// <param name="file">The path of the file.</param>
+    /// <param name="target">The writable stream receiving the filtered data.</param>
+    /// <exception cref="ArgumentException"><paramref name="target"/> is not writable.</exception>
     public void StreamFromFile(GitRepository? repo, string file, Stream target)
     {
         using var destination = this.InitStream(target);
@@ -178,6 +234,10 @@ public sealed class GitFilterList
         source.CopyTo(destination);
     }
 
+    /// <summary>Filters the content of a blob into a stream.</summary>
+    /// <param name="blob">The blob to filter.</param>
+    /// <param name="target">The writable stream receiving the filtered data.</param>
+    /// <exception cref="ArgumentException"><paramref name="target"/> is not writable.</exception>
     public void StreamFromBlob(GitBlob blob, Stream target)
     {
         // The filters see the blob's id, which the ident filter needs to expand $Id$.

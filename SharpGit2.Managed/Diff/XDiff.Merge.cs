@@ -144,6 +144,10 @@ internal static partial class XDiff
     /// </summary>
     /// <param name="conflicts">The number of conflicts written (0 when the merge is clean).</param>
     /// <returns>The merged file.</returns>
+    /// <param name="original">The common ancestor.</param>
+    /// <param name="file1">The first side (ours).</param>
+    /// <param name="file2">The second side (theirs).</param>
+    /// <param name="parameters">How to merge, and how to write conflicts.</param>
     public static byte[] Merge(
         ReadOnlySpan<byte> original,
         ReadOnlySpan<byte> file1,

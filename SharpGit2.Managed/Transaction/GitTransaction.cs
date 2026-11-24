@@ -26,6 +26,13 @@ internal sealed class GitTransactionNode
     internal bool Committed, Remove;
 }
 
+/// <summary>
+/// A set of changes made at once: the locks are taken when it is created, and the changes are written by
+/// <see cref="Commit"/>.
+/// </summary>
+/// <remarks>
+/// Disposing the transaction without committing discards the changes and releases the locks.
+/// </remarks>
 public sealed class GitTransaction : IDisposable
 {
     internal readonly GitTransationType Type;
@@ -290,6 +297,7 @@ public sealed class GitTransaction : IDisposable
         }
     }
 
+    /// <summary>Writes the changes and releases the locks. Does nothing if the transaction was already committed.</summary>
     public void Commit()
     {
         if (this._committed)

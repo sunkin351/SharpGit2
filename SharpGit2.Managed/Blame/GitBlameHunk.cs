@@ -65,5 +65,6 @@ public sealed class GitBlameHunk
 
     internal GitBlameHunk Copy() => (GitBlameHunk)this.MemberwiseClone();
 
+    /// <summary>Returns the line range, commit and original path of the hunk, for debugging.</summary>
     public override string ToString() => $"{this.FinalStartLineNumber}+{this.LinesInHunk} {this.FinalCommitId} {this.OrigPath}";
 }

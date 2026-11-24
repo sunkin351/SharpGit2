@@ -54,6 +54,7 @@ public class GitCommitGraph : IDisposable
     /// </summary>
     public GitObjectIDType OidType { get; }
 
+    /// <summary>Releases the commit-graph files.</summary>
     public void Dispose()
     {
         if (this.disposed)

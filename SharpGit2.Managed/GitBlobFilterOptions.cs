@@ -6,6 +6,7 @@ namespace SharpGit2.Managed;
 [Flags]
 public enum GitBlobFilterFlags
 {
+    /// <summary>No options.</summary>
     None = 0,
 
     /// <summary>

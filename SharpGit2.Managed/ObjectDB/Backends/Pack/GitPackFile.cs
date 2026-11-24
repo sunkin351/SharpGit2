@@ -548,6 +548,11 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
     /// <param name="size">The size of the base object. For a delta this is the size the merged deltas expect as input.</param>
     /// <param name="baseOffset">Where the base object's compressed data starts.</param>
     /// <param name="merger">The merged deltas, or null if the object isn't a delta. Owned by the caller, even if this method throws.</param>
+    /// <param name="view">The mapping of the pack.</param>
+    /// <param name="chain">Receives the chain of deltas; disposed by this method.</param>
+    /// <param name="objectOffset">Where the object starts in the pack.</param>
+    /// <param name="throwIfBaseMissing">Whether a missing base object of a thin pack throws, rather than returning <see langword="false"/>.</param>
+    /// <param name="type">The type of the object.</param>
     private bool TryPrepareUnpack(
         MemoryMappedViewAccessor view,
         ref ValueStack<PackChainElement> chain,
@@ -733,6 +738,8 @@ internal sealed class GitPackFile : IDisposable, IEnumerable<GitObjectID>, IRead
     /// Keeps the mapping alive until the stream is disposed, even if the pack is freed meanwhile.
     /// Otherwise the mapping is only held for the duration of each read, which is enough for a read that finishes before the pack is freed.
     /// </param>
+    /// <param name="view">The mapping of the pack.</param>
+    /// <param name="position">Where the zlib stream starts.</param>
     private static GitMappedInflateStream OpenCompressedStream(MemoryMappedViewAccessor view, long position, long size, bool pinMapping = false)
     {
         // The position comes from the pack data, so it can't be trusted to be inside of the mapping.

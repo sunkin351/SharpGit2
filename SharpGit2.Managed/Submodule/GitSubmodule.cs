@@ -47,8 +47,11 @@ public enum GitSubmoduleIgnoreType
 /// </summary>
 public enum GitSubmoduleRecurseType
 {
+    /// <summary>Never fetch the submodule.</summary>
     No = 0,
+    /// <summary>Always fetch the submodule.</summary>
     Yes,
+    /// <summary>Fetch the submodule when the superproject fetched commits that change it.</summary>
     OnDemand
 }
 
@@ -71,11 +74,16 @@ public enum GitSubmoduleRecurseType
 [Flags]
 public enum GitSubmoduleStatus : uint
 {
+    /// <summary>Nothing found, nothing modified.</summary>
     None = 0,
 
+    /// <summary>The submodule is in the superproject's HEAD tree.</summary>
     InHead = 1u << 0,
+    /// <summary>The submodule is in the superproject's index.</summary>
     InIndex = 1u << 1,
+    /// <summary>The submodule is in the superproject's configuration (<c>.gitmodules</c>).</summary>
     InConfig = 1u << 2,
+    /// <summary>The submodule's directory has a <c>.git</c>.</summary>
     InWorkDir = 1u << 3,
 
     /// <summary>In the index, not in HEAD.</summary>
@@ -366,10 +374,11 @@ public sealed class GitSubmodule
     /// The submodule isn't initialized (and <paramref name="init"/> isn't set), or the index has no commit for it.
     /// </exception>
     /// <exception cref="OperationCanceledException">
-    /// <paramref name="cancellationToken"/> was canceled, or <see cref="GitCheckoutOptions.Notify"/> canceled the checkout.
+    /// <paramref name="cancellationToken"/> was canceled, or <see cref="Checkout.GitCheckoutOptions.Notify"/> canceled the checkout.
     /// </exception>
     public Task UpdateAsync(bool init, GitSubmoduleUpdateOptions? options = null, CancellationToken cancellationToken = default)
         => GitSubmodules.UpdateAsync(this, init, options, cancellationToken);
 
+    /// <summary>Returns the name of the submodule.</summary>
     public override string ToString() => this.name;
 }

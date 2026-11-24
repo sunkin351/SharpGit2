@@ -379,6 +379,9 @@ public static class GitMergeDriverRegistry
     /// </summary>
     /// <param name="builtinName">The name is one merge chose itself (set: <c>text</c>, unset: <c>binary</c>, or
     /// unspecified without a default driver: <c>text</c>).</param>
+    /// <param name="repository">The repository whose attributes are read.</param>
+    /// <param name="path">The path of the file.</param>
+    /// <param name="defaultDriver">The default driver (<c>merge.default</c>), or <see langword="null"/>.</param>
     private static string NameForPath(GitRepository repository, string? path, string? defaultDriver, out bool builtinName)
     {
         // There is always a path here, so the attribute lookup never gets null.

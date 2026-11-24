@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
 using CommunityToolkit.HighPerformance;
@@ -9,13 +9,24 @@ using SharpGit2.Managed.Remote;
 
 namespace SharpGit2.Managed.RefSpec;
 
+/// <summary>
+/// A refspec: which references a fetch or push transfers, and where to, like <c>+refs/heads/*:refs/remotes/origin/*</c>.
+/// </summary>
+/// <remarks>
+/// A leading <c>+</c> forces non-fast-forward updates, a <c>*</c> in both sides makes a pattern, and a leading <c>^</c>
+/// makes a negative refspec, which excludes the references it matches.
+/// </remarks>
 [PublicAPI]
 public sealed class GitRefSpec
 {
+    /// <summary>The refspec as it was parsed.</summary>
     public string InputString { get; private set; } = null!;
+    /// <summary>The source side (left of the colon), without the leading <c>+</c>.</summary>
     public string Source { get; private set; } = null!;
+    /// <summary>The destination side (right of the colon), or <see langword="null"/> for a fetch refspec without one.</summary>
     public string? Destination { get; private set; }
 
+    /// <summary>Whether the refspec forces non-fast-forward updates (a leading <c>+</c>).</summary>
     public bool Force { get; private set; }
     internal bool Push, IsPattern, Matching;
 
@@ -25,12 +36,16 @@ public sealed class GitRefSpec
 
     internal bool IsNegative => this.Source is { Length: > 0 } source && source[0] == '^';
 
+    /// <summary>Whether the refspec is for fetching or pushing.</summary>
     public GitDirection Direction => this.Push ? GitDirection.Push : GitDirection.Fetch;
 
     private GitRefSpec()
     {
     }
 
+    /// <summary>Checks whether this is a negative refspec whose source matches a reference name.</summary>
+    /// <param name="referenceName">The full reference name.</param>
+    /// <returns><see langword="true"/> if the refspec is negative and excludes <paramref name="referenceName"/>.</returns>
     public bool SourceMatchesNegative(string referenceName)
     {
         if (!this.IsNegative)
@@ -46,6 +61,9 @@ public sealed class GitRefSpec
         return source.SequenceEqual(referenceName);
     }
 
+    /// <summary>Checks whether the source side matches a reference name.</summary>
+    /// <param name="referenceName">The full reference name.</param>
+    /// <returns><see langword="true"/> if the source matches.</returns>
     public bool SourceMatches(string referenceName)
     {
         if (referenceName == null!)
@@ -59,6 +77,9 @@ public sealed class GitRefSpec
         return string.Equals(this.Source, referenceName, StringComparison.Ordinal);
     }
 
+    /// <summary>Checks whether the destination side matches a reference name. An empty destination matches any name.</summary>
+    /// <param name="referenceName">The full reference name.</param>
+    /// <returns><see langword="true"/> if the destination matches.</returns>
     public bool DestinationMatches(string referenceName)
     {
         if (referenceName == null!)
@@ -72,6 +93,10 @@ public sealed class GitRefSpec
         return string.IsNullOrEmpty(this.Destination) || string.Equals(this.Destination, referenceName, StringComparison.Ordinal);
     }
 
+    /// <summary>Maps a reference name from the source side to the destination side.</summary>
+    /// <param name="referenceName">The full reference name, which must match the source.</param>
+    /// <param name="destinationName">The name on the destination side; empty when the refspec has no destination.</param>
+    /// <returns><see langword="false"/> if <paramref name="referenceName"/> doesn't match the source.</returns>
     public bool TryTransform(string referenceName, [NotNullWhen(true)] out string? destinationName)
     {
         if (!this.SourceMatches(referenceName))
@@ -84,6 +109,10 @@ public sealed class GitRefSpec
         return true;
     }
 
+    /// <summary>Maps a reference name from the destination side back to the source side.</summary>
+    /// <param name="referenceName">The full reference name, which must match the destination.</param>
+    /// <param name="destinationName">The name on the source side.</param>
+    /// <returns><see langword="false"/> if <paramref name="referenceName"/> doesn't match the destination.</returns>
     public bool TryTransformReverse(string referenceName, [NotNullWhen(true)] out string? destinationName)
     {
         if (!this.DestinationMatches(referenceName))
@@ -117,6 +146,11 @@ public sealed class GitRefSpec
         return string.Concat(pre, namePart, post);
     }
 
+    /// <summary>Parses a refspec.</summary>
+    /// <param name="input">The refspec.</param>
+    /// <param name="isFetch">Whether it is a fetch refspec, rather than a push one.</param>
+    /// <returns>The refspec.</returns>
+    /// <exception cref="ArgumentException"><paramref name="input"/> is not a valid refspec.</exception>
     public static GitRefSpec Parse(string input, bool isFetch)
     {
         var destinationObject = new GitRefSpec()
@@ -132,6 +166,11 @@ public sealed class GitRefSpec
         throw new ArgumentException($"Invalid reference spec! '{input}'");
     }
 
+    /// <summary>Parses a refspec.</summary>
+    /// <param name="input">The refspec.</param>
+    /// <param name="isFetch">Whether it is a fetch refspec, rather than a push one.</param>
+    /// <param name="result">The refspec.</param>
+    /// <returns><see langword="false"/> if <paramref name="input"/> is not a valid refspec.</returns>
     public static bool TryParse(string input, bool isFetch, [NotNullWhen(true)] out GitRefSpec? result)
     {
         var destinationObject = new GitRefSpec()
@@ -150,12 +189,12 @@ public sealed class GitRefSpec
     }
 
     /// <summary>
-    /// Input is validated and if <param name="destinationObject"/> is not null,
+    /// Validates a refspec, and fills in <paramref name="destinationObject"/> with its parts when one is given.
     /// </summary>
-    /// <param name="input"></param>
-    /// <param name="isFetch"></param>
-    /// <param name="destinationObject"></param>
-    /// <returns></returns>
+    /// <param name="input">The refspec.</param>
+    /// <param name="isFetch">Whether it is a fetch refspec, rather than a push one.</param>
+    /// <param name="destinationObject">The refspec to fill in, or <see langword="null"/> to only validate.</param>
+    /// <returns><see langword="false"/> if the refspec is not valid.</returns>
     internal static bool ParseAndValidate(ReadOnlySpan<char> input, bool isFetch, GitRefSpec? destinationObject)
     {
         Debug.Assert(destinationObject is null || input.SequenceEqual(destinationObject.InputString));
@@ -286,10 +325,9 @@ public sealed class GitRefSpec
         return true;
     }
 
-    public override string ToString()
-    {
-        throw new NotImplementedException();
-    }
+    /// <summary>Returns the refspec as it was parsed (<see cref="InputString"/>).</summary>
+    /// <returns>The refspec.</returns>
+    public override string ToString() => this.InputString;
 
     /// <summary>
     /// Expands shorthand names ("master" to "refs/heads/master" when the remote has it) and adds the result to

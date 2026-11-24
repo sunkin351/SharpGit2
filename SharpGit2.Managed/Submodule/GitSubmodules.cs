@@ -67,6 +67,9 @@ internal static partial class GitSubmodules
     /// Looks up a submodule using the cache. The "not found" outcomes are returned, other errors are thrown.
     /// </summary>
     /// <param name="name">The name or the path of the submodule; a trailing slash is allowed.</param>
+    /// <param name="repository">The superproject.</param>
+    /// <param name="cache">The submodule cache, or <see langword="null"/> to look up without one.</param>
+    /// <param name="submodule">The submodule, when found.</param>
     internal static GitSubmoduleLookupError TryLookup(
         GitRepository repository,
         string name,

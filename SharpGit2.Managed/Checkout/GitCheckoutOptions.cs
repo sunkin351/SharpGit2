@@ -269,6 +269,7 @@ public enum GitCheckoutStrategy : uint
 [Flags]
 public enum GitCheckoutNotifyFlags : uint
 {
+    /// <summary>Don't notify about any path.</summary>
     None = 0,
 
     /// <summary>

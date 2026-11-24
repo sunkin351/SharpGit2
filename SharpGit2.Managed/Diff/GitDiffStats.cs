@@ -195,6 +195,7 @@ public sealed class GitDiffStats
         return output.ToString();
     }
 
+    /// <summary>Returns the short summary of the statistics ("N files changed, N insertions(+), N deletions(-)").</summary>
     public override string ToString() => this.ToText(GitDiffStatsFormats.Short).TrimEnd('\n');
 
     private void FileStatsFullToText(StringBuilder output, GitDiffDelta delta, (int Insertions, int Deletions) fileStat, int width)

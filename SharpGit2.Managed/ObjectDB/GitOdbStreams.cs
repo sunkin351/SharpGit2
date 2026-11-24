@@ -4,11 +4,15 @@ using JetBrains.Annotations;
 
 namespace SharpGit2.Managed.ObjectDB;
 
+/// <summary>Whether a <see cref="GitOdbStream"/> reads or writes an object.</summary>
 [Flags]
 public enum GitOdbStreamType
 {
+    /// <summary>The stream reads an object.</summary>
     ReadOnly = 1,
+    /// <summary>The stream writes an object.</summary>
     WriteOnly = 1 << 1,
+    /// <summary>The stream reads and writes an object.</summary>
     ReadWrite = ReadOnly | WriteOnly
 }
 
@@ -18,6 +22,7 @@ public enum GitOdbStreamType
 [PublicAPI]
 public abstract class GitOdbStream : Stream
 {
+    /// <summary>The backend the stream reads from or writes to.</summary>
     public IGitObjectDatabaseBackend Backend { get; }
     private readonly GitOdbStreamType _streamMode;
 
@@ -29,6 +34,7 @@ public abstract class GitOdbStream : Stream
     private bool _finalized;
     private bool _disposed;
 
+    /// <summary>The object ID type of the object database. Only valid after the stream has been initialized by the object database.</summary>
     protected GitObjectIDType OidType { get; private set; }
 
     /// <summary>The type of the object being streamed. Only valid after the stream has been initialized by the object database.</summary>
@@ -43,6 +49,10 @@ public abstract class GitOdbStream : Stream
     /// <summary>The number of bytes read from the stream so far.</summary>
     public long BytesRead { get; private set; }
 
+    /// <summary>Creates a stream; the object database initializes it before handing it out.</summary>
+    /// <param name="backend">The backend the stream reads from or writes to.</param>
+    /// <param name="type">Whether the stream reads or writes.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a valid value.</exception>
     protected GitOdbStream(IGitObjectDatabaseBackend backend, GitOdbStreamType type)
     {
         if (!Enum.IsDefined(type))
@@ -86,19 +96,25 @@ public abstract class GitOdbStream : Stream
         this._initialized = true;
     }
 
+    /// <inheritdoc/>
     public override bool CanRead => (this._streamMode & GitOdbStreamType.ReadOnly) != 0;
+    /// <inheritdoc/>
     public sealed override bool CanSeek => false;
+    /// <inheritdoc/>
     public override bool CanWrite => (this._streamMode & GitOdbStreamType.WriteOnly) != 0;
 
+    /// <inheritdoc/>
     public override long Length => (this._streamMode & GitOdbStreamType.ReadOnly) != 0
         ? this.DeclaredSize
         : throw new NotSupportedException();
 
+    /// <inheritdoc/>
     public sealed override int Read(byte[] buffer, int offset, int count)
     {
         return this.Read(buffer.AsSpan(offset, count));
     }
 
+    /// <inheritdoc/>
     public sealed override int Read(Span<byte> buffer)
     {
         this.ThrowIfNotUsable(GitOdbStreamType.ReadOnly);
@@ -153,6 +169,7 @@ public abstract class GitOdbStream : Stream
         throw new NotSupportedException($"{this.GetType().Name} does not support reading!");
     }
 
+    /// <inheritdoc/>
     public sealed override Task<int> ReadAsync(
         byte[] buffer,
         int offset,
@@ -162,6 +179,7 @@ public abstract class GitOdbStream : Stream
         return this.ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 
+    /// <inheritdoc/>
     public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
@@ -179,11 +197,13 @@ public abstract class GitOdbStream : Stream
         }
     }
 
+    /// <inheritdoc/>
     public sealed override void Write(byte[] buffer, int offset, int count)
     {
         this.Write(buffer.AsSpan(offset, count));
     }
 
+    /// <inheritdoc/>
     public sealed override void Write(ReadOnlySpan<byte> buffer)
     {
         this.ThrowIfNotUsable(GitOdbStreamType.WriteOnly);
@@ -227,11 +247,13 @@ public abstract class GitOdbStream : Stream
         throw new NotSupportedException($"{this.GetType().Name} does not support writing!");
     }
 
+    /// <inheritdoc/>
     public sealed override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
         return this.WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 
+    /// <inheritdoc/>
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
@@ -250,6 +272,7 @@ public abstract class GitOdbStream : Stream
         }
     }
 
+    /// <inheritdoc/>
     public override void Flush()
     {
         throw new NotSupportedException();
@@ -317,6 +340,7 @@ public abstract class GitOdbStream : Stream
         }
     }
 
+    /// <inheritdoc/>
     protected override void Dispose(bool disposing)
     {
         if (disposing)
@@ -334,17 +358,20 @@ public abstract class GitOdbStream : Stream
     // Actually not supported by this stream object
     // * * * * * * * * * * * * * * * * * * * * * * *
 
+    /// <inheritdoc/>
     public sealed override long Position
     {
         get => throw new NotSupportedException();
         set => throw new NotSupportedException();
     }
 
+    /// <inheritdoc/>
     public sealed override long Seek(long offset, SeekOrigin origin)
     {
         throw new NotSupportedException();
     }
 
+    /// <inheritdoc/>
     public sealed override void SetLength(long value)
     {
         throw new NotSupportedException();

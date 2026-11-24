@@ -79,6 +79,8 @@ internal struct GitAttributeRule
     /// </summary>
     /// <param name="repo">When given, its macros are expanded.</param>
     /// <returns><see langword="false"/> if there are no assignments.</returns>
+    /// <param name="input">The text to parse, starting after the pattern.</param>
+    /// <param name="assigns">Receives the assignments, sorted by name.</param>
     public static bool TryParseAssignments(ref ReadOnlySpan<char> input, GitRepository? repo, List<GitAttributeAssignment> assigns)
     {
         var scan = input;

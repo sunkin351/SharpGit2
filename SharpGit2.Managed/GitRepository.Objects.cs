@@ -14,66 +14,150 @@ namespace SharpGit2.Managed;
 public partial class GitRepository
 {
 
+    /// <summary>Looks up the objects of the repository.</summary>
     public ObjectCollection Objects => new(this);
 
+    /// <summary>
+    /// Looks up the objects of a repository, returned by <see cref="Objects"/>.
+    /// </summary>
+    /// <remarks>
+    /// Prefix lookups take an abbreviated id: only the first <c>prefixLength</c> hex digits of the given id are matched,
+    /// and at least 4 are needed.
+    /// </remarks>
     [PublicAPI]
     public readonly struct ObjectCollection(GitRepository parentRepository)
     {
+        /// <summary>Looks up an object by its id.</summary>
+        /// <param name="id">The id of the object.</param>
+        /// <param name="type">The type the object must have, or <see cref="GitObjectType.Any"/>.</param>
+        /// <returns>The object.</returns>
+        /// <exception cref="GitObjectNotFoundException">The object doesn't exist.</exception>
+        /// <exception cref="GitObjectDatabaseException">The object is not of type <paramref name="type"/>.</exception>
         public GitObject Lookup(in GitObjectID id, GitObjectType type = GitObjectType.Any)
         {
             return parentRepository.ObjectLookup(in id, type);
         }
 
+        /// <summary>Looks up an object by an abbreviated id.</summary>
+        /// <param name="id">The id to match; the digits after the prefix are ignored.</param>
+        /// <param name="prefixLength">The number of hex digits to match.</param>
+        /// <param name="type">The type the object must have, or <see cref="GitObjectType.Any"/>.</param>
+        /// <returns>The object.</returns>
+        /// <exception cref="GitObjectNotFoundException">No object matches.</exception>
+        /// <exception cref="GitObjectDatabaseException">
+        /// Several objects match, or the object is not of type <paramref name="type"/>.
+        /// </exception>
+        /// <exception cref="GitException"><paramref name="prefixLength"/> is less than 4.</exception>
         public GitObject LookupPrefix(in GitObjectID id, ushort prefixLength, GitObjectType type = GitObjectType.Any)
         {
             return parentRepository.ObjectLookupPrefix(in id, prefixLength, type);
         }
 
+        /// <summary>Looks up an object by its id.</summary>
+        /// <param name="id">The id of the object.</param>
+        /// <param name="resultObject">The object.</param>
+        /// <param name="type">The type the object must have, or <see cref="GitObjectType.Any"/>.</param>
+        /// <returns><see langword="false"/> if the object doesn't exist.</returns>
+        /// <exception cref="GitObjectDatabaseException">The object is not of type <paramref name="type"/>.</exception>
         public bool TryLookup(in GitObjectID id, [NotNullWhen(true)] out GitObject? resultObject, GitObjectType type = GitObjectType.Any)
         {
             return parentRepository.TryObjectLookup(in id, type, out resultObject);
         }
 
+        /// <summary>Looks up an object by an abbreviated id.</summary>
+        /// <param name="id">The id to match; the digits after the prefix are ignored.</param>
+        /// <param name="prefixLength">The number of hex digits to match.</param>
+        /// <param name="resultObject">The object.</param>
+        /// <param name="type">The type the object must have, or <see cref="GitObjectType.Any"/>.</param>
+        /// <returns><see langword="false"/> if no object matches.</returns>
+        /// <exception cref="GitObjectDatabaseException">
+        /// Several objects match, or the object is not of type <paramref name="type"/>.
+        /// </exception>
+        /// <exception cref="GitException"><paramref name="prefixLength"/> is less than 4.</exception>
         public bool TryLookupPrefix(in GitObjectID id, ushort prefixLength, [NotNullWhen(true)] out GitObject? resultObject, GitObjectType type = GitObjectType.Any)
         {
             return parentRepository.TryObjectLookupPrefix(in id, prefixLength, type, out resultObject);
         }
 
+        /// <summary>Looks up a blob by its id.</summary>
+        /// <param name="id">The id of the blob.</param>
+        /// <returns>The blob.</returns>
+        /// <exception cref="GitObjectNotFoundException">The object doesn't exist.</exception>
+        /// <exception cref="GitObjectDatabaseException">The object is not a blob.</exception>
         public GitBlob LookupBlob(in GitObjectID id)
         {
             return (GitBlob)parentRepository.ObjectLookup(in id, GitObjectType.Blob);
         }
 
+        /// <summary>Looks up a commit by its id.</summary>
+        /// <param name="id">The id of the commit.</param>
+        /// <returns>The commit.</returns>
+        /// <exception cref="GitObjectNotFoundException">The object doesn't exist.</exception>
+        /// <exception cref="GitObjectDatabaseException">The object is not a commit.</exception>
         public GitCommit LookupCommit(in GitObjectID id)
         {
             return (GitCommit)parentRepository.ObjectLookup(in id, GitObjectType.Commit);
         }
 
+        /// <summary>Looks up an annotated tag by its id.</summary>
+        /// <param name="id">The id of the tag.</param>
+        /// <returns>The tag.</returns>
+        /// <exception cref="GitObjectNotFoundException">The object doesn't exist.</exception>
+        /// <exception cref="GitObjectDatabaseException">The object is not a tag.</exception>
         public GitTag LookupTag(in GitObjectID id)
         {
             return (GitTag)parentRepository.ObjectLookup(in id, GitObjectType.Tag);
         }
 
+        /// <summary>Looks up a tree by its id.</summary>
+        /// <param name="id">The id of the tree.</param>
+        /// <returns>The tree.</returns>
+        /// <exception cref="GitObjectNotFoundException">The object doesn't exist.</exception>
+        /// <exception cref="GitObjectDatabaseException">The object is not a tree.</exception>
         public GitTree LookupTree(in GitObjectID id)
         {
             return (GitTree)parentRepository.ObjectLookup(in id, GitObjectType.Tree);
         }
 
+        /// <summary>Looks up a blob by an abbreviated id.</summary>
+        /// <param name="id">The id to match; the digits after the prefix are ignored.</param>
+        /// <param name="prefixLength">The number of hex digits to match.</param>
+        /// <returns>The blob.</returns>
+        /// <exception cref="GitObjectNotFoundException">No object matches.</exception>
+        /// <exception cref="GitObjectDatabaseException">Several objects match, or the object is not a blob.</exception>
         public GitBlob LookupBlobPrefix(in GitObjectID id, ushort prefixLength)
         {
             return (GitBlob)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Blob);
         }
 
+        /// <summary>Looks up a commit by an abbreviated id.</summary>
+        /// <param name="id">The id to match; the digits after the prefix are ignored.</param>
+        /// <param name="prefixLength">The number of hex digits to match.</param>
+        /// <returns>The commit.</returns>
+        /// <exception cref="GitObjectNotFoundException">No object matches.</exception>
+        /// <exception cref="GitObjectDatabaseException">Several objects match, or the object is not a commit.</exception>
         public GitCommit LookupCommitPrefix(in GitObjectID id, ushort prefixLength)
         {
             return (GitCommit)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Commit);
         }
 
+        /// <summary>Looks up an annotated tag by an abbreviated id.</summary>
+        /// <param name="id">The id to match; the digits after the prefix are ignored.</param>
+        /// <param name="prefixLength">The number of hex digits to match.</param>
+        /// <returns>The tag.</returns>
+        /// <exception cref="GitObjectNotFoundException">No object matches.</exception>
+        /// <exception cref="GitObjectDatabaseException">Several objects match, or the object is not a tag.</exception>
         public GitTag LookupTagPrefix(in GitObjectID id, ushort prefixLength)
         {
             return (GitTag)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Tag);
         }
 
+        /// <summary>Looks up a tree by an abbreviated id.</summary>
+        /// <param name="id">The id to match; the digits after the prefix are ignored.</param>
+        /// <param name="prefixLength">The number of hex digits to match.</param>
+        /// <returns>The tree.</returns>
+        /// <exception cref="GitObjectNotFoundException">No object matches.</exception>
+        /// <exception cref="GitObjectDatabaseException">Several objects match, or the object is not a tree.</exception>
         public GitTree LookupTreePrefix(in GitObjectID id, ushort prefixLength)
         {
             return (GitTree)parentRepository.ObjectLookupPrefix(in id, prefixLength, GitObjectType.Tree);

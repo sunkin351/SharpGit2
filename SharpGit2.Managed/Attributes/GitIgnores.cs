@@ -164,6 +164,7 @@ internal sealed class GitIgnores
     /// Looks up the ignore status of a path.
     /// </summary>
     /// <param name="isDirectory">Whether the path is a directory, or <see langword="null"/> to check the disk.</param>
+    /// <param name="path">The path, relative to the working directory.</param>
     public GitIgnoreStatus Lookup(string path, bool? isDirectory)
     {
         var attributePath = new GitAttributePath(path, this.repo.WorkingDirectory, isDirectory);

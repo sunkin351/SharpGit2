@@ -58,6 +58,7 @@ public readonly struct GitDiffLine
         this.Content = content;
     }
 
+    /// <summary>The kind of line: context, addition, deletion, or a "no newline at end of file" marker.</summary>
     public GitDiffLineType Origin { get; }
 
     /// <summary>The line number in the old file, or -1 for an added line.</summary>
@@ -122,6 +123,7 @@ public sealed class GitDiffHunk
 
     internal void AddLine(in GitDiffLine line) => this.lines.Add(line);
 
+    /// <summary>Returns the header of the hunk, for debugging.</summary>
     public override string ToString() => this.Header.TrimEnd('\n');
 }
 
@@ -201,6 +203,7 @@ public sealed partial class GitPatch
     /// <summary>All the lines of all the hunks, in order.</summary>
     public IEnumerable<GitDiffLine> EnumerateLines() => this.hunks.SelectMany(static h => h.Lines);
 
+    /// <summary>Returns the delta and the number of hunks, for debugging.</summary>
     public override string ToString() => $"{this.Delta} ({this.hunks.Count} hunks)";
 }
 

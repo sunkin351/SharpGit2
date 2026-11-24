@@ -1,12 +1,15 @@
-using System.Buffers;
+﻿using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 
 using JetBrains.Annotations;
 
 namespace SharpGit2.Managed.ObjectDB;
 
+/// <summary>Receives the progress of downloading and indexing a pack.</summary>
+/// <param name="stats">The progress so far.</param>
 public delegate void GitIndexerProgressCallback(GitIndexerProgress stats);
 
+/// <summary>The optional operations an <see cref="IGitObjectDatabaseBackend"/> supports; the object database only calls those.</summary>
 [Flags]
 public enum GitOdbBackendSupportedOperations
 {
@@ -51,7 +54,7 @@ public enum GitOdbBackendSupportedOperations
     WriteStream = 1 << 7,
 
     /// <summary>
-    /// Associated with <see cref="IGitObjectDatabaseBackend.WritePack"/>
+    /// Associated with <see cref="IGitObjectDatabaseBackend.WritePack(GitObjectDatabase, GitIndexerProgressCallback?)"/>
     /// </summary>
     WritePack = 1 << 8,
 
@@ -61,15 +64,20 @@ public enum GitOdbBackendSupportedOperations
     WriteMultiPackIndex = 1 << 9,
 
     /// <summary>
-    /// 
+    /// Associated with <see cref="IGitObjectDatabaseBackend.TryReadHeader"/> and
+    /// <see cref="IGitObjectDatabaseBackend.TryReadHeaderPrefix"/>
     /// </summary>
     ReadHeader = 1 << 10
 }
 
+/// <summary>The result of looking up an object by an abbreviated id.</summary>
 public enum GitOdbPrefixResult
 {
+    /// <summary>No object matches.</summary>
     NotFound = 0,
+    /// <summary>Exactly one object matches.</summary>
     Found = 1,
+    /// <summary>Several objects match.</summary>
     Ambiguous = 2
 }
 
@@ -97,6 +105,7 @@ public enum GitOdbPrefixResult
 [PublicAPI]
 public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposable
 {
+    /// <summary>The object database the backend belongs to, set when the backend is added.</summary>
     public GitObjectDatabase Database { get; set; }
 
     /// <summary>
@@ -110,11 +119,18 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     /// This method is not optional.
     /// </summary>
     /// <param name="id">The given ID of the object</param>
-    /// <param name="destination">The caller provided <seealso cref="IBufferWriter{byte}"/> which the object data is written to</param>
+    /// <param name="destination">The caller provided <see cref="IBufferWriter{T}"/> which the object data is written to</param>
     /// <param name="type">The type of object returned to the caller</param>
     /// <returns>True if the object was found in the backend, false otherwise.</returns>
     bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type);
 
+    /// <summary>Reads the object whose id starts with the first <paramref name="prefixLength"/> hex digits of <paramref name="prefixId"/>.</summary>
+    /// <param name="prefixId">The id to match; the digits after the prefix are ignored.</param>
+    /// <param name="prefixLength">The number of hex digits to match.</param>
+    /// <param name="foundId">The full id, when exactly one object matches.</param>
+    /// <param name="destination">The buffer the object data is written to, when exactly one object matches.</param>
+    /// <param name="type">The type of the object.</param>
+    /// <returns>Whether no object, one object or several objects match.</returns>
     GitOdbPrefixResult TryReadPrefix(
         in GitObjectID prefixId,
         ushort prefixLength,
@@ -122,8 +138,20 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
         IBufferWriter<byte> destination,
         out GitObjectType type);
 
+    /// <summary>Reads the size and type of an object, without reading its content if possible.</summary>
+    /// <param name="id">The id of the object.</param>
+    /// <param name="size">The size of the object's content in bytes.</param>
+    /// <param name="type">The type of the object.</param>
+    /// <returns><see langword="true"/> if the object was found in the backend.</returns>
     bool TryReadHeader(in GitObjectID id, out long size, out GitObjectType type);
 
+    /// <summary>Reads the size and type of the object whose id starts with the first <paramref name="prefixLength"/> hex digits of <paramref name="prefixId"/>.</summary>
+    /// <param name="prefixId">The id to match; the digits after the prefix are ignored.</param>
+    /// <param name="prefixLength">The number of hex digits to match.</param>
+    /// <param name="foundId">The full id, when exactly one object matches.</param>
+    /// <param name="size">The size of the object's content in bytes.</param>
+    /// <param name="type">The type of the object.</param>
+    /// <returns>Whether no object, one object or several objects match.</returns>
     GitOdbPrefixResult TryReadHeaderPrefix(
         in GitObjectID prefixId,
         ushort prefixLength,
@@ -137,6 +165,9 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     /// </summary>
     /// <param name="size">The size of the object's contents, which the stream will produce exactly.</param>
     /// <param name="stream">The stream to read from. The caller must dispose it.</param>
+    /// <param name="id">The id of the object.</param>
+    /// <param name="type">The type of the object.</param>
+    /// <returns><see langword="true"/> if the object was found in the backend.</returns>
     bool TryReadStream(in GitObjectID id, out GitObjectType type, out long size, [NotNullWhen(true)] out Stream? stream);
 
     /// <summary>
@@ -147,10 +178,25 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     /// <param name="type">The object type</param>
     void Write(in GitObjectID id, ReadOnlySpan<byte> objectData, GitObjectType type);
 
+    /// <summary>
+    /// Opens a stream to write an object. Only called on backends which advertise
+    /// <see cref="GitOdbBackendSupportedOperations.WriteStream"/>.
+    /// </summary>
+    /// <param name="sizeHint">The size of the object's content in bytes.</param>
+    /// <param name="type">The type of the object.</param>
+    /// <returns>The stream; the object database initializes it and computes the id.</returns>
     GitOdbStream WriteStream(long sizeHint, GitObjectType type);
 
+    /// <summary>Checks whether the backend has an object.</summary>
+    /// <param name="id">The id of the object.</param>
+    /// <returns><see langword="true"/> if the backend has the object.</returns>
     bool Exists(in GitObjectID id);
 
+    /// <summary>Finds the object id that starts with the first <paramref name="prefixLength"/> hex digits of <paramref name="prefixId"/>.</summary>
+    /// <param name="prefixId">The id to match; the digits after the prefix are ignored.</param>
+    /// <param name="prefixLength">The number of hex digits to match.</param>
+    /// <param name="foundId">The full id, when exactly one object matches.</param>
+    /// <returns>Whether no object, one object or several objects match.</returns>
     GitOdbPrefixResult ExistsPrefix(in GitObjectID prefixId, ushort prefixLength, out GitObjectID foundId);
 
     /// <summary>
@@ -159,6 +205,13 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     /// </summary>
     void Refresh();
 
+    /// <summary>
+    /// Starts writing a pack into the backend, verifying that every object its objects refer to is available. Only called
+    /// on backends which advertise <see cref="GitOdbBackendSupportedOperations.WritePack"/>.
+    /// </summary>
+    /// <param name="objectDatabase">The object database, to look up the objects the pack refers to.</param>
+    /// <param name="progressCallback">Receives the indexing progress, or <see langword="null"/>.</param>
+    /// <returns>The writer to send the pack data to.</returns>
     IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback? progressCallback);
 
     /// <summary>
@@ -166,6 +219,10 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     /// check that the pack's objects have everything they refer to (needed for shallow fetches). Backends that
     /// don't check connectivity can leave the default, which ignores <paramref name="verifyConnectivity"/>.
     /// </summary>
+    /// <param name="objectDatabase">The object database, to look up the objects the pack refers to.</param>
+    /// <param name="progressCallback">Receives the indexing progress, or <see langword="null"/>.</param>
+    /// <param name="verifyConnectivity">Whether to check that the pack's objects have everything they refer to.</param>
+    /// <returns>The writer to send the pack data to.</returns>
     IGitObjectDatabaseWritePack WritePack(GitObjectDatabase objectDatabase, GitIndexerProgressCallback? progressCallback, bool verifyConnectivity)
         => this.WritePack(objectDatabase, progressCallback);
 
@@ -180,5 +237,6 @@ public interface IGitObjectDatabaseBackend : IEnumerable<GitObjectID>, IDisposab
     /// object already present, so it is not written again. The implementation may update last-used timestamps.
     /// </summary>
     /// <param name="id">The object id of the object in question</param>
+    /// <returns><see langword="true"/> if the backend has the object.</returns>
     bool Freshen(in GitObjectID id);
 }

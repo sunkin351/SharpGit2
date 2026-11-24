@@ -5,10 +5,20 @@ using SharpGit2.Managed.Remote.Transport;
 
 namespace SharpGit2.Managed.Remote;
 
+/// <summary>
+/// Callbacks for the progress and decisions of an operation with a remote (connecting, fetching and pushing).
+/// </summary>
+/// <remarks>
+/// Members with a default implementation are optional. Throwing from a callback fails the operation with that exception.
+/// </remarks>
 public interface IGitRemoteCallbacks
 {
+    /// <summary>Receives the progress messages the server sends ("Counting objects: ...").</summary>
+    /// <param name="messageString">The message, as sent (it may end with a carriage return to overwrite the line).</param>
     void SideBandProgress(ReadOnlySpan<char> messageString);
 
+    /// <summary>Called when a stage of the operation finishes.</summary>
+    /// <param name="type">The stage that finished.</param>
     void Completion(GitRemoteCompletionType type);
 
     /// <summary>
@@ -40,8 +50,14 @@ public interface IGitRemoteCallbacks
     GitCertificateCheckResult CertificateCheck(GitCertificate certificate, bool valid, string host)
         => GitCertificateCheckResult.UseDefault;
 
+    /// <summary>Receives the progress of downloading and indexing a pack.</summary>
+    /// <param name="stats">The progress so far.</param>
     void TransferProgress(GitIndexerProgress stats);
 
+    /// <summary>Receives the progress of sending the pack of a push.</summary>
+    /// <param name="receivedObjects">The number of objects sent so far.</param>
+    /// <param name="totalObjects">The number of objects in the pack.</param>
+    /// <param name="receivedBytes">The number of bytes sent so far.</param>
     void PushTransferProgress(uint receivedObjects, uint totalObjects, long receivedBytes);
 
     /// <summary>
@@ -55,6 +71,9 @@ public interface IGitRemoteCallbacks
     /// <param name="total">The total number of objects</param>
     void PackProgress(int stage, uint current, uint total);
 
+    /// <summary>Called before connecting, once the URL is about to be chosen; the remote's URLs can still be changed.</summary>
+    /// <param name="gitRemote">The remote.</param>
+    /// <param name="direction">Whether the connection is for fetching or pushing.</param>
     void RemoteReady(GitRemote gitRemote, GitDirection direction);
 
     /// <summary>
@@ -79,6 +98,10 @@ public interface IGitRemoteCallbacks
     {
     }
 
+    /// <summary>Supplies the transport to connect with, instead of the one registered for the URL's scheme.</summary>
+    /// <param name="remote">The remote.</param>
+    /// <param name="url">The URL to connect to.</param>
+    /// <returns>The transport, or <see langword="null"/> (the default) to use the registered one.</returns>
     GitTransport? GetTransportForRemote(GitRemote remote, string url) => null;
 
     /// <summary>

@@ -1,6 +1,6 @@
 namespace SharpGit2.Managed.Remote.Transport.Smart;
 
-public enum GitPacketType
+internal enum GitPacketType
 {
     Command,
     Flush,
@@ -19,7 +19,7 @@ public enum GitPacketType
     Unshallow
 }
 
-public enum GitAckStatus
+internal enum GitAckStatus
 {
     None,
     Continue,

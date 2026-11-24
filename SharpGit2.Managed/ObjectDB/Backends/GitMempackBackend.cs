@@ -56,8 +56,10 @@ public sealed class GitMempackBackend : IGitObjectDatabaseBackend
         this.Database = null!;
     }
 
+    /// <inheritdoc/>
     public GitObjectDatabase Database { get; set; }
 
+    /// <inheritdoc/>
     public GitOdbBackendSupportedOperations SupportedOperations =>
         GitOdbBackendSupportedOperations.Exists
         | GitOdbBackendSupportedOperations.ReadHeader
@@ -73,6 +75,7 @@ public sealed class GitMempackBackend : IGitObjectDatabaseBackend
         }
     }
 
+    /// <inheritdoc/>
     public void Write(in GitObjectID id, ReadOnlySpan<byte> objectData, GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
@@ -93,12 +96,14 @@ public sealed class GitMempackBackend : IGitObjectDatabaseBackend
         }
     }
 
+    /// <inheritdoc/>
     public bool Exists(in GitObjectID id)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
         return this.objects.ContainsKey(id);
     }
 
+    /// <inheritdoc/>
     public bool TryRead(in GitObjectID id, IBufferWriter<byte> destination, out GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
@@ -114,6 +119,7 @@ public sealed class GitMempackBackend : IGitObjectDatabaseBackend
         return true;
     }
 
+    /// <inheritdoc/>
     public bool TryReadHeader(in GitObjectID id, out long size, out GitObjectType type)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
@@ -163,10 +169,12 @@ public sealed class GitMempackBackend : IGitObjectDatabaseBackend
     /// <exception cref="NotSupportedException">Always.</exception>
     public void WriteMultiPackIndex() => throw new NotSupportedException();
 
+    /// <inheritdoc/>
     public void Refresh()
     {
     }
 
+    /// <inheritdoc/>
     public bool Freshen(in GitObjectID id) => this.Exists(in id);
 
     /// <summary>The ids of the objects in memory, as of the call.</summary>
@@ -185,6 +193,7 @@ public sealed class GitMempackBackend : IGitObjectDatabaseBackend
     /// Objects that no commit written here reaches aren't in the pack (see <see cref="WriteThinPack"/>).
     /// </summary>
     /// <param name="repository">The repository whose object database holds this backend.</param>
+    /// <param name="destination">Receives the pack.</param>
     public void Dump(GitRepository repository, IBufferWriter<byte> destination)
     {
         ArgumentNullException.ThrowIfNull(destination);
@@ -254,6 +263,7 @@ public sealed class GitMempackBackend : IGitObjectDatabaseBackend
         }
     }
 
+    /// <inheritdoc/>
     public void Dispose()
     {
         lock (this.writeLock)

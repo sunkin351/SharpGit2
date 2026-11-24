@@ -46,6 +46,9 @@ public static class GitMergeFile
     /// A side without a path is named <c>file.txt</c>, and one without a mode is a regular file. When any side is
     /// binary, the result is the favored side, or no content (not automergeable) when no side is favored.
     /// </remarks>
+    /// <param name="ours">Our side.</param>
+    /// <param name="theirs">Their side.</param>
+    /// <param name="options">The merge options, or <see langword="null"/> for the defaults.</param>
     public static GitMergeFileResult Merge(
         GitMergeFileInput? ancestor,
         GitMergeFileInput ours,

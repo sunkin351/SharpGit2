@@ -36,6 +36,7 @@ public delegate GitIndexMatchResult GitIndexMatchedPathCallback(string path, str
 [Flags, PublicAPI]
 public enum GitIndexAddOptions
 {
+    /// <summary>Ignored files are skipped, and the pathspec patterns are globs.</summary>
     Default = 0,
 
     /// <summary>Add ignored files too, like <c>git add --force</c>.</summary>

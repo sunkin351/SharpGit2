@@ -5,7 +5,7 @@ using System.Text;
 
 namespace SharpGit2.Managed.Internal;
 
-public ref struct Utf8BufferBuilder(IBufferWriter<byte> bufferWriter)
+internal ref struct Utf8BufferBuilder(IBufferWriter<byte> bufferWriter)
 {
     private const int MinSizeHint = 256;
     private const int MaxSizeHint = 0x10000;

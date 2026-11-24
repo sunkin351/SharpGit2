@@ -1,4 +1,4 @@
-using JetBrains.Annotations;
+﻿using JetBrains.Annotations;
 
 using SharpGit2.Managed.Checkout;
 
@@ -40,7 +40,7 @@ public sealed class GitCloneOptions
 
     /// <summary>
     /// Creates the repository, given the path and whether it should be bare; null for
-    /// <see cref="GitRepository.InitRepository"/>.
+    /// <see cref="GitRepository.InitRepository(string, bool)"/>.
     /// </summary>
     public Func<string, bool, GitRepository>? RepositoryCreate { get; set; }
 

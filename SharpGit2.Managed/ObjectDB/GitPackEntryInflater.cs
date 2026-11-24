@@ -54,6 +54,8 @@ internal sealed class GitPackEntryInflater : IDisposable
     /// </summary>
     /// <param name="pack">The (partial) pack file, which must hold everything up to <paramref name="dataStart"/>.</param>
     /// <param name="declaredSize">The inflated size the entry's header states.</param>
+    /// <param name="entryStart">Where the entry starts, its header included.</param>
+    /// <param name="dataStart">Where the zlib data of the entry starts.</param>
     public void Begin(FileStream pack, long entryStart, long dataStart, long declaredSize)
     {
         this.decoder.Reset();

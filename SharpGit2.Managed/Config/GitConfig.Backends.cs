@@ -11,11 +11,21 @@ public partial class GitConfig
         return new GitConfigFileBackend(path);
     }
 
+    /// <summary>Creates a read-only backend from configuration text, in the format of a git configuration file.</summary>
+    /// <param name="config">The configuration text.</param>
+    /// <param name="backendType">The <see cref="GitConfigEntry.BackendType"/> of its entries.</param>
+    /// <param name="originPath">The <see cref="GitConfigEntry.OriginPath"/> of its entries.</param>
+    /// <returns>The backend, to add with <see cref="AddBackend"/>.</returns>
     public static IGitConfigBackend GetBackendFromString(string config, string? backendType, string? originPath)
     {
         return new GitConfigMemoryBackend(config, backendType, originPath);
     }
 
+    /// <summary>Creates a read-only backend from name and value pairs.</summary>
+    /// <param name="values">The variables, as full names (<c>section.name</c>) and values.</param>
+    /// <param name="backendType">The <see cref="GitConfigEntry.BackendType"/> of its entries.</param>
+    /// <param name="originPath">The <see cref="GitConfigEntry.OriginPath"/> of its entries.</param>
+    /// <returns>The backend, to add with <see cref="AddBackend"/>.</returns>
     public static IGitConfigBackend GetBackendFromValues(
         IEnumerable<KeyValuePair<string, string>> values,
         string? backendType,
@@ -24,6 +34,19 @@ public partial class GitConfig
         return new GitConfigMemoryBackend(values, backendType, originPath);
     }
 
+    /// <summary>
+    /// Adds a backend at a level. The configuration owns the backend once added, and disposes it.
+    /// </summary>
+    /// <param name="file">The backend.</param>
+    /// <param name="level">The level of the backend.</param>
+    /// <param name="repo">
+    /// The repository, for conditional includes (<c>includeIf</c>) that depend on it; <see langword="null"/> for none.
+    /// </param>
+    /// <param name="force">Whether to replace the backend of <paramref name="level"/> if there is one.</param>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="level"/> already has a backend and <paramref name="force"/> is <see langword="false"/>. The caller
+    /// still owns <paramref name="file"/>.
+    /// </exception>
     public void AddBackend(IGitConfigBackend file, GitConfigLevel level, GitRepository? repo, bool force)
     {
         ArgumentNullException.ThrowIfNull(file);

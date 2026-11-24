@@ -93,6 +93,7 @@ public enum GitStatusShow
 [Flags, PublicAPI]
 public enum GitStatusOptionFlags : uint
 {
+    /// <summary>Only tracked files are included.</summary>
     None = 0,
 
     /// <summary>Include untracked files.</summary>

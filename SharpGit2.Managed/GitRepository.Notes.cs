@@ -15,6 +15,7 @@ public partial class GitRepository
     /// </summary>
     public NoteCollection Notes => new(this);
 
+    /// <summary>The notes attached to the objects of a repository, returned by <see cref="Notes"/>.</summary>
     public readonly struct NoteCollection(GitRepository parentRepository) : IEnumerable<GitNoteEntry>
     {
         /// <summary>
@@ -118,6 +119,11 @@ public partial class GitRepository
         /// </param>
         /// <returns>The new notes commit and the blob of the note.</returns>
         /// <inheritdoc cref="Create(GitSignature, GitSignature, in GitObjectID, string, bool, string?)"/>
+        /// <param name="author">The author of the notes commit.</param>
+        /// <param name="committer">The committer of the notes commit.</param>
+        /// <param name="target">The object to annotate.</param>
+        /// <param name="message">The contents of the note, written as UTF-8.</param>
+        /// <param name="force">Whether an existing note of the object is replaced.</param>
         public (GitObjectID Commit, GitObjectID Blob) CreateCommit(
             GitCommit? parent,
             GitSignature author,
@@ -172,6 +178,9 @@ public partial class GitRepository
         /// <returns>The new notes commit.</returns>
         /// <exception cref="GitNoteNotFoundException">The object has no note.</exception>
         /// <inheritdoc cref="Remove"/>
+        /// <param name="author">The author of the notes commit.</param>
+        /// <param name="committer">The committer of the notes commit.</param>
+        /// <param name="target">The annotated object.</param>
         public GitObjectID RemoveCommit(GitCommit notesCommit, GitSignature author, GitSignature committer, in GitObjectID target)
         {
             return parentRepository.NoteRemoveCommit(notesCommit, author, committer, in target);

@@ -5,28 +5,37 @@ using JetBrains.Annotations;
 
 namespace SharpGit2.Managed;
 
+/// <summary>An annotated tag object: a name pointing to an object, with a tagger and a message.</summary>
 [PublicAPI]
 public sealed class GitTag : GitObject
 {
+    /// <summary>The type of the object the tag points to.</summary>
     public GitObjectType TargetType { get; private set; }
 
     private GitObjectID target;
 
+    /// <summary>The id of the object the tag points to.</summary>
     public ref readonly GitObjectID TargetId => ref this.target;
 
+    /// <summary>The name of the tag, without <c>refs/tags/</c>.</summary>
     public string Name { get; private set; }
+    /// <summary>The message, or <see langword="null"/> if the tag has none.</summary>
     public string? Message { get; private set; }
+    /// <summary>Who made the tag, and when; <see langword="null"/> for old tags without a tagger.</summary>
     public GitSignature? Tagger { get; private set; }
 
     internal GitTag(in GitObjectID oid, GitRepository repository) : base(in oid, repository)
     {
     }
 
+    /// <summary>Looks up the object the tag points to.</summary>
+    /// <returns>The object, which may be another tag.</returns>
     public GitObject GetTarget()
     {
         return this.Repository.Objects.Lookup(in this.target, this.TargetType);
     }
 
+    /// <inheritdoc/>
     protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
     {
         peeledObject = this.GetTarget();
@@ -55,6 +64,9 @@ public sealed class GitTag : GitObject
     /// <param name="target">
     /// The tag to fill in, or <see langword="null"/> to only check the syntax. Nothing is allocated in that case.
     /// </param>
+    /// <param name="data">The content of the tag object.</param>
+    /// <param name="oidType">The object ID type.</param>
+    /// <param name="error">Why the data isn't a valid tag.</param>
     private static bool TryParse(
         ReadOnlySpan<byte> data,
         GitObjectIDType oidType,

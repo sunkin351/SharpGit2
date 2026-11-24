@@ -458,6 +458,7 @@ public sealed partial class GitIndex
     /// Decodes the variable-length offset encoding of git, which OFS_DELTA also uses.
     /// </summary>
     /// <param name="length">The number of bytes read, or 0 if the number is invalid.</param>
+    /// <param name="buffer">The encoded number, at the start of the buffer.</param>
     internal static ulong DecodeVarint(ReadOnlySpan<byte> buffer, out int length)
     {
         length = 0;

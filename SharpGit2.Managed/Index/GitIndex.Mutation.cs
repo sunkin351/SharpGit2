@@ -191,6 +191,7 @@ public sealed partial class GitIndex
         return true;
     }
 
+    /// <inheritdoc cref="Remove(string, int)"/>
     public bool Remove(string path, GitIndexStage stage) => this.Remove(path, (int)stage);
 
     /// <summary>
@@ -237,6 +238,7 @@ public sealed partial class GitIndex
         }
     }
 
+    /// <inheritdoc cref="RemoveDirectory(string, int)"/>
     public void RemoveDirectory(string directory, GitIndexStage stage) => this.RemoveDirectory(directory, (int)stage);
 
     /// <summary>
@@ -331,6 +333,8 @@ public sealed partial class GitIndex
     /// core.symlinks).</param>
     /// <param name="trustId">Don't check that the object exists.</param>
     /// <returns>The slot of the entry in the index.</returns>
+    /// <param name="entry">The entry to add; its flags are updated.</param>
+    /// <param name="replace">Whether to overwrite the existing entry for the same path and stage.</param>
     private int Insert(ref GitIndexEntry entry, bool replace, bool trustPath, bool trustMode, bool trustId)
     {
         AdjustNameMask(ref entry);
@@ -418,6 +422,7 @@ public sealed partial class GitIndex
     /// <param name="existing">The slot of the entry with the same path and stage, or -1.</param>
     /// <param name="position">The position of that entry, or where the new entry would go.</param>
     /// <param name="best">The slot of the entry whose mode and case to follow, or -1.</param>
+    /// <param name="entry">The entry being added.</param>
     private void FindExistingAndBest(in GitIndexEntry entry, out int existing, out int position, out int best)
     {
         int stage = entry.Stage;

@@ -13,6 +13,14 @@ using SharpGit2.Managed.Transaction;
 
 namespace SharpGit2.Managed.Config;
 
+/// <summary>
+/// A git configuration: a stack of backends (usually files), one per <see cref="GitConfigLevel"/>.
+/// </summary>
+/// <remarks>
+/// Reads look through the backends from the highest level to the lowest, so the most specific value wins. Writes go
+/// to the highest writable backend, or as set with <see cref="SetWriteOrder"/>. Variable names are
+/// <c>section.name</c> or <c>section.subsection.name</c>; the section and name are case-insensitive.
+/// </remarks>
 [PublicAPI]
 public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
 {
@@ -43,21 +51,30 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         }
     }
 
+    /// <summary>Finds the global configuration file, "~/.gitconfig".</summary>
+    /// <returns>The path of the file, or <see langword="null"/> if it doesn't exist.</returns>
     public static string? FindGlobal()
     {
         return SystemDirectory.FindGlobalFile(FileNameGlobal, false);
     }
 
+    /// <summary>Finds the XDG configuration file, "$XDG_CONFIG_HOME/git/config" or "~/.config/git/config".</summary>
+    /// <returns>The path of the file, or <see langword="null"/> if it doesn't exist.</returns>
     public static string? FindXDG()
     {
         return SystemDirectory.FindXDGFile(FileNameXDG, false);
     }
 
+    /// <summary>Finds the system configuration file, such as "/etc/gitconfig".</summary>
+    /// <returns>The path of the file, or <see langword="null"/> if it doesn't exist.</returns>
     public static string? FindSystem()
     {
         return SystemDirectory.FindSystemFile(FileNameSystem, false);
     }
 
+    /// <summary>Finds the Windows ProgramData configuration file, "%PROGRAMDATA%\Git\config".</summary>
+    /// <returns>The path of the file, or <see langword="null"/> if it doesn't exist.</returns>
+    /// <exception cref="GitConfigException">The file is not owned by the current user or an administrator.</exception>
     public static string? FindProgramData()
     {
         string? path = SystemDirectory.FindProgramDataFile(FileNameProgramData, false);
@@ -71,6 +88,9 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return path;
     }
 
+    /// <summary>Opens a single configuration file, at the <see cref="GitConfigLevel.Local"/> level.</summary>
+    /// <param name="configPath">The path of the file; it is created on the first write if it doesn't exist.</param>
+    /// <returns>The configuration.</returns>
     public static GitConfig OpenOnDisk(string configPath)
     {
         var config = new GitConfig();
@@ -286,6 +306,13 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         }
     }
 
+    /// <summary>
+    /// Parses a configuration value as a 32-bit integer, the way git does: an optional <c>k</c>, <c>m</c> or <c>g</c>
+    /// suffix multiplies it by 1024, 1024² or 1024³.
+    /// </summary>
+    /// <param name="value">The value to parse.</param>
+    /// <param name="result">The parsed integer.</param>
+    /// <returns><see langword="false"/> if the value is not an integer or doesn't fit.</returns>
     public static bool TryParseInt32(string? value, out int result)
     {
         if (TryParseInt64(value, out long result64))
@@ -303,6 +330,13 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return false;
     }
 
+    /// <summary>
+    /// Parses a configuration value as a 64-bit integer, the way git does: an optional <c>k</c>, <c>m</c> or <c>g</c>
+    /// suffix multiplies it by 1024, 1024² or 1024³.
+    /// </summary>
+    /// <param name="value">The value to parse.</param>
+    /// <param name="result">The parsed integer.</param>
+    /// <returns><see langword="false"/> if the value is not an integer or doesn't fit.</returns>
     public static bool TryParseInt64(string? value, out long result)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -344,6 +378,14 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return false;
     }
 
+    /// <summary>
+    /// Parses a configuration value as a path, expanding a leading <c>~/</c> to the home directory.
+    /// </summary>
+    /// <param name="value">The value to parse.</param>
+    /// <param name="result">The path.</param>
+    /// <returns>
+    /// <see langword="false"/> if the value is empty, or names another user's home directory (<c>~user/</c>), which isn't supported.
+    /// </returns>
     public static bool TryParsePath(string? value, [NotNullWhen(true)] out string? result)
     {
         ReadOnlySpan<char> valueSpan = value;
@@ -364,6 +406,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return !string.IsNullOrWhiteSpace(value);
     }
 
+    /// <summary>The repository this configuration belongs to, or <see langword="null"/> for a standalone configuration.</summary>
     public GitRepository? ParentRepository { get; internal set; }
     private readonly BackendEntry[] _backendArray = new BackendEntry[8];
 
@@ -375,6 +418,7 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
     private readonly Comparison<int> _writerCompare;
     private bool _disposed = false;
 
+    /// <summary>Creates an empty configuration, without any backend; add some with <see cref="AddFileOnDisk"/> or <see cref="AddBackend"/>.</summary>
     public GitConfig()
     {
         this._readerCompare = (left, right) =>
@@ -397,6 +441,10 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         };
     }
 
+    /// <summary>
+    /// Releases the backends of the configuration. A backend shared with another configuration (see <see cref="OpenLevel"/>)
+    /// is disposed once no configuration uses it.
+    /// </summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref this._disposed, true))
@@ -422,6 +470,16 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         this._writers.Clear();
     }
 
+    /// <summary>Adds a configuration file as the backend of a level.</summary>
+    /// <param name="path">The path of the file; it is created on the first write if it doesn't exist.</param>
+    /// <param name="level">The level of the file.</param>
+    /// <param name="repo">
+    /// The repository, for conditional includes (<c>includeIf</c>) that depend on it; <see langword="null"/> for none.
+    /// </param>
+    /// <param name="force">Whether to replace the backend of <paramref name="level"/> if there is one.</param>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="level"/> already has a backend and <paramref name="force"/> is <see langword="false"/>.
+    /// </exception>
     public void AddFileOnDisk(string path, GitConfigLevel level, GitRepository? repo, bool force)
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
@@ -441,6 +499,13 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         }
     }
 
+    /// <summary>
+    /// Gets a variable as a boolean. <c>true</c>, <c>yes</c>, <c>on</c>, a non-zero integer and a variable without a
+    /// value are true; <c>false</c>, <c>no</c>, <c>off</c>, <c>0</c> and an empty value are false.
+    /// </summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <returns>The value, or <see langword="null"/> if the variable is not set.</returns>
+    /// <exception cref="GitConfigException">The value is not a boolean.</exception>
     public bool? GetBoolean(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -460,11 +525,19 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         throw new GitConfigException($"Failed to parse '{name}' as a boolean value!");
     }
 
+    /// <summary>Sets a variable to <c>true</c> or <c>false</c>.</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <param name="value">The value.</param>
+    /// <exception cref="InvalidOperationException">The configuration is read-only.</exception>
     public void Set(string name, bool value)
     {
         this.Set(name, value ? "true" : "false");
     }
 
+    /// <summary>Gets a variable as a 32-bit integer (see <see cref="TryParseInt32"/>).</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <returns>The value, or <see langword="null"/> if the variable is not set.</returns>
+    /// <exception cref="GitConfigException">The value is not an integer or doesn't fit.</exception>
     public int? GetInt32(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -485,6 +558,10 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         throw new GitConfigException($"Failed to parse '{name}' as an Int32 value!");
     }
 
+    /// <summary>Sets a variable to an integer.</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <param name="value">The value.</param>
+    /// <exception cref="InvalidOperationException">The configuration is read-only.</exception>
     public void Set(string name, int value)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -492,6 +569,10 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         this.Set(name, (long)value);
     }
 
+    /// <summary>Gets a variable as a 64-bit integer (see <see cref="TryParseInt64"/>).</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <returns>The value, or <see langword="null"/> if the variable is not set.</returns>
+    /// <exception cref="GitConfigException">The value is not an integer or doesn't fit.</exception>
     public long? GetInt64(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -519,6 +600,11 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         this.Set(name, value.ToString(CultureInfo.InvariantCulture));
     }
 
+    /// <summary>Gets a variable as a string.</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <returns>
+    /// The value (an empty string for a variable without a value), or <see langword="null"/> if the variable is not set.
+    /// </returns>
     public string? GetString(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -529,6 +615,10 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return entry == null ? null : entry.Value ?? "";
     }
 
+    /// <summary>Sets a variable, replacing its value if it has a single one.</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <param name="value">The value.</param>
+    /// <exception cref="InvalidOperationException">The configuration is read-only.</exception>
     public void Set(string name, string value)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -544,6 +634,9 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         }
     }
 
+    /// <summary>Gets a variable as a path (see <see cref="TryParsePath"/>).</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <returns>The path, or <see langword="null"/> if the variable is not set or is not a usable path.</returns>
     public string? GetPath(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -558,6 +651,10 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return null;
     }
 
+    /// <summary>Gets the entry of a variable, from the highest level that sets it.</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <returns>The entry.</returns>
+    /// <exception cref="KeyNotFoundException">The variable is not set.</exception>
     public GitConfigEntry GetEntry(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -565,6 +662,10 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return this.GetEntry(name, true, true)!;
     }
 
+    /// <summary>Gets the entry of a variable, from the highest level that sets it.</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <param name="entry">The entry.</param>
+    /// <returns><see langword="false"/> if the variable is not set.</returns>
     public bool TryGetEntry(string name, [NotNullWhen(true)] out GitConfigEntry? entry)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -874,11 +975,19 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         }
     }
 
+    /// <summary>Enumerates the entries of a multivar, a variable that can have several values.</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <param name="regex">A regular expression the values must match, or <see langword="null"/> for all of them.</param>
+    /// <returns>The entries, from the lowest level to the highest.</returns>
     public IEnumerable<GitConfigEntry> EnumerateMultiVar(string name, [StringSyntax("regex")] string? regex)
     {
         return this.EnumerateMultiVar(name, regex == null ? null : Utilities.GetCachedRegex(regex));
     }
 
+    /// <summary>Enumerates the entries of a multivar, a variable that can have several values.</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <param name="regex">A regular expression the values must match, or <see langword="null"/> for all of them.</param>
+    /// <returns>The entries, from the lowest level to the highest.</returns>
     public IEnumerable<GitConfigEntry> EnumerateMultiVar(string name, Regex? regex = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -902,11 +1011,27 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         }
     }
 
+    /// <summary>
+    /// Replaces the values of a multivar that match <paramref name="regex"/> with <paramref name="value"/>, or adds it
+    /// when none match.
+    /// </summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <param name="regex">A regular expression selecting the values to replace.</param>
+    /// <param name="value">The new value.</param>
+    /// <exception cref="GitConfigException">The configuration is read-only.</exception>
     public void SetMultiVar(string name, [StringSyntax("regex")] string regex, string value)
     {
         this.SetMultiVar(name, Utilities.GetCachedRegex(regex), value);
     }
 
+    /// <summary>
+    /// Replaces the values of a multivar that match <paramref name="regex"/> with <paramref name="value"/>, or adds it
+    /// when none match.
+    /// </summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <param name="regex">A regular expression selecting the values to replace.</param>
+    /// <param name="value">The new value.</param>
+    /// <exception cref="GitConfigException">The configuration is read-only.</exception>
     public void SetMultiVar(string name, Regex regex, string value)
     {
         var backend = this.GetWriter() ?? throw new GitConfigException($"Cannot set '{name}': The configuration is read-only!");
@@ -914,6 +1039,17 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         backend.SetMultiVar(name, regex, value);
     }
 
+    /// <summary>
+    /// Chooses the levels that writes go to. By default, writes go to the highest writable level.
+    /// </summary>
+    /// <remarks>
+    /// Writes go to the first writable backend among <paramref name="levels"/>, trying the levels from the last one listed
+    /// to the first; the levels not listed are never written. An empty list makes the configuration read-only.
+    /// </remarks>
+    /// <param name="levels">The levels that may be written.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A level is not valid, or is <see cref="GitConfigLevel.HighestLevel"/>.
+    /// </exception>
     public void SetWriteOrder(ReadOnlySpan<GitConfigLevel> levels)
     {
         if (levels.IsEmpty)
@@ -959,6 +1095,10 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         }
     }
 
+    /// <summary>
+    /// Creates a read-only snapshot of the configuration, unaffected by later changes.
+    /// </summary>
+    /// <returns>The snapshot, to be disposed by the caller.</returns>
     public GitConfig CreateSnapshot()
     {
         var config = new GitConfig();
@@ -978,6 +1118,11 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return config;
     }
 
+    /// <summary>
+    /// Opens the global configuration on its own: the XDG file if the configuration has one, else the "~/.gitconfig" file.
+    /// </summary>
+    /// <returns>A configuration sharing the backend with this one, to be disposed by the caller.</returns>
+    /// <exception cref="GitConfigException">There is no XDG nor global backend.</exception>
     public GitConfig OpenGlobal()
     {
         if (this.TryOpenLevel(GitConfigLevel.XDG, out var config))
@@ -988,6 +1133,11 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return this.OpenLevel(GitConfigLevel.Global);
     }
 
+    /// <summary>
+    /// Opens the global configuration on its own: the XDG file if the configuration has one, else the "~/.gitconfig" file.
+    /// </summary>
+    /// <param name="config">A configuration sharing the backend with this one, to be disposed by the caller.</param>
+    /// <returns><see langword="false"/> if there is no XDG nor global backend.</returns>
     public bool TryOpenGlobal([NotNullWhen(true)] out GitConfig? config)
     {
         if (this.TryOpenLevel(GitConfigLevel.XDG, out config))
@@ -1044,6 +1194,15 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return config;
     }
 
+    /// <summary>Deletes a variable from the backend that writes go to.</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <param name="throwIfReadOnly">
+    /// Whether to throw when the configuration is read-only, rather than return <see langword="false"/>.
+    /// </param>
+    /// <returns><see langword="true"/> if the variable was deleted.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The configuration is read-only and <paramref name="throwIfReadOnly"/> is <see langword="true"/>.
+    /// </exception>
     public bool DeleteEntry(string name, bool throwIfReadOnly = true)
     {
         var backend = this.GetWriter();
@@ -1061,6 +1220,16 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return backend.Delete(name);
     }
 
+    /// <summary>Deletes the values of a multivar that match <paramref name="regex"/>, from the backend that writes go to.</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <param name="regex">A regular expression selecting the values to delete.</param>
+    /// <param name="throwIfReadOnly">
+    /// Whether to throw when the configuration is read-only, rather than return <see langword="false"/>.
+    /// </param>
+    /// <returns><see langword="true"/> if any value was deleted.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The configuration is read-only and <paramref name="throwIfReadOnly"/> is <see langword="true"/>.
+    /// </exception>
     public bool DeleteMultiVar(string name, string regex, bool throwIfReadOnly = true)
     {
         var backend = this.GetWriter();
@@ -1078,6 +1247,16 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return backend.DeleteMultiVar(name, Utilities.GetCachedRegex(regex));
     }
 
+    /// <summary>Deletes the values of a multivar that match <paramref name="regex"/>, from the backend that writes go to.</summary>
+    /// <param name="name">The name of the variable.</param>
+    /// <param name="regex">A regular expression selecting the values to delete.</param>
+    /// <param name="throwIfReadOnly">
+    /// Whether to throw when the configuration is read-only, rather than return <see langword="false"/>.
+    /// </param>
+    /// <returns><see langword="true"/> if any value was deleted.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The configuration is read-only and <paramref name="throwIfReadOnly"/> is <see langword="true"/>.
+    /// </exception>
     public bool DeleteMultiVar(string name, Regex regex, bool throwIfReadOnly = true)
     {
         var backend = this.GetWriter();
@@ -1095,6 +1274,12 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         return backend.DeleteMultiVar(name, regex);
     }
 
+    /// <summary>
+    /// Locks the backend that writes go to: changes made until the transaction is committed are written at once, and
+    /// discarded if it is disposed without committing.
+    /// </summary>
+    /// <returns>The transaction.</returns>
+    /// <exception cref="GitConfigException">The configuration is read-only.</exception>
     public GitTransaction Lock()
     {
         var instance = this.GetWriterInstance() ?? throw new GitConfigException("Cannot lock: the configuration is read-only!");
@@ -1123,16 +1308,24 @@ public sealed partial class GitConfig : IEnumerable<GitConfigEntry>, IDisposable
         }
     }
 
+    /// <summary>Enumerates the entries whose name matches a regular expression.</summary>
+    /// <param name="regex">The regular expression, matched against the normalized names (lowercase section and name).</param>
+    /// <returns>The matching entries, from the lowest level to the highest.</returns>
     public IEnumerable<GitConfigEntry> EnumerateRegex(Regex regex)
     {
         return this.Where(x => regex.IsMatch(x.Name));
     }
 
+    /// <summary>Enumerates the entries whose name matches a regular expression.</summary>
+    /// <param name="regularExpression">The regular expression, matched against the normalized names (lowercase section and name).</param>
+    /// <returns>The matching entries, from the lowest level to the highest.</returns>
     public IEnumerable<GitConfigEntry> EnumerateRegex(string regularExpression)
     {
         return this.EnumerateRegex(Utilities.GetCachedRegex(regularExpression));
     }
 
+    /// <summary>Enumerates all the entries, from the lowest level to the highest.</summary>
+    /// <returns>An enumerator over the entries.</returns>
     public IEnumerator<GitConfigEntry> GetEnumerator()
     {
         return new AllEnumerator(this);

@@ -73,18 +73,27 @@ public static class GitOptions
         set;
     } = 0;*/
 
+    /// <summary>The comment part of the HTTP User-Agent header, after the product; <see langword="null"/> for <c>SharpGit2</c>.</summary>
     public static string? UserAgent
     {
         get => TestOverrides.Value?.UserAgent ?? field;
         set;
     }
 
+    /// <summary>
+    /// The product part of the HTTP User-Agent header; <see langword="null"/> for <c>git/2.0</c>, which some servers
+    /// look for to enable the smart protocol.
+    /// </summary>
     public static string? UserAgentProduct
     {
         get => TestOverrides.Value?.UserAgentProduct ?? field;
         set;
     }
 
+    /// <summary>
+    /// Whether objects given to create commits, trees and tags are checked to exist and have the right type. Enabled by
+    /// default.
+    /// </summary>
     public static bool StrictInputValidation
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -92,6 +101,7 @@ public static class GitOptions
         set;
     } = true;
 
+    /// <summary>Whether the target of a new symbolic reference must be a valid reference name. Enabled by default.</summary>
     public static bool StrictSymbolicReferenceCreation
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -106,6 +116,10 @@ public static class GitOptions
         set;
     } = true;
 
+    /// <summary>
+    /// Whether files written in the git directory (references, index, objects, ...) are flushed to disk before being
+    /// committed. Disabled by default.
+    /// </summary>
     public static bool FSyncGitDir
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -113,6 +127,7 @@ public static class GitOptions
         set;
     } = false;
 
+    /// <summary>Whether objects read from the object database are hashed again and checked against their id. Enabled by default.</summary>
     public static bool StrictHashVerification
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -120,6 +135,10 @@ public static class GitOptions
         set;
     } = true;
 
+    /// <summary>
+    /// Whether operations that read the index file again (such as checkout) throw <see cref="GitIndexDirtyException"/>
+    /// rather than drop changes made to the index in memory and not written. Disabled by default.
+    /// </summary>
     public static bool UnsavedIndexSafety
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -169,6 +188,10 @@ public static class GitOptions
         }
     } = int.MaxValue;
 
+    /// <summary>
+    /// Whether to skip checking for the ".keep" file of each pack, which marks packs that must not be repacked. Disabled
+    /// by default.
+    /// </summary>
     public static bool DisablePackKeepFileChecks
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -176,6 +199,10 @@ public static class GitOptions
         set;
     } = false;
 
+    /// <summary>
+    /// The priority of the pack file backend of an object database opened from disk (see
+    /// </summary>
+    /// <see cref="ObjectDB.GitObjectDatabase.AddBackend"/>); 2 by default, ahead of the loose objects.
     public static int PackedDatabasePriority
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -183,6 +210,10 @@ public static class GitOptions
         set;
     } = 2;
 
+    /// <summary>
+    /// The priority of the loose object backend of an object database opened from disk (see
+    /// </summary>
+    /// <see cref="ObjectDB.GitObjectDatabase.AddBackend"/>); 1 by default.
     public static int LooseDatabasePriority
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -190,6 +221,10 @@ public static class GitOptions
         set;
     } = 1;
 
+    /// <summary>
+    /// Whether opening a repository checks that the current user owns it, honoring <c>safe.directory</c>, like git does.
+    /// Enabled by default.
+    /// </summary>
     public static bool ValidateOwnership
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -197,6 +232,10 @@ public static class GitOptions
         set;
     } = true;
 
+    /// <summary>
+    /// Whether the target of a symbolic loose reference read from disk must be a valid reference name; one that isn't is
+    /// reported as corrupt. Enabled by default.
+    /// </summary>
     public static bool StrictGitDirectoryValidation
     {
         get => TestOverrides.Value?.StrictGitDirectoryValidation ?? field;

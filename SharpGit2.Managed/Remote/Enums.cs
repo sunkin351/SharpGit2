@@ -1,15 +1,18 @@
-using JetBrains.Annotations;
+﻿using JetBrains.Annotations;
 
 namespace SharpGit2.Managed.Remote;
 
 /// <summary>
-///
+/// Which HTTP redirects to follow (the <c>http.followRedirects</c> setting). Unset (0) uses the configuration.
 /// </summary>
 [Flags, PublicAPI]
 public enum GitRemoteRedirectType
 {
+    /// <summary>Don't follow any redirect.</summary>
     None = 1 << 0,
+    /// <summary>Follow a redirect of the first request only, the reference advertisement (the default of git).</summary>
     Initial = 1 << 1,
+    /// <summary>Follow every redirect.</summary>
     All = 1 << 2
 }
 
@@ -33,11 +36,14 @@ public enum GitRemoteUpdateFlags
 /// <summary>
 /// Passed to the completion callback to say which operation finished.
 /// </summary>
-[Flags, PublicAPI]
+[PublicAPI]
 public enum GitRemoteCompletionType
 {
+    /// <summary>Downloading the pack finished.</summary>
     Download,
+    /// <summary>Indexing the pack finished.</summary>
     Indexing,
+    /// <summary>The operation failed.</summary>
     Error
 }
 
@@ -81,6 +87,7 @@ public sealed class GitRemoteCreateOptions
     /// </summary>
     public string? FetchSpec { get; set; }
 
+    /// <summary>Options for creating the remote.</summary>
     public GitRemoteCreateFlags Flags { get; set; }
 }
 
@@ -104,8 +111,11 @@ public enum GitRemoteCapabilities
     PushOptions = 1 << 2,
 }
 
+/// <summary>The direction of a connection to a remote.</summary>
 public enum GitDirection
 {
+    /// <summary>Fetching from the remote.</summary>
     Fetch = 0,
+    /// <summary>Pushing to the remote.</summary>
     Push = 1
 }

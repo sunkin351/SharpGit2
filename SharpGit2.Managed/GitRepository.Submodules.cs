@@ -20,6 +20,7 @@ public partial class GitRepository
     /// </remarks>
     public SubmoduleCollection Submodules => new(this);
 
+    /// <summary>The submodules of a repository, returned by <see cref="Submodules"/>.</summary>
     public readonly struct SubmoduleCollection(GitRepository parentRepository) : IEnumerable<GitSubmodule>
     {
         /// <summary>

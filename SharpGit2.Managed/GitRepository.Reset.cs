@@ -30,17 +30,29 @@ public enum GitResetType
 [PublicAPI]
 public enum GitRepositoryState
 {
+    /// <summary>No operation is in progress.</summary>
     None,
+    /// <summary>A merge is in progress (MERGE_HEAD exists).</summary>
     Merge,
+    /// <summary>A revert of a single commit is in progress (REVERT_HEAD exists).</summary>
     Revert,
+    /// <summary>A revert of several commits is in progress (REVERT_HEAD and "sequencer/todo" exist).</summary>
     RevertSequence,
+    /// <summary>A cherry-pick of a single commit is in progress (CHERRY_PICK_HEAD exists).</summary>
     CherryPick,
+    /// <summary>A cherry-pick of several commits is in progress (CHERRY_PICK_HEAD and "sequencer/todo" exist).</summary>
     CherryPickSequence,
+    /// <summary>A bisect is in progress (BISECT_LOG exists).</summary>
     Bisect,
+    /// <summary>A rebase with the apply backend is in progress ("rebase-apply/rebasing" exists).</summary>
     Rebase,
+    /// <summary>An interactive rebase is in progress ("rebase-merge/interactive" exists).</summary>
     RebaseInteractive,
+    /// <summary>A rebase with the merge backend is in progress ("rebase-merge" exists).</summary>
     RebaseMerge,
+    /// <summary>A <c>git am</c> is in progress ("rebase-apply/applying" exists).</summary>
     ApplyMailbox,
+    /// <summary>A <c>git am</c> or rebase with the apply backend is in progress, but which one isn't recorded ("rebase-apply" exists).</summary>
     ApplyMailboxOrRebase
 }
 

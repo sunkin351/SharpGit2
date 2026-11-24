@@ -5,12 +5,21 @@ using SharpGit2.Managed.ReferenceDB.RefTable;
 
 namespace SharpGit2.Managed.ReferenceDB;
 
+/// <summary>How a repository stores its references (the <c>extensions.refStorage</c> setting).</summary>
 public enum GitReferenceDatabaseType
 {
+    /// <summary>Loose files under "refs/" and the "packed-refs" file, with reflogs under "logs/".</summary>
     Files = 1,
+    /// <summary>The reftable format, in the "reftable/" directory.</summary>
     Reftable = 2,
 }
 
+/// <summary>
+/// The references and reflogs of a repository, stored by a backend (<see cref="IGitReferenceDatabaseBackend"/>).
+/// </summary>
+/// <remarks>
+/// Use <see cref="GitRepository.References"/> and <see cref="GitRepository.ReferenceLogs"/> to work with references.
+/// </remarks>
 public sealed class GitReferenceDatabase : IDisposable
 {
     internal const string InvalidHead = Constants.RefsHeadsDir + ".invalid";
@@ -22,16 +31,19 @@ public sealed class GitReferenceDatabase : IDisposable
     /// Before the reference database can be used for reading and writing, a backend must be set via
     /// <see cref="GitReferenceDatabase.Backend"/>.
     /// </remarks>
-    /// <param name="repository"></param>
+    /// <param name="repository">The repository the references belong to.</param>
     public GitReferenceDatabase(GitRepository repository)
     {
         this.Repository = repository;
     }
 
+    /// <summary>The repository the references belong to.</summary>
     public GitRepository Repository { get; }
 
     private volatile IGitReferenceDatabaseBackend? _backend;
 
+    /// <summary>The backend storing the references; setting it disposes the previous one.</summary>
+    /// <exception cref="ObjectDisposedException">The database was disposed.</exception>
     public IGitReferenceDatabaseBackend? Backend
     {
         get => this._backend;
@@ -376,6 +388,9 @@ public sealed class GitReferenceDatabase : IDisposable
         return reference.ReferenceName == name;
     }
 
+    /// <summary>Checks whether a reference has a reflog, which may be empty.</summary>
+    /// <param name="referenceName">The full name of the reference.</param>
+    /// <returns><see langword="true"/> if the reference has a reflog.</returns>
     public bool HasLog(string referenceName)
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
@@ -383,6 +398,8 @@ public sealed class GitReferenceDatabase : IDisposable
         return this.ThrowIfBackendNotSet().HasLog(referenceName);
     }
 
+    /// <summary>Makes sure a reference has a reflog, creating an empty one, so that its updates are logged.</summary>
+    /// <param name="referenceName">The full name of the reference.</param>
     public void EnsureLog(string referenceName)
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
@@ -422,6 +439,7 @@ public sealed class GitReferenceDatabase : IDisposable
     }
 
 
+    /// <summary>Disposes the backend.</summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref this._disposed, true))

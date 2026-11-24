@@ -14,6 +14,7 @@ using SharpGit2.Managed.Worktree;
 
 namespace SharpGit2.Managed;
 
+/// <summary>Options controlling how <see cref="GitRepository.Open(string?, GitRepositoryOpenFlags, string?)"/> finds and opens a repository.</summary>
 [Flags, PublicAPI]
 public enum GitRepositoryOpenFlags : uint
 {
@@ -58,6 +59,7 @@ public enum GitRepositoryOpenFlags : uint
 }
 
 
+/// <summary>Options controlling how <see cref="GitRepository.InitRepository(string, in GitRepositoryInitOptions)"/> creates a repository.</summary>
 [Flags, PublicAPI]
 public enum GitRepositoryInitFlags : uint
 {
@@ -67,7 +69,7 @@ public enum GitRepositoryInitFlags : uint
     Bare = 1,
 
     /// <summary>
-    /// Throws <see cref="GitRepositoryExistsException"/> if the path already appears to be a git repository.
+    /// Throws <see cref="GitException"/> if the path already appears to be a git repository.
     /// </summary>
     NoReinit = 1 << 1,
 
@@ -102,55 +104,113 @@ public enum GitRepositoryInitFlags : uint
     RelativeGitlink = 1 << 6
 }
 
+/// <summary>
+/// A well-known file or directory of a repository, located with <see cref="GitRepository.GetItemPath"/>.
+/// </summary>
+/// <remarks>
+/// Most items live in the common directory, which is the git directory except for linked worktrees, where it is the
+/// git directory of the main repository.
+/// </remarks>
 [PublicAPI]
 public enum GitRepositoryItemType
 {
+    /// <summary>The git directory (".git" for non-bare repositories).</summary>
     GitDir,
+    /// <summary>The working directory; not available for bare repositories.</summary>
     WorkDir,
+    /// <summary>The common directory, shared by all worktrees of the repository.</summary>
     CommonDir,
+    /// <summary>The index file ("index" in the git directory).</summary>
     Index,
+    /// <summary>The object directory ("objects" in the common directory).</summary>
     Objects,
+    /// <summary>The loose references directory ("refs" in the common directory).</summary>
     Refs,
+    /// <summary>The packed references file ("packed-refs" in the common directory).</summary>
     PackedRefs,
+    /// <summary>The legacy remotes directory ("remotes" in the common directory).</summary>
     Remotes,
+    /// <summary>The repository configuration file ("config" in the common directory).</summary>
     Config,
+    /// <summary>The info directory ("info" in the common directory), holding files such as "info/exclude".</summary>
     Info,
+    /// <summary>The hooks directory ("hooks" in the common directory).</summary>
     Hooks,
+    /// <summary>The reflog directory ("logs" in the common directory).</summary>
     Logs,
+    /// <summary>The directory holding the git directories of submodules ("modules" in the git directory).</summary>
     Modules,
+    /// <summary>The directory holding the git directories of linked worktrees ("worktrees" in the common directory).</summary>
     WorkTrees,
+    /// <summary>The per-worktree configuration file ("config.worktree" in the git directory).</summary>
     WorkTreeConfig,
+    /// <summary>The number of item types; not a valid item.</summary>
     _Last
 }
 
+/// <summary>Options for <see cref="GitRepository.InitRepository(string, in GitRepositoryInitOptions)"/>.</summary>
 [PublicAPI]
 public struct GitRepositoryInitOptions
 {
+    /// <summary>Flags controlling how the repository is created.</summary>
     public GitRepositoryInitFlags Flags { get; set; }
 
+    /// <summary>
+    /// The permissions of the created directories and files, as in <c>git init --shared</c>.
+    /// </summary>
+    /// <remarks>
+    /// 0 uses the process umask. <c>02775</c> (group-writable, set-group-ID) shares the repository with the group, and
+    /// <c>02777</c> shares it with everyone; <c>core.sharedRepository</c> is set accordingly. Any other value is used as the
+    /// directory mode.
+    /// </remarks>
     public UnixFileMode Mode { get; set; }
 
+    /// <summary>
+    /// The working directory of a non-bare repository, when it is not the parent of the git directory. A relative path is
+    /// relative to the repository path; <c>core.worktree</c> is set and a ".git" gitlink file is written there.
+    /// </summary>
     public string? WorkingDirectoryPath { get; set; }
 
+    /// <summary>The content of the "description" file, used when the templates don't provide one.</summary>
     public string? Description { get; set; }
 
+    /// <summary>The template directory, used with <see cref="GitRepositoryInitFlags.ExternalTemplate"/>.</summary>
     public string? TemplatePath { get; set; }
 
+    /// <summary>
+    /// The branch HEAD points to, as a short name (<c>main</c>) or a full reference name (<c>refs/heads/main</c>). When
+    /// </summary>
+    /// <see langword="null"/>, <c>init.defaultBranch</c> is used, or <c>master</c>.
     public string? InitialHead { get; set; }
 
+    /// <summary>When set, a remote named "origin" is created with this URL.</summary>
     public string? OriginUrl { get; set; }
 
+    /// <summary>The object format of the new repository; 0 means the default, SHA-1.</summary>
     public GitObjectIDType ObjectIDType { get; set; }
 
     /// <summary>The reference storage of a new repository; 0 means the default, <see cref="GitReferenceDatabaseType.Files"/>.</summary>
     public GitReferenceDatabaseType ReferenceDatabaseType { get; set; }
 }
 
+/// <summary>
+/// A git repository: its object database, references, index, configuration and working directory.
+/// </summary>
+/// <remarks>
+/// Dispose the repository to release the resources it owns (open pack files, memory maps and caches).
+/// </remarks>
 [PublicAPI]
 public sealed partial class GitRepository : IDisposable
 {
     internal static readonly RecyclableMemoryStreamManager StreamManager = new();
 
+    /// <summary>
+    /// Opens the repository at <paramref name="repoPath"/>, which is either the git directory or a working directory
+    /// containing ".git". Parent directories are not searched.
+    /// </summary>
+    /// <param name="repoPath">The path of the repository.</param>
+    /// <returns>The opened repository.</returns>
+    /// <exception cref="GitRepositoryNotFoundException">No repository was found at <paramref name="repoPath"/>.</exception>
     public static GitRepository Open(string repoPath)
     {
         return Open(repoPath, GitRepositoryOpenFlags.NoSearch, null);
@@ -160,6 +220,13 @@ public sealed partial class GitRepository : IDisposable
     /// Where to start looking. May be <see langword="null"/> with <see cref="GitRepositoryOpenFlags.FromEnvironment"/>:
     /// then <c>GIT_DIR</c>, or else the current directory.
     /// </param>
+    /// <param name="flags">How the repository is searched for and opened.</param>
+    /// <param name="ceilingDirectories">
+    /// A list of absolute directories, separated by <see cref="Path.PathSeparator"/>, at which the search for a repository
+    /// stops before reaching their parents; <see langword="null"/> for none.
+    /// </param>
+    /// <returns>The opened repository.</returns>
+    /// <exception cref="GitRepositoryNotFoundException">No repository was found.</exception>
     public static GitRepository Open(string? repoPath, GitRepositoryOpenFlags flags, string? ceilingDirectories = null)
     {
         if ((flags & GitRepositoryOpenFlags.FromEnvironment) == 0)
@@ -218,6 +285,13 @@ public sealed partial class GitRepository : IDisposable
         return repo;
     }
 
+    /// <summary>
+    /// Opens the bare repository whose git directory is <paramref name="barePath"/>, without searching for it or reading its
+    /// configuration for a working directory.
+    /// </summary>
+    /// <param name="barePath">The git directory of the repository.</param>
+    /// <returns>The opened repository.</returns>
+    /// <exception cref="GitException"><paramref name="barePath"/> is not a repository.</exception>
     public static GitRepository OpenBare(string barePath)
     {
         string path = PrettifyPath_Directory(barePath, null);
@@ -311,6 +385,17 @@ public sealed partial class GitRepository : IDisposable
         return Open(path[..^4]);
     }
 
+    /// <summary>
+    /// Looks for a repository, starting at <paramref name="startPath"/> and walking up its parent directories, without opening it.
+    /// </summary>
+    /// <param name="startPath">The directory to start searching from.</param>
+    /// <param name="acrossFS">Whether the search continues across file system boundaries.</param>
+    /// <param name="ceilingDirectories">
+    /// A list of absolute directories, separated by <see cref="Path.PathSeparator"/>, at which the search stops before
+    /// reaching their parents; <see langword="null"/> for none.
+    /// </param>
+    /// <returns>The path of the git directory found.</returns>
+    /// <exception cref="GitRepositoryNotFoundException">No repository was found.</exception>
     public static string? Discover(string startPath, bool acrossFS = true, string? ceilingDirectories = null)
     {
         var flags = acrossFS ? GitRepositoryOpenFlags.CrossFileSystem : default;
@@ -321,6 +406,15 @@ public sealed partial class GitRepository : IDisposable
         return paths.GitDirectory;
     }
 
+    /// <summary>
+    /// Creates a new repository at <paramref name="path"/>, creating missing directories, or reinitializes an existing one.
+    /// </summary>
+    /// <param name="path">
+    /// The working directory of a non-bare repository (the git directory is created as ".git" inside it), or the git
+    /// directory of a bare one.
+    /// </param>
+    /// <param name="isBare">Whether to create a bare repository, with no working directory.</param>
+    /// <returns>The created repository.</returns>
     public static GitRepository InitRepository(string path, bool isBare)
     {
         GitRepositoryInitOptions options = new()
@@ -332,6 +426,19 @@ public sealed partial class GitRepository : IDisposable
         return InitRepository_Internal(path, ref options);
     }
 
+    /// <summary>
+    /// Creates a new repository at <paramref name="path"/>, or reinitializes an existing one, as configured by
+    /// <paramref name="options"/>.
+    /// </summary>
+    /// <param name="path">
+    /// The working directory of a non-bare repository (unless <see cref="GitRepositoryInitFlags.NoDotGitFolder"/> is given,
+    /// the git directory is created as ".git" inside it), or the git directory of a bare one.
+    /// </param>
+    /// <param name="options">How to create the repository.</param>
+    /// <returns>The created repository.</returns>
+    /// <exception cref="GitException">
+    /// The repository already exists and <see cref="GitRepositoryInitFlags.NoReinit"/> was given.
+    /// </exception>
     public static GitRepository InitRepository(string path, in GitRepositoryInitOptions options)
     {
         var copy = options; // Internal methods are expected to modify this, so make a copy
@@ -419,6 +526,7 @@ public sealed partial class GitRepository : IDisposable
         return repo;
     }
 
+    /// <summary>Whether the repository is bare, that is, has no working directory.</summary>
     public bool IsBare { get; private set; }
     /// <summary>
     /// Whether the repository is a linked worktree (its git directory is in <c>.git/worktrees/</c> of another
@@ -429,10 +537,15 @@ public sealed partial class GitRepository : IDisposable
     /// <summary>The ".git" file pointing to the git directory, if the repository was opened through one.</summary>
     internal string? GitLink { get; private set; }
 
+    /// <summary>The working directory, ending with a directory separator; <see langword="null"/> for a bare repository.</summary>
     public string? WorkingDirectory { get; private set; }
 
     private volatile bool _disposed = false;
 
+    /// <summary>
+    /// Releases the resources the repository owns: its configuration, reference database and object database, unless
+    /// they were set with the repository not owning them.
+    /// </summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref this._disposed, true))
@@ -460,6 +573,15 @@ public sealed partial class GitRepository : IDisposable
         }
     }
 
+    /// <summary>
+    /// Sets the working directory of the repository, which makes it non-bare.
+    /// </summary>
+    /// <param name="workingDirectory">The new working directory.</param>
+    /// <param name="updateGitLink">
+    /// <see langword="true"/> also writes a ".git" gitlink file in the working directory, sets <c>core.worktree</c> when
+    /// the working directory is not the parent of the git directory (removes it otherwise) and sets <c>core.bare</c> to
+    /// <see langword="false"/>. <see langword="false"/> only changes this instance.
+    /// </param>
     public void SetWorkingDirectory(string workingDirectory, bool updateGitLink)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
@@ -535,11 +657,19 @@ public sealed partial class GitRepository : IDisposable
     {
         this.Namespace = @namespace;
     }
+    /// <summary>The git directory, ending with a directory separator; <see langword="null"/> for a repository in memory.</summary>
     public string? RepositoryPath => this.GitDirectory;
 
+    /// <summary>The name used for reflog entries, set with <see cref="SetIdentity"/>.</summary>
     public string? IdentityName { get; private set; }
+    /// <summary>The email used for reflog entries, set with <see cref="SetIdentity"/>.</summary>
     public string? IdentityEmail { get; private set; }
 
+    /// <summary>
+    /// Sets the identity written to reflog entries, instead of the default signature from the configuration.
+    /// </summary>
+    /// <param name="name">The name.</param>
+    /// <param name="email">The email address.</param>
     public void SetIdentity(string name, string email)
     {
         this.IdentityName = name;
@@ -580,6 +710,7 @@ public sealed partial class GitRepository : IDisposable
     /// </summary>
     public bool IsHeadDetached => this.References.TryLookup(Constants.GitHeadFile, out var head) && head.ReferenceType == GitReferenceType.Direct;
 
+    /// <summary>Whether HEAD points to a branch that doesn't exist yet, as in a repository without commits.</summary>
     public bool IsHeadUnborn => this.GetHead() == null; // TODO: Optimize this to be cheaper (`this.GetHead()` allocates, among other things)
 
     /// <summary>
@@ -638,6 +769,14 @@ public sealed partial class GitRepository : IDisposable
         return (head, resolved);
     }
 
+    /// <summary>
+    /// Gets the path of a well-known file or directory of the repository. The item doesn't have to exist.
+    /// </summary>
+    /// <param name="item">The item to locate.</param>
+    /// <returns>The path; directories end with a directory separator.</returns>
+    /// <exception cref="GitException">
+    /// The item isn't available, for example the working directory of a bare repository, or any item of a repository in memory.
+    /// </exception>
     public string GetItemPath(GitRepositoryItemType item)
     {
         if (this.TryGetItemPath(item, out string? path))
@@ -658,6 +797,14 @@ public sealed partial class GitRepository : IDisposable
     internal string RequireGitDirectory() =>
         this.GitDirectory ?? throw new GitException("the repository has no git directory (it's in memory)");
 
+    /// <summary>
+    /// Gets the path of a well-known file or directory of the repository. The item doesn't have to exist.
+    /// </summary>
+    /// <param name="item">The item to locate.</param>
+    /// <param name="path">The path; directories end with a directory separator.</param>
+    /// <returns>
+    /// <see langword="false"/> if the item isn't available, for example the working directory of a bare repository.
+    /// </returns>
     public bool TryGetItemPath(GitRepositoryItemType item, [NotNullWhen(true)] out string? path)
     {
         (var parent, var fallback, string? name, bool isDir) = Items[(int)item];
@@ -728,11 +875,19 @@ public sealed partial class GitRepository : IDisposable
         }
     }
 
+    /// <summary>
+    /// Creates a read-only snapshot of the repository configuration, unaffected by later changes.
+    /// </summary>
+    /// <returns>The snapshot, to be disposed by the caller.</returns>
     public GitConfig? GetConfigSnapshot()
     {
         return this.Config.CreateSnapshot();
     }
 
+    /// <summary>
+    /// Checks whether the repository is empty: HEAD points to the initial branch and there are no references.
+    /// </summary>
+    /// <returns><see langword="true"/> if the repository is empty.</returns>
     public bool IsEmpty()
     {
         var head = this.ReferenceLookup(Constants.GitHeadFile);
@@ -746,6 +901,11 @@ public sealed partial class GitRepository : IDisposable
                && !this.References.Any();
     }
 
+    /// <summary>
+    /// Gets the full name of the branch new repositories start on, from <c>init.defaultBranch</c>, or <c>refs/heads/master</c>.
+    /// </summary>
+    /// <returns>The reference name of the branch.</returns>
+    /// <exception cref="GitConfigException"><c>init.defaultBranch</c> is not a valid branch name.</exception>
     public string GetInitialBranch()
     {
         string branch;
@@ -881,6 +1041,13 @@ public sealed partial class GitRepository : IDisposable
         return $"checkout: moving from {from} to {to}";
     }
 
+    /// <summary>
+    /// Finds the object a revision specification (such as <c>HEAD~2</c>, <c>main:path</c> or an abbreviated id) names.
+    /// </summary>
+    /// <param name="spec">The revision specification; ranges are not accepted.</param>
+    /// <returns>The object.</returns>
+    /// <exception cref="GitInvalidRevSpecException"><paramref name="spec"/> is not valid.</exception>
+    /// <exception cref="GitObjectNotFoundException">No object matches <paramref name="spec"/>.</exception>
     public GitObject? RevParseSingle(string spec)
     {
         return GitRevParse.RevParse(this, spec).Item1;

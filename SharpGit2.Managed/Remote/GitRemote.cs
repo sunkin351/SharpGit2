@@ -1,4 +1,5 @@
 ﻿using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 using JetBrains.Annotations;
@@ -12,11 +13,16 @@ using SharpGit2.Managed.Remote.Transport;
 
 namespace SharpGit2.Managed.Remote;
 
+/// <summary>Which tags a fetch downloads (the <c>remote.&lt;name&gt;.tagOpt</c> setting).</summary>
 public enum GitRemoteAutoTagOption
 {
+    /// <summary>Use the remote's configuration, or <see cref="Auto"/>.</summary>
     Unspecified,
+    /// <summary>Download the tags that point to objects the fetch downloads, like git by default.</summary>
     Auto,
+    /// <summary>Don't download tags beyond what the refspecs ask for (like <c>git fetch --no-tags</c>).</summary>
     None,
+    /// <summary>Download all the tags (like <c>git fetch --tags</c>).</summary>
     All
 }
 
@@ -26,8 +32,10 @@ public enum GitRemoteAutoTagOption
 [PublicAPI]
 public sealed partial class GitRemote : IDisposable, ICloneable
 {
+    /// <summary>The repository the remote belongs to, or <see langword="null"/> for a detached remote.</summary>
     public GitRepository? Repository { get; }
 
+    /// <summary>The name of the remote, or <see langword="null"/> for an anonymous remote.</summary>
     public string? Name { get; }
 
     /// <summary>
@@ -414,7 +422,7 @@ public sealed partial class GitRemote : IDisposable, ICloneable
     private async Task ConnectCoreAsync(
         GitDirection direction,
         GitRemoteConnectOptions? options,
-        System.Diagnostics.Activity? activity,
+        Activity? activity,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -595,6 +603,8 @@ public sealed partial class GitRemote : IDisposable, ICloneable
         return guess?.Name;
     }
 
+    /// <summary>Creates a copy of the remote, with its URLs, refspecs and settings but without a connection.</summary>
+    /// <returns>The copy.</returns>
     public GitRemote Clone()
     {
         var remote = new GitRemote(this.Repository, this.Name, this.Url, this.PushUrl, this.downloadTags)

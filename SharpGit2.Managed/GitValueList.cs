@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 
 namespace SharpGit2.Managed;
 
-public struct GitValueList<T>
+internal struct GitValueList<T>
 {
     private T[] array;
     private int count;

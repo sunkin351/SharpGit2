@@ -15,12 +15,18 @@ using SharpGit2.Managed.Remote.Transport.Smart;
 
 namespace SharpGit2.Managed.Remote.Transport;
 
+/// <summary>
+/// The transport speaking git's smart protocol, over a subtransport (<see cref="IGitSmartSubTransport"/>) that carries
+/// the data: HTTP, the git:// protocol, or a custom one such as SSH.
+/// </summary>
 public sealed class GitSmartTransport : GitTransport
 {
     internal static bool OffsetDeltaEnabled { get; set; }
 
+    /// <summary>The remote the transport is for.</summary>
     public GitRemote Owner { get; }
 
+    /// <summary>The URL the transport is connected to, or <see langword="null"/> before connecting.</summary>
     public string? Url { get; private set; }
 
     internal GitRemoteConnectOptionsInternal connectOptions;
@@ -51,6 +57,7 @@ public sealed class GitSmartTransport : GitTransport
     private int bufferedSize = 0;
     private bool operationInProgress = false;
 
+    /// <inheritdoc/>
     public override GitRemoteCapabilities Capabilities
     {
         get
@@ -70,6 +77,7 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
+    /// <inheritdoc/>
     public override GitObjectIDType OidType
     {
         get
@@ -87,8 +95,17 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
+    /// <inheritdoc/>
     public override bool IsConnected => this.connected;
 
+    /// <summary>Creates a smart protocol transport.</summary>
+    /// <param name="remote">The remote the transport is for.</param>
+    /// <param name="callback">Creates the subtransport carrying the data.</param>
+    /// <param name="rpc">
+    /// Whether the subtransport is stateless (like HTTP), with each request on its own connection, so the negotiation
+    /// state is sent again with every request.
+    /// </param>
+    /// <exception cref="GitNetException"><paramref name="callback"/> returned <see langword="null"/>.</exception>
     public GitSmartTransport(GitRemote remote, GitSmartSubtransportCallback callback, bool rpc)
     {
         this.Owner = remote;
@@ -97,6 +114,7 @@ public sealed class GitSmartTransport : GitTransport
         this.wrapped = callback(this) ?? throw new GitNetException("Smart sub-transport create callback returned null!");
     }
 
+    /// <inheritdoc/>
     public override async ValueTask ConnectAsync(
         string url,
         GitDirection direction,
@@ -171,6 +189,7 @@ public sealed class GitSmartTransport : GitTransport
         this.connected = true;
     }
 
+    /// <inheritdoc/>
     public override void Close()
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
@@ -194,6 +213,7 @@ public sealed class GitSmartTransport : GitTransport
         this.connected = false;
     }
 
+    /// <inheritdoc/>
     public override void Dispose()
     {
         if (this.disposed)
@@ -228,6 +248,7 @@ public sealed class GitSmartTransport : GitTransport
         this.connectOptionsVersion++;
     }
 
+    /// <inheritdoc/>
     public override IEnumerable<GitRemoteHead> EnumerateRemoteReferences()
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
@@ -240,11 +261,13 @@ public sealed class GitSmartTransport : GitTransport
         return [.. this.heads.GetSpan()];
     }
 
+    /// <inheritdoc/>
     public override void Cancel()
     {
         Interlocked.Exchange(ref this.cancelled, 1);
     }
 
+    /// <inheritdoc/>
     public override async ValueTask PushAsync(GitPush push, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
@@ -620,6 +643,7 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
+    /// <inheritdoc/>
     public override async ValueTask NegotiateFetchAsync(GitRepository repository, GitFetchNegotiation fetchData, CancellationToken cancelToken)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
@@ -1368,6 +1392,7 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
+    /// <inheritdoc/>
     public override IEnumerable<GitObjectID> GetShallowRoots()
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
@@ -1394,6 +1419,7 @@ public sealed class GitSmartTransport : GitTransport
         }
     }
 
+    /// <inheritdoc/>
     public override async ValueTask DownloadPackAsync(GitRepository repository, GitIndexerProgress stats, CancellationToken cancelToken)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);

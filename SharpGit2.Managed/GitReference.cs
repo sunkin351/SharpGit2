@@ -16,50 +16,81 @@ using SharpGit2.Managed.ReferenceDB;
 
 namespace SharpGit2.Managed;
 
+/// <summary>The kind of a reference.</summary>
 public enum GitReferenceType
 {
+    /// <summary>Not a valid reference.</summary>
     Invalid,
+    /// <summary>A reference that points to an object id.</summary>
     Direct,
+    /// <summary>A reference that points to another reference by name, like HEAD pointing to a branch.</summary>
     Symbolic
 }
 
+/// <summary>Options for <see cref="GitReference.NormalizeReferenceName(string, GitReferenceFormat)"/>.</summary>
 [Flags, PublicAPI]
 public enum GitReferenceFormat
 {
+    /// <summary>A full reference name with at least two components, such as <c>refs/heads/main</c>.</summary>
     Normal = 0,
+    /// <summary>Also accept names with a single component in capitals and underscores, such as <c>HEAD</c> or <c>MERGE_HEAD</c>.</summary>
     AllowOneLevel = 1,
+    /// <summary>Accept a single <c>*</c> as a full component, or within a component, as in refspec patterns (<c>refs/heads/*</c>).</summary>
     RefSpecPattern = 1 << 1,
+    /// <summary>
+    /// Accept the shorthand names of refspecs: with <see cref="AllowOneLevel"/>, a single component doesn't have to be
+    /// in capitals (so <c>main</c> is valid), and the first of several components may be.
+    /// </summary>
     RefSpecShorthand = 1 << 2
 }
 
+/// <summary>
+/// A reference: a name pointing to an object (direct) or to another reference (symbolic).
+/// </summary>
+/// <remarks>
+/// A reference object is a snapshot of the reference when it was read; changing the reference returns a new object.
+/// References under <c>refs/heads/</c> are <see cref="GitLocalBranch"/> objects and references under
+/// <c>refs/remotes/</c> are <see cref="GitRemoteBranch"/> objects.
+/// </remarks>
 [PublicAPI]
 public partial class GitReference : IComparable<GitReference>
 {
     internal const GitReferenceFormat PrecomposeUnicodeFlag = (GitReferenceFormat)(1 << 16);
     internal const GitReferenceFormat ValidationDisableFlag = (GitReferenceFormat)(1 << 15);
 
+    /// <summary>The repository the reference belongs to.</summary>
+    /// <exception cref="InvalidOperationException">The reference is a snapshot not associated with a repository.</exception>
     public GitRepository Repository => this.ThrowIfDatabaseIsNull().Repository;
 
     internal GitReferenceDatabase? Database { get; set; }
+    /// <summary>The full name of the reference, such as <c>refs/heads/main</c>.</summary>
     public string ReferenceName { get; }
 
+    /// <summary>Whether the reference is direct or symbolic.</summary>
     public GitReferenceType ReferenceType { get; }
 
+    /// <summary>The name of the reference a symbolic reference points to; <see langword="null"/> for a direct reference.</summary>
     public string? SymbolicTarget { get; }
 
     private readonly GitObjectID directTarget;
     internal readonly GitObjectID peel;
 
+    /// <summary>The id a direct reference points to; zeros for a symbolic reference.</summary>
     public ref readonly GitObjectID DirectTarget => ref this.directTarget;
 
+    /// <summary>Whether the reference is a local branch (under <c>refs/heads/</c>).</summary>
     public bool IsBranch => ReferenceNameIsBranch(this.ReferenceName);
 
+    /// <summary>Whether the reference is a remote-tracking branch (under <c>refs/remotes/</c>).</summary>
     public bool IsRemote => ReferenceNameIsRemote(this.ReferenceName);
 
+    /// <summary>Whether the reference is a tag (under <c>refs/tags/</c>).</summary>
     public bool IsTag => ReferenceNameIsTag(this.ReferenceName);
 
+    /// <summary>Whether the reference is a notes reference (under <c>refs/notes/</c>).</summary>
     public bool IsNote => ReferenceNameIsNote(this.ReferenceName);
 
+    /// <summary>Whether the reference is HEAD pointing to a branch that doesn't exist yet.</summary>
     public bool IsUnbornHead => this.ReferenceType != GitReferenceType.Direct
                                 && this.ReferenceName == Constants.GitHeadFile
                                 && this.Repository.References.LookupResolved(this.SymbolicTarget!) == null;
@@ -133,6 +164,11 @@ public partial class GitReference : IComparable<GitReference>
         return new GitReference(referenceName, symbolicTarget, database);
     }
 
+    /// <summary>
+    /// Compares references by name, then symbolic before direct, then by target.
+    /// </summary>
+    /// <param name="other">The reference to compare with.</param>
+    /// <returns>A negative number, zero or a positive number as this reference sorts before, with or after <paramref name="other"/>.</returns>
     public int CompareTo(GitReference? other)
     {
         ArgumentNullException.ThrowIfNull(other);
@@ -171,6 +207,11 @@ public partial class GitReference : IComparable<GitReference>
         };
     }
 
+    /// <summary>
+    /// Deletes the reference, provided it still points where this object says.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The reference is HEAD.</exception>
+    /// <exception cref="GitReferenceModifiedException">The reference was changed since this object was read.</exception>
     public void Delete()
     {
         if (this.ReferenceName == "HEAD")
@@ -193,12 +234,13 @@ public partial class GitReference : IComparable<GitReference>
     }
 
     /// <summary>
-    /// 
+    /// Points this direct reference to another object, provided the reference still points where this object says.
     /// </summary>
-    /// <param name="target"></param>
-    /// <param name="logMessage"></param>
-    /// <returns></returns>
-    /// <exception cref="InvalidOperationException"></exception>
+    /// <param name="target">The new target.</param>
+    /// <param name="logMessage">The reflog message, or <see langword="null"/> for none.</param>
+    /// <returns>The updated reference.</returns>
+    /// <exception cref="InvalidOperationException">The reference is symbolic.</exception>
+    /// <exception cref="GitReferenceModifiedException">The reference was changed since this object was read.</exception>
     public GitReference SetTarget(in GitObjectID target, string? logMessage = null)
     {
         if (this.ReferenceType != GitReferenceType.Direct)
@@ -218,6 +260,14 @@ public partial class GitReference : IComparable<GitReference>
             logMessage);
     }
 
+    /// <summary>
+    /// Points this symbolic reference to another reference, provided it still points where this object says.
+    /// </summary>
+    /// <param name="symbolicTarget">The full name of the new target reference.</param>
+    /// <param name="logMessage">The reflog message, or <see langword="null"/> for none.</param>
+    /// <returns>The updated reference.</returns>
+    /// <exception cref="InvalidOperationException">The reference is direct.</exception>
+    /// <exception cref="GitReferenceModifiedException">The reference was changed since this object was read.</exception>
     public GitReference SetTarget(string symbolicTarget, string? logMessage = null)
     {
         if (this.ReferenceType != GitReferenceType.Symbolic)
@@ -237,6 +287,17 @@ public partial class GitReference : IComparable<GitReference>
             logMessage);
     }
 
+    /// <summary>
+    /// Renames the reference, with its reflog. The HEAD of every worktree pointing to it is updated.
+    /// </summary>
+    /// <param name="newName">The new full name.</param>
+    /// <param name="force">Whether to overwrite an existing reference named <paramref name="newName"/>.</param>
+    /// <param name="logMessage">The reflog message, or <see langword="null"/> for none.</param>
+    /// <returns>The renamed reference.</returns>
+    /// <exception cref="GitInvalidReferenceNameException"><paramref name="newName"/> is not a valid name.</exception>
+    /// <exception cref="GitExistsException">
+    /// A reference named <paramref name="newName"/> exists and <paramref name="force"/> is <see langword="false"/>.
+    /// </exception>
     public GitReference Rename(string newName, bool force, string? logMessage = null)
     {
         var database = this.ThrowIfDatabaseIsNull();
@@ -265,6 +326,11 @@ public partial class GitReference : IComparable<GitReference>
         return newRef;
     }
 
+    /// <summary>
+    /// Follows symbolic references to the direct reference at the end of the chain.
+    /// </summary>
+    /// <returns>The direct reference; this one if it is direct.</returns>
+    /// <exception cref="GitReferenceException">The chain ends at a reference that doesn't exist, or is too deep.</exception>
     public GitReference Resolve()
     {
         if (this.TryResolve(out var result))
@@ -275,6 +341,11 @@ public partial class GitReference : IComparable<GitReference>
         throw new GitReferenceException("This reference could not be resolved to a direct reference!");
     }
 
+    /// <summary>
+    /// Follows symbolic references to the direct reference at the end of the chain.
+    /// </summary>
+    /// <param name="result">The direct reference; this one if it is direct.</param>
+    /// <returns><see langword="false"/> if the chain ends at a reference that doesn't exist.</returns>
     public bool TryResolve([NotNullWhen(true)] out GitReference? result)
     {
         GitReference? tmp;
@@ -299,6 +370,14 @@ public partial class GitReference : IComparable<GitReference>
         return tmp != null;
     }
 
+    /// <summary>
+    /// Resolves the reference and peels its target until reaching an object of <paramref name="targetType"/>.
+    /// </summary>
+    /// <param name="targetType">
+    /// The type of object wanted; <see cref="GitObjectType.Any"/> peels tags until reaching a non-tag object.
+    /// </param>
+    /// <returns>The object.</returns>
+    /// <exception cref="GitException">The target can't be read, or can't be peeled to <paramref name="targetType"/>.</exception>
     public GitObject Peel(GitObjectType targetType = GitObjectType.Any)
     {
         var resolved = this.ReferenceType == GitReferenceType.Direct ? this : this.Resolve();
@@ -344,11 +423,21 @@ public partial class GitReference : IComparable<GitReference>
             "Reference was not initialized properly! (Not associated with a reference database, this is a bug inside SharpGit2)");
     }
 
+    /// <summary>
+    /// Checks whether a name is a valid reference name, following the rules of <c>git check-ref-format --allow-onelevel</c>.
+    /// </summary>
+    /// <param name="referenceName">The name to check.</param>
+    /// <returns><see langword="true"/> if the name is valid.</returns>
     public static bool IsReferenceNameValid(string referenceName)
     {
         return IsReferenceNameValid((ReadOnlySpan<char>)referenceName, GitReferenceFormat.AllowOneLevel);
     }
 
+    /// <summary>
+    /// Checks whether a name is a valid reference name, following the rules of <c>git check-ref-format --allow-onelevel</c>.
+    /// </summary>
+    /// <param name="referenceName">The name to check.</param>
+    /// <returns><see langword="true"/> if the name is valid.</returns>
     public static bool IsReferenceNameValid(ReadOnlySpan<char> referenceName)
     {
         return IsReferenceNameValid(referenceName, GitReferenceFormat.AllowOneLevel);
@@ -371,6 +460,13 @@ public partial class GitReference : IComparable<GitReference>
         return IsReferenceNameValid(fullName.Span, GitReferenceFormat.AllowOneLevel);
     }
 
+    /// <summary>
+    /// Validates a reference name and normalizes it: repeated slashes are collapsed and leading slashes removed.
+    /// </summary>
+    /// <param name="referenceName">The name to normalize.</param>
+    /// <param name="format">Which names are accepted.</param>
+    /// <returns>The normalized name.</returns>
+    /// <exception cref="GitInvalidReferenceNameException">The name is not valid.</exception>
     public static string NormalizeReferenceName(string referenceName, GitReferenceFormat format)
     {
         ArgumentNullException.ThrowIfNull(referenceName);

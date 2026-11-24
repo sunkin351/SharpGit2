@@ -37,25 +37,51 @@ public enum GitDiffBinaryType
     Delta
 }
 
+/// <summary>
+/// What <see cref="GitDiff.FindSimilar"/> looks for, and how it measures similarity.
+/// </summary>
+/// <remarks>
+/// The low byte selects what to find (<see cref="FindAll"/> turns all of it on); the whitespace flags choose how file
+/// contents are compared, with <see cref="IgnoreLeadingWhitespace"/> as the default.
+/// </remarks>
 [Flags, PublicAPI]
 public enum GitDiffFindFlags
 {
+    /// <summary>Look for renames, and copies, as the <c>diff.renames</c> configuration says.</summary>
     FindByConfig = 0,
+    /// <summary>Look for renames (like <c>git diff --find-renames</c>).</summary>
     FindRenames = 1 << 0,
+    /// <summary>Also use the old side of heavily modified files as rename sources (like <c>git diff --break-rewrites=N</c>).</summary>
     FindRenamesFromRewrites = 1 << 1,
+    /// <summary>Look for copies of modified files (like <c>git diff --find-copies</c>).</summary>
     FindCopies = 1 << 2,
+    /// <summary>
+    /// Also use unmodified files as copy sources (like <c>git diff --find-copies-harder</c>). The diff must include
+    /// unmodified files (<see cref="GitDiffOptionFlags.IncludeUnmodified"/>).
+    /// </summary>
     FindCopiesFromUnmodified = 1 << 3,
+    /// <summary>Mark heavily modified files as rewrites (like <c>git diff --break-rewrites=/M</c>).</summary>
     FindRewrites = 1 << 4,
+    /// <summary>Split rewrites into a deleted and an added delta.</summary>
     BreakRewrites = 1 << 5,
+    /// <summary>Find rewrites and split them (<see cref="FindRewrites"/> and <see cref="BreakRewrites"/>).</summary>
     FindAndBreakRewrites = FindRewrites | BreakRewrites,
+    /// <summary>Also look for renames and copies among untracked files of the working directory.</summary>
     FindForUntracked = 1 << 6,
+    /// <summary>Turn on everything that can be found.</summary>
     FindAll = 0xff,
 
+    /// <summary>Ignore leading whitespace when measuring similarity (the default).</summary>
     IgnoreLeadingWhitespace = 0,
+    /// <summary>Ignore all whitespace when measuring similarity.</summary>
     IgnoreWhitespace = 1 << 12,
+    /// <summary>Take all whitespace into account when measuring similarity.</summary>
     DontIgnoreWhitespace = 1 << 13,
+    /// <summary>Only pair files whose contents are identical (same object id), without measuring similarity.</summary>
     ExactMatchOnly = 1 << 14,
+    /// <summary>Only split rewrites whose old side ends up as the source of a rename; keep the others as modifications.</summary>
     BreakRewritesForRenamesOnly = 1 << 15,
+    /// <summary>Remove the unmodified deltas once done, for diffs that included them to find copies from unmodified files.</summary>
     RemoveUnmodified = 1 << 16
 }
 
@@ -113,17 +139,32 @@ public enum GitDiffFormatType : uint
     PatchID = 6
 }
 
+/// <summary>
+/// The kind of a line of a diff, which is also the character that starts it in a patch.
+/// </summary>
+/// <remarks>
+/// <see cref="FileHDR"/>, <see cref="HunkHDR"/> and <see cref="Binary"/> only appear in printed output.
+/// </remarks>
 [PublicAPI]
 public enum GitDiffLineType : byte
 {
+    /// <summary>A line found in both files.</summary>
     Context = (byte)' ',
+    /// <summary>A line added in the new file.</summary>
     Addition = (byte)'+',
+    /// <summary>A line deleted from the old file.</summary>
     Deletion = (byte)'-',
+    /// <summary>Neither file ends with a newline.</summary>
     ContextEOFNL = (byte)'=',
+    /// <summary>The old file doesn't end with a newline, the new one does.</summary>
     AddEOFNL = (byte)'>',
+    /// <summary>The old file ends with a newline, the new one doesn't.</summary>
     DeleteEOFNL = (byte)'<',
+    /// <summary>The file header of a delta (the "diff --git" line and what follows it, up to the first hunk).</summary>
     FileHDR = (byte)'F',
+    /// <summary>The header of a hunk (the "@@ ... @@" line).</summary>
     HunkHDR = (byte)'H',
+    /// <summary>The "Binary files ... differ" line, or the binary patch data, of a binary file.</summary>
     Binary = (byte)'B'
 }
 
@@ -307,16 +348,6 @@ public enum GitDiffOptionFlags : uint
     ShowBinary = 1 << 30
 }
 
-[PublicAPI]
-public enum GitDiffStatsFormat
-{
-    None = 0,
-    Full = 1 << 0,
-    Short = 1 << 1,
-    Number = 1 << 2,
-    IncludeSummary = 1 << 3
-}
-
 /// <summary>
 /// What type of change a delta describes.
 /// </summary>
@@ -408,6 +439,7 @@ public struct GitDiffFile
     /// <summary>The size of the item in bytes (see <see cref="GitDiffFlags.ValidSize"/>).</summary>
     public long Size;
 
+    /// <summary>Flags of this side of the delta.</summary>
     public GitDiffFlags Flags;
 
     /// <summary>Roughly the <c>stat</c> mode of the item, restricted to the <see cref="GitFileMode"/> values.</summary>
@@ -440,8 +472,10 @@ public sealed class GitDiffDelta
     {
     }
 
+    /// <summary>The type of change.</summary>
     public GitDeltaType Status { get; internal set; }
 
+    /// <summary>Flags of the delta.</summary>
     public GitDiffFlags Flags { get; internal set; }
 
     /// <summary>
@@ -453,8 +487,10 @@ public sealed class GitDiffDelta
     /// <summary>The number of sides that exist (1 or 2).</summary>
     public ushort FileCount { get; internal set; }
 
+    /// <summary>The old side of the delta; see <see cref="GitDiffFlags.Exists"/> for whether it exists.</summary>
     public GitDiffFile OldFile => this.oldFile;
 
+    /// <summary>The new side of the delta; see <see cref="GitDiffFlags.Exists"/> for whether it exists.</summary>
     public GitDiffFile NewFile => this.newFile;
 
     /// <summary>
@@ -485,6 +521,7 @@ public sealed class GitDiffDelta
         return copy;
     }
 
+    /// <summary>Returns the status and path of the delta, for debugging.</summary>
     public override string ToString() => $"{this.Status} {this.Path}";
 
     /// <summary>
@@ -610,6 +647,8 @@ public sealed partial class GitDiff : IReadOnlyList<GitDiffDelta>
         return count;
     }
 
+    /// <summary>Enumerates the deltas of the diff, in order.</summary>
+    /// <returns>An enumerator over the deltas.</returns>
     public IEnumerator<GitDiffDelta> GetEnumerator() => this.deltas.GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();

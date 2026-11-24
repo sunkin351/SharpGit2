@@ -18,6 +18,7 @@ internal struct GitAttributeFNMatch
     /// <param name="flags">The incoming flags: whether spaces, negation and macros are allowed.</param>
     /// <param name="context">The path of the file the pattern comes from, which limits it to that directory.</param>
     /// <returns><see langword="false"/> if there is no pattern.</returns>
+    /// <param name="match">The parsed pattern.</param>
     public static bool TryParse(
         ref ReadOnlySpan<char> input,
         GitAttributeFNMatchFlags flags,

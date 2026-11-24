@@ -983,7 +983,7 @@ public sealed partial class GitRepository
         }
     }
 
-    public struct RepoPaths
+    internal struct RepoPaths
     {
         public string? GitDirectory;
         public string? WorkDirectory;
@@ -991,7 +991,7 @@ public sealed partial class GitRepository
         public string? CommonDirectory;
     }
 
-    public static unsafe void FindRepositoryTraverse(
+    internal static unsafe void FindRepositoryTraverse(
         ref RepoPaths @out,
         string startPath,
         string? ceilingDirectories,

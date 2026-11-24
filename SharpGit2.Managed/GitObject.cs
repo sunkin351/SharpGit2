@@ -10,6 +10,7 @@ using SharpGit2.Managed.Tree;
 
 namespace SharpGit2.Managed;
 
+/// <summary>The type of a git object.</summary>
 [PublicAPI]
 public enum GitObjectType : short
 {
@@ -44,13 +45,22 @@ public enum GitObjectType : short
     Tag = 4,
 }
 
+/// <summary>
+/// An object of the repository: a <see cref="GitCommit"/>, <see cref="GitTree"/>, <see cref="GitBlob"/> or
+/// <see cref="GitTag"/>.
+/// </summary>
+/// <remarks>
+/// Objects are immutable. Two objects are equal when they have the same type and id.
+/// </remarks>
 [PublicAPI]
 public closed class GitObject : IEquatable<GitObject>
 {
     internal readonly GitObjectID Oid;
 
+    /// <summary>The repository the object was read from.</summary>
     public GitRepository Repository { get; }
 
+    /// <summary>The id of the object.</summary>
     public ref readonly GitObjectID ObjectID => ref this.Oid;
 
     /// <summary>
@@ -77,23 +87,37 @@ public closed class GitObject : IEquatable<GitObject>
         this.Repository = repository;
     }
 
+    /// <inheritdoc/>
     public override bool Equals(object? obj)
     {
         return obj is GitObject @object &&
                this.Equals(@object);
     }
 
+    /// <inheritdoc/>
     public override int GetHashCode()
     {
         return this.Oid.GetHashCode();
     }
 
+    /// <summary>Checks whether two objects have the same type and id.</summary>
+    /// <param name="other">The object to compare with.</param>
+    /// <returns><see langword="true"/> if the objects are equal.</returns>
     public bool Equals(GitObject? other)
     {
         return this.GetType() == other?.GetType()
             && GitObjectID.Equals(in this.Oid, in other.Oid);
     }
 
+    /// <summary>
+    /// Peels the object until reaching an object of <paramref name="targetType"/>: a tag peels to its target, a commit
+    /// to its tree.
+    /// </summary>
+    /// <param name="targetType">
+    /// The type of object wanted; <see cref="GitObjectType.Any"/> peels until reaching an object of a different type.
+    /// </param>
+    /// <param name="peeledObject">The object reached; this object if it is already of <paramref name="targetType"/>.</param>
+    /// <returns><see langword="false"/> if the object can't be peeled to <paramref name="targetType"/>.</returns>
     public bool TryPeel(GitObjectType targetType, [NotNullWhen(true)] out GitObject? peeledObject)
     {
         if (this.IsObjectType(targetType))
@@ -119,6 +143,15 @@ public closed class GitObject : IEquatable<GitObject>
         return false;
     }
 
+    /// <summary>
+    /// Peels the object until reaching an object of <paramref name="targetType"/>: a tag peels to its target, a commit
+    /// to its tree.
+    /// </summary>
+    /// <param name="targetType">
+    /// The type of object wanted; <see cref="GitObjectType.Any"/> peels until reaching an object of a different type.
+    /// </param>
+    /// <returns>The object reached; this object if it is already of <paramref name="targetType"/>.</returns>
+    /// <exception cref="GitException">The object can't be peeled to <paramref name="targetType"/>.</exception>
     public GitObject Peel(GitObjectType targetType = GitObjectType.Any)
     {
         if (this.TryPeel(targetType, out var peeledObject))
@@ -138,6 +171,12 @@ public closed class GitObject : IEquatable<GitObject>
     /// <exception cref="GitDescribeException">The repository has no reference that could describe anything.</exception>
     public GitDescribeResult Describe(GitDescribeOptions? options = null) => GitDescribe.DescribeCommit(this, options);
 
+    /// <summary>Looks up the object at a path in the tree this object peels to.</summary>
+    /// <param name="path">The path, relative to the tree, with <c>/</c> separators.</param>
+    /// <param name="type">The type the object must have, or <see cref="GitObjectType.Any"/>.</param>
+    /// <returns>The object.</returns>
+    /// <exception cref="GitTreeException">The path doesn't exist.</exception>
+    /// <exception cref="GitException">The object can't be peeled to a tree, or the object at the path is not of type <paramref name="type"/>.</exception>
     public GitObject LookupByPath(string path, GitObjectType type)
     {
         var entry = ((GitTree)this.Peel(GitObjectType.Tree)).GetEntryByPath(path);
@@ -150,6 +189,11 @@ public closed class GitObject : IEquatable<GitObject>
         return this.Repository.ObjectLookup(in entry.Oid, GitObjectType.Any);
     }
 
+    /// <summary>
+    /// Gets the shortest abbreviation of the object's id that is unique in the repository, at least <c>core.abbrev</c>
+    /// digits long (7 by default).
+    /// </summary>
+    /// <returns>The abbreviated id, in hex.</returns>
     public string GetShortId()
     {
         var repository = this.Repository;
@@ -196,6 +240,9 @@ public closed class GitObject : IEquatable<GitObject>
         return this.Oid.ToString();
     }
 
+    /// <summary>Peels the object one step: a tag to its target, a commit to its tree.</summary>
+    /// <param name="peeledObject">The next object.</param>
+    /// <returns><see langword="false"/> if the object can't be peeled further.</returns>
     protected abstract bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject);
 
     internal abstract void Parse(ReadOnlySpan<byte> data, GitObjectIDType oidType);
@@ -244,6 +291,8 @@ public closed class GitObject : IEquatable<GitObject>
     /// <see langword="false"/> if the buffer does not start with a complete, well-formed header line. Never throws
     /// for short or truncated input.
     /// </returns>
+    /// <param name="oidType">The object ID type.</param>
+    /// <param name="id">The parsed id.</param>
     internal static bool TryParseOidHeader(
         ref ReadOnlySpan<byte> buffer,
         ReadOnlySpan<byte> header,

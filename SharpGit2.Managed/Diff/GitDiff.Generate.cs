@@ -1193,6 +1193,9 @@ public sealed partial class GitDiff
     /// The comparison is case-sensitive, even when the index isn't, unless <see cref="GitDiffOptionFlags.IgnoreCase"/>
     /// is set.
     /// </remarks>
+    /// <param name="repository">The repository the trees belong to.</param>
+    /// <param name="options">Options for the diff, or <see langword="null"/> for the defaults.</param>
+    /// <returns>The diff.</returns>
     public static GitDiff TreeToTree(GitRepository repository, GitTree? oldTree, GitTree? newTree, GitDiffOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(repository);
@@ -1232,6 +1235,9 @@ public sealed partial class GitDiff
     /// </summary>
     /// <param name="oldTree">The tree, or <see langword="null"/> for an empty tree.</param>
     /// <param name="index">The index, or <see langword="null"/> for the repository's (read again from disk).</param>
+    /// <param name="repository">The repository the tree belongs to.</param>
+    /// <param name="options">Options for the diff, or <see langword="null"/> for the defaults.</param>
+    /// <returns>The diff.</returns>
     public static GitDiff TreeToIndex(GitRepository repository, GitTree? oldTree, GitIndex? index = null, GitDiffOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(repository);
@@ -1265,6 +1271,9 @@ public sealed partial class GitDiff
     /// written to the index.
     /// </remarks>
     /// <exception cref="GitBareRepositoryException">The repository is bare.</exception>
+    /// <param name="repository">The repository.</param>
+    /// <param name="options">Options for the diff, or <see langword="null"/> for the defaults.</param>
+    /// <returns>The diff.</returns>
     public static GitDiff IndexToWorkDir(GitRepository repository, GitIndex? index = null, GitDiffOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(repository);
@@ -1300,6 +1309,9 @@ public sealed partial class GitDiff
     /// </remarks>
     /// <param name="oldTree">The tree, or <see langword="null"/> for an empty tree.</param>
     /// <exception cref="GitBareRepositoryException">The repository is bare.</exception>
+    /// <param name="repository">The repository.</param>
+    /// <param name="options">Options for the diff, or <see langword="null"/> for the defaults.</param>
+    /// <returns>The diff.</returns>
     public static GitDiff TreeToWorkDir(GitRepository repository, GitTree? oldTree, GitDiffOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(repository);
@@ -1319,6 +1331,9 @@ public sealed partial class GitDiff
     /// </summary>
     /// <param name="tree">The tree, or <see langword="null"/> for an empty tree.</param>
     /// <exception cref="GitBareRepositoryException">The repository is bare.</exception>
+    /// <param name="repository">The repository.</param>
+    /// <param name="options">Options for the diff, or <see langword="null"/> for the defaults.</param>
+    /// <returns>The diff.</returns>
     public static GitDiff TreeToWorkDirWithIndex(GitRepository repository, GitTree? tree, GitDiffOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(repository);

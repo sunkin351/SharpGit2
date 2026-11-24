@@ -19,7 +19,9 @@ namespace SharpGit2.Managed.ObjectDB;
 /// </summary>
 public enum GitPackBuilderStage
 {
+    /// <summary>Objects are being added to the pack.</summary>
     AddingObjects,
+    /// <summary>Deltas are being searched for between the objects.</summary>
     Deltafication
 }
 
@@ -79,6 +81,8 @@ public sealed class GitPackBuilder
     // Whether the delta search ran since the last insertion
     private bool done;
 
+    /// <summary>Creates an empty pack builder.</summary>
+    /// <param name="repository">The repository the objects are read from.</param>
     public GitPackBuilder(GitRepository repository)
     {
         ArgumentNullException.ThrowIfNull(repository);

@@ -110,6 +110,9 @@ public partial class GitRepository
     /// The values of several attributes for <paramref name="path"/>.
     /// </summary>
     /// <param name="values">Receives the value of each name, <see cref="GitAttributeValue.Unspecified"/> when not set.</param>
+    /// <param name="path">The path, relative to the working directory.</param>
+    /// <param name="names">The names of the attributes.</param>
+    /// <param name="flags">Where to read the attributes from.</param>
     public void GetAttributes(
         string path,
         ReadOnlySpan<string> names,

@@ -33,6 +33,9 @@ internal static class GitApply
     /// <returns><see langword="false"/> when the hunk callback stopped applying.</returns>
     /// <exception cref="GitApplyFailedException">The patch doesn't apply to <paramref name="source"/>.</exception>
     /// <exception cref="GitPatchException">The binary data of the patch is corrupt.</exception>
+    /// <param name="source">The contents of the file before the patch.</param>
+    /// <param name="patch">The patch of the file.</param>
+    /// <param name="options">The apply options, or <see langword="null"/> for the defaults.</param>
     internal static bool ApplyPatch(
         ArrayPoolBufferWriter<byte> output,
         out string? filename,

@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
@@ -13,11 +13,15 @@ namespace SharpGit2.Managed;
 
 public partial class GitRepository
 {
+    /// <summary>The remotes configured in the repository.</summary>
     public RemoteCollection Remotes => new(this);
 
+    /// <summary>The remotes configured in a repository, returned by <see cref="Remotes"/>.</summary>
     [PublicAPI]
     public readonly struct RemoteCollection(GitRepository parentRepository) : IEnumerable<GitRemote>
     {
+        /// <summary>Enumerates the remotes, sorted by name.</summary>
+        /// <returns>An enumerator over the remotes.</returns>
         public IEnumerator<GitRemote> GetEnumerator()
         {
             return parentRepository.RemoteEnumerate().GetEnumerator();
@@ -36,10 +40,12 @@ public partial class GitRepository
         /// <summary>
         /// Create a new remote for this repository
         /// </summary>
-        /// <param name="remoteName"></param>
-        /// <param name="url">A </param>
-        /// <param name="fetchSpec"></param>
-        /// <param name="flags"></param>
+        /// <param name="remoteName">The name of the remote.</param>
+        /// <param name="url">The URL of the remote.</param>
+        /// <param name="fetchSpec">
+        /// The fetch refspec, or <see langword="null"/> for the default one ("+refs/heads/*:refs/remotes/&lt;name&gt;/*").
+        /// </param>
+        /// <param name="flags">Options for creating the remote.</param>
         /// <returns>The newly created remote object</returns>
         /// <exception cref="GitRemoteExistsException">Thrown when a remote of name <paramref name="remoteName"/> already exists</exception>
         /// <exception cref="ArgumentNullException">When <paramref name="url"/> is passed as null</exception>
@@ -48,11 +54,19 @@ public partial class GitRepository
             return parentRepository.RemoteCreate(remoteName, url, fetchSpec, flags);
         }
 
+        /// <summary>Looks up a remote by its name.</summary>
+        /// <param name="remoteName">The name of the remote.</param>
+        /// <returns>The remote.</returns>
+        /// <exception cref="GitRemoteNotFoundException">No remote of name <paramref name="remoteName"/> exists.</exception>
         public GitRemote Lookup(string remoteName)
         {
             return parentRepository.RemoteLookup(remoteName);
         }
 
+        /// <summary>Looks up a remote by its name.</summary>
+        /// <param name="remoteName">The name of the remote.</param>
+        /// <param name="remote">The remote.</param>
+        /// <returns><see langword="false"/> if no remote of name <paramref name="remoteName"/> exists.</returns>
         public bool TryLookup(string remoteName, [NotNullWhen(true)] out GitRemote? remote)
         {
             return parentRepository.RemoteTryLookup(remoteName, out remote);

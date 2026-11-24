@@ -14,9 +14,11 @@ using ValueCollections;
 
 namespace SharpGit2.Managed;
 
+/// <summary>A commit object: a snapshot of a tree, with its parents, author, committer and message.</summary>
 [PublicAPI]
 public sealed class GitCommit : GitObject
 {
+    /// <summary>The ids of the parent commits, in order; empty for a root commit. Grafts and shallow roots are taken into account.</summary>
     public ImmutableArray<GitObjectID> Parents { get; private set; }
 
     /// <summary>
@@ -85,7 +87,9 @@ public sealed class GitCommit : GitObject
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    /// <summary>Who wrote the change, and when.</summary>
     public GitSignature Author { get; private set; }
+    /// <summary>Who made the commit, and when.</summary>
     public GitSignature Committer { get; private set; }
 
     /// <summary>
@@ -211,10 +215,14 @@ public sealed class GitCommit : GitObject
     {
     }
 
+    /// <summary>The id of the tree of the commit.</summary>
     public ref readonly GitObjectID TreeId => ref this.tree;
 
+    /// <summary>The time of the commit, with the committer's time zone offset.</summary>
     public DateTimeOffset CommitTime => this.Committer.When;
 
+    /// <summary>Looks up the tree of the commit.</summary>
+    /// <returns>The tree.</returns>
     public GitTree GetTree()
     {
         return this.Repository.Objects.LookupTree(in this.tree);
@@ -270,6 +278,9 @@ public sealed class GitCommit : GitObject
     /// <param name="target">
     /// The commit to fill in, or <see langword="null"/> to only check the syntax. Nothing is allocated in that case.
     /// </param>
+    /// <param name="data">The content of the commit object.</param>
+    /// <param name="oidType">The object ID type.</param>
+    /// <param name="error">Why the data isn't a valid commit.</param>
     private static bool TryParse(
         ReadOnlySpan<byte> data,
         GitObjectIDType oidType,
@@ -485,6 +496,7 @@ public sealed class GitCommit : GitObject
         }
     }
 
+    /// <inheritdoc/>
     protected override bool TryPeelInternal([NotNullWhen(true)] out GitObject? peeledObject)
     {
         peeledObject = this.GetTree();
@@ -655,6 +667,10 @@ public sealed class GitCommit : GitObject
         return this.Message is byte[] bytes ? GetSummary(Encoding.UTF8.GetString(bytes)) : this.Summary;
     }
 
+    /// <summary>Looks up a parent commit.</summary>
+    /// <param name="index">The position of the parent, from 0 to the number of <see cref="Parents"/> - 1.</param>
+    /// <returns>The parent commit.</returns>
+    /// <exception cref="IndexOutOfRangeException">There is no parent at <paramref name="index"/>.</exception>
     public GitCommit GetParent(int index)
     {
         var parents = ImmutableCollectionsMarshal.AsArray(this.Parents);
@@ -666,6 +682,11 @@ public sealed class GitCommit : GitObject
         throw new IndexOutOfRangeException("Invalid parent index!");
     }
 
+    /// <summary>Follows first parents <paramref name="n"/> times, like <c>commit~n</c>.</summary>
+    /// <param name="n">The number of generations; 0 returns this commit.</param>
+    /// <returns>The ancestor.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="n"/> is negative.</exception>
+    /// <exception cref="GitObjectNotFoundException">A commit along the way has no parent.</exception>
     public GitCommit NthGenerationAncestor(int n)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(n);

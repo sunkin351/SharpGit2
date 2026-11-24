@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 
 using JetBrains.Annotations;
 
@@ -8,9 +8,16 @@ namespace SharpGit2.Managed.Remote;
 
 internal struct GitRemoteConnectOptionsInternal
 {
+    /// <summary>Callbacks for progress, credentials and certificates.</summary>
     public IGitRemoteCallbacks? Callbacks;
+    /// <summary>Whether to follow HTTP redirects. Unset (0) uses the "http.followRedirects" configuration.</summary>
     public GitRemoteRedirectType FollowRedirects;
+    /// <summary>Extra HTTP headers ("Name: value") to send.</summary>
     public ImmutableArray<string> CustomHeaders;
+    /// <summary>
+    /// How to connect through a proxy, or <see langword="null"/> for no proxy (see <see cref="GitProxyType.Auto"/> to
+    /// use the configured one).
+    /// </summary>
     public GitProxyOptions? ProxyOptions;
 
     public GitRemoteConnectOptionsInternal Normalize(GitRepository? repository)
@@ -40,29 +47,37 @@ internal struct GitRemoteConnectOptionsInternal
     }
 }
 
+/// <summary>Options for connecting to a remote.</summary>
 [PublicAPI]
 public sealed class GitRemoteConnectOptions
 {
     private GitRemoteConnectOptionsInternal optionsStruct;
 
+    /// <summary>Callbacks for progress, credentials and certificates.</summary>
     public IGitRemoteCallbacks? Callbacks
     {
         get => this.optionsStruct.Callbacks;
         set => this.optionsStruct.Callbacks = value;
     }
 
+    /// <summary>Whether to follow HTTP redirects. Unset (0) uses the "http.followRedirects" configuration.</summary>
     public GitRemoteRedirectType FollowRedirects
     {
         get => this.optionsStruct.FollowRedirects;
         set => this.optionsStruct.FollowRedirects = value;
     }
 
+    /// <summary>Extra HTTP headers ("Name: value") to send.</summary>
     public ImmutableArray<string> CustomHeaders
     {
         get => this.optionsStruct.CustomHeaders;
         set => this.optionsStruct.CustomHeaders = value;
     }
 
+    /// <summary>
+    /// How to connect through a proxy, or <see langword="null"/> for no proxy (see <see cref="GitProxyType.Auto"/> to
+    /// use the configured one).
+    /// </summary>
     public GitProxyOptions? ProxyOptions
     {
         get => this.optionsStruct.ProxyOptions;
@@ -179,6 +194,10 @@ public sealed class GitFetchOptions
     /// </summary>
     public GitRemoteAutoTagOption DownloadTags { get; set; }
 
+    /// <summary>
+    /// How to connect through a proxy, or <see langword="null"/> for no proxy (see <see cref="GitProxyType.Auto"/> to
+    /// use the configured one).
+    /// </summary>
     public GitProxyOptions? ProxyOptions { get; set; }
 
     /// <summary>
